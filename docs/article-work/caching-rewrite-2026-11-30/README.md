@@ -101,7 +101,7 @@ questions, so these are written first, as the plan skill requires.
 | freshness | merged (v1a, port 4501); reviews running; reader informed stage and marking running |
 | versioned-fills | merged (v1a, port 4501); reviews running; reader informed stage and marking running |
 | cache-memory | writing |
-| redis | writing |
+| redis | merged; awaiting review snapshot |
 | operating-caches | writing |
 
 Review builds are fixed snapshots in the session scratchpad (`builds/v1a`, `builds/v1b`),
@@ -120,6 +120,7 @@ at once, so later assignments wait for a free slot.
 | Plan L1, L2, L5 | Accepted: PTTL 25,180 ms; duplicate timeout sentence removed from freshness 8; index 5 drops write-behind, operating 1 drops `CONFIG RESETSTAT` | Tree | Coordinator |
 | Plan L4: client-side caching ownership stated three ways | Accepted. The README decision governs; writers are told | Writer briefs | Writers |
 | Plan L6: redis-py pin | Accepted. A pin change rechecks the quoted defaults | Redis writer brief | Redis writer |
+| Writer note: the downloadable `cache_lab.py` (shared by Caching with Redis and Versioned cache fills) fails where `redis-server` is a symlink, as on Debian | Accepted as Low; repaired with the article repairs | Pending | Pending |
 | Plan L7: the introduction carries many figures | Accepted. Merge the planned extra burst figure into Figure 5 | Index writer brief | Visual review |
 
 ## Limits on the evidence
