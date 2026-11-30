@@ -20,13 +20,15 @@ question and must be labelled as invented in the article.
 2. **Choose and defend.** A teammate proposes a 30-second in-process cache on each of the
    20 Servers instead of Redis, to remove the network hop. Under the example's popularity
    model, roughly how many fills a second reach the source in each design, and how many
-   copies of cards does the fleet hold? Which do you choose, what does a rolling deploy
-   do to each, and what would have to be true for the local design to win?
+   copies of cards does the fleet hold? Which do you choose, what do a rolling deploy and
+   growth to 40 Servers do to each, and what would have to be true for the local design
+   to win?
 3. **Diagnose.** After a 1-second local layer is added in front of Redis, Redis's own hit
    ratio falls from about 94% to about 89%, its lookups fall from 20,000 to about 11,000
    a second, and source fills stay near 1,200 a second. Has caching got worse? What is
    the overall hit ratio, how much request time did the layer save, and what two costs
-   did it add that the dashboard does not show?
+   did it add that the dashboard does not show? What would let the local copies hear of
+   a price change, and what can each option still miss?
 4. **Estimate.** The home page links to the list of products under GBP 21.00, whose page
    shows 24 cards fetched from the card cache. If each card lookup hits independently
    94% of the time, what fraction of page views wait for at least one fill? Which hit
