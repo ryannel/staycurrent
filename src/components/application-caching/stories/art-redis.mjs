@@ -568,7 +568,7 @@ export const scenes = {
     alt: 'Four replies to GET and the adapter’s decision for each.',
     altFor: v => v === 'truthy'
       ? 'With the test if cached, the not-found envelope for P99 decodes to None, which is falsy, so each P99 request reads the source again: three of three. The other rows are unchanged.'
-      : 'Every GET asks for a north, en-GB, GBP card. nil is a miss and reads the source. The north P7 product envelope is a hit for GBP 20.00. The north P99 not-found envelope is an absence hit, answered without the source. A south P7 envelope names the wrong shop, so it is unusable for this request and is treated as a miss. No P99 request reads the source.',
+      : 'Every GET asks for a north, en-GB, GBP card. nil is a miss and reads the source. The north P7 product envelope is a hit for GBP 20.00. The north P99 not-found envelope is an absence hit, answered without the source. A south P7 envelope names the wrong shop, so it is unusable for this request: the adapter reads the source and leaves the entry in place. No P99 request reads the source.',
     caption: 'What GET can return for a card, and what the adapter does with each reply. A cached “not found” must be told apart from a miss, so the adapter compares the decoded value with a MISS sentinel rather than testing whether it is true.',
   }),
   deadline: makeScene({
