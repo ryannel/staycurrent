@@ -1,14 +1,16 @@
 // Figures for Freshness and invalidation, in the ink-and-tokens house style
 // (docs/figure-style.md). Timings are illustrative choreography unless a caption or the
-// article's closing section says a value was observed. Revision 1 (GBP 20.00) is blue,
-// revision 2 (GBP 22.00) amber; teal marks the cache and accepted answers; coral marks a
-// refusal or an answer served past its promise.
+// article's closing section says a value was observed. The price-change race uses the
+// introduction's colours (its Figure 5): a revision takes the colour of where it sits, --db
+// in the database and --cache in the cache, and the chip prints which revision it is; the
+// writer's commit and delete are --c2; a late fill that saves an old revision is --miss; the
+// card read is --c0. Teal also marks accepted answers; coral marks a refusal or an answer
+// served past its promise.
 import { clamp, phase, ease } from '../bounce/scene.mjs';
 import { app, server, database, ring } from '../../relational-motion/drawing.mjs';
 
 const r1 = n => Math.round(n * 10) / 10;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const REV = { 1: '--blue', 2: '--gold' };
 const PRICE = { 1: 'GBP 20.00', 2: 'GBP 22.00' };
 
 function text(x, y, value, { size = 20, weight = 400, colour = '--color-text', anchor = 'middle' } = {}) {
@@ -25,9 +27,14 @@ function chip(x, y, label, colour = '--color-text-secondary', { size = 18, ancho
   return `<rect x="${r1(left)}" y="${r1(y - h / 2)}" width="${w}" height="${h}" rx="7" fill="var(--color-surface)" stroke="var(${colour})" stroke-width="1.8"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`
     + `<text x="${r1(left + w / 2)}" y="${r1(y + size * 0.36)}" text-anchor="middle" fill="var(--color-text)" style="font:600 ${size}px var(--font-sans)">${esc(label)}</text>`;
 }
-const revChip = (x, y, rev, opts = {}) => chip(x, y, opts.short ? `r${rev}` : `r${rev} · ${PRICE[rev]}`, REV[rev], opts);
-function bar(x1, x2, y, colour, h = 12) {
-  return x2 - x1 < 0.5 ? '' : `<rect x="${r1(x1)}" y="${r1(y - h / 2)}" width="${r1(x2 - x1)}" height="${h}" rx="${h / 2}" fill="var(${colour})"/>`;
+// A revision chip takes its place's colour (--db, --cache or --miss); the label names the revision.
+const revChip = (x, y, rev, colour, opts = {}) => chip(x, y, opts.short ? `r${rev}` : `r${rev} · ${PRICE[rev]}`, colour, opts);
+// An outlined bar is the value before the change, as the introduction's paler bars are.
+function bar(x1, x2, y, colour, h = 12, outline = false) {
+  if (x2 - x1 < 0.5) return '';
+  return outline
+    ? `<rect x="${r1(x1 + 0.9)}" y="${r1(y - h / 2 + 0.9)}" width="${r1(Math.max(0, x2 - x1 - 1.8))}" height="${h - 1.8}" rx="${(h - 1.8) / 2}" fill="var(--color-surface)" stroke="var(${colour})" stroke-width="1.8"/>`
+    : `<rect x="${r1(x1)}" y="${r1(y - h / 2)}" width="${r1(x2 - x1)}" height="${h}" rx="${h / 2}" fill="var(${colour})"/>`;
 }
 function pulse(t, start, x, y, colour = '--teal', r = 12, span = 0.05) {
   const p = phase(t, start, start + span);
@@ -184,24 +191,26 @@ function orderDraw(t, variant, small) {
   const y = small ? { db: 74, writer: 164, reads: 246, fills: 280, cache: 430, axis: 478 } : { db: 70, writer: 140, reads: 200, fills: 232, cache: 370, axis: 410 };
   const label = (yy, s, lift = 0) => small ? text(X0, yy - 26 - lift, s, { size: 17, anchor: 'start', colour: '--color-text-secondary' }) : text(20, yy + 6, s, { size: 19, anchor: 'start' });
   let s = '';
-  // A value track: segments coloured by state, with the current value at the leading edge.
-  const track = (yy, states) => {
+  // A value track: [from, to, revision, kind]. The place sets the colour (--db or --cache);
+  // the value before the change is an outlined bar, and a fill that saves r1 is --miss.
+  const track = (yy, states, place) => {
     let out = '';
     const merged = [];
-    for (const seg of states) { const last = merged[merged.length - 1]; if (last && last[2] === seg[2]) last[1] = seg[1]; else merged.push([...seg]); }
-    merged.forEach(([a, b, st]) => { const e = Math.min(b, now); if (e <= a) return; out += st == null ? line(`M${x(a)} ${yy}H${x(e)}`, { colour: '--color-text-secondary', width: 1.6, dash: '3 5' }) : bar(x(a), x(e), yy, REV[st], 10); });
+    for (const seg of states) { const last = merged[merged.length - 1]; if (last && last[2] === seg[2] && last[3] === seg[3]) last[1] = seg[1]; else merged.push([...seg]); }
+    const tone = kind => kind === 'late' ? '--miss' : place;
+    merged.forEach(([a, b, st, kind]) => { const e = Math.min(b, now); if (e <= a) return; out += st == null ? line(`M${x(a)} ${yy}H${x(e)}`, { colour: '--color-text-secondary', width: 1.6, dash: '3 5' }) : bar(x(a), x(e), yy, tone(kind), 10, kind === 'before'); });
     const cur = states.find(([a, b]) => now >= a && now < b) ?? states[states.length - 1];
     const lead = x(Math.max(M0, Math.min(now, M1))), anchor = lead > (X0 + X1) / 2 ? 'end' : 'start';
-    out += cur[2] == null ? chip(lead, yy - 26, 'empty', '--color-text-secondary', { size: 15, anchor, dash: '3 4' }) : revChip(lead, yy - 26, cur[2], { size: 15, anchor });
+    out += cur[2] == null ? chip(lead, yy - 26, 'empty', '--color-text-secondary', { size: 15, anchor, dash: '3 4' }) : revChip(lead, yy - 26, cur[2], tone(cur[3]), { size: 15, anchor });
     return out;
   };
   s += label(y.db, 'Database');
-  s += track(y.db, [[M0, commit, 1], [commit, M1 + 1, 2]]);
+  s += track(y.db, [[M0, commit, 1, 'before'], [commit, M1 + 1, 2, 'current']], '--db');
   // Writer events; two close events are staggered so their chips do not touch.
   s += label(y.writer, 'Writer', variant === 'delete' ? 0 : 16);
   const event = (ms, name, colour, dy = 0) => now >= ms ? line(`M${x(ms)} ${y.writer - 16 + dy}V${y.cache + 12}`, { colour, width: 1.4, dash: '3 5' }) + chip(x(ms), y.writer + dy, name, colour, { size: 15, anchor: 'start' }) : '';
-  if (variant === 'delete') s += event(del, 'DEL', '--teal') + event(commit, 'COMMIT r2', '--gold');
-  else s += event(commit, 'COMMIT r2', '--gold', -16) + (crash != null ? (now >= crash ? chip(x(crash), y.writer + 18, 'stops before DEL', '--coral', { size: 15, anchor: 'start' }) : '') : event(del, 'DEL', '--teal', 18));
+  if (variant === 'delete') s += event(del, 'DEL', '--c2') + event(commit, 'COMMIT r2', '--c2');
+  else s += event(commit, 'COMMIT r2', '--c2', -16) + (crash != null ? (now >= crash ? chip(x(crash), y.writer + 18, 'stops before DEL', '--coral', { size: 15, anchor: 'start' }) : '') : event(del, 'DEL', '--c2', 18));
   // Requests: a disc per arrival. Hits are small teal discs; misses start a 20 ms fill.
   s += label(y.reads, small ? 'Requests (about 1 every 4 ms)' : 'Requests');
   const missAt = new Set(fills.map(f => f.at));
@@ -209,20 +218,20 @@ function orderDraw(t, variant, small) {
   fills.forEach((f, i) => {
     if (now < f.at) return;
     const yy = y.fills + i * (small ? 22 : 20);
-    s += bar(x(f.at), x(Math.min(now, f.end)), yy, REV[f.rev], 10);
+    s += bar(x(f.at), x(Math.min(now, f.end)), yy, f.rev === 1 ? '--miss' : '--cache', 10);
     if (now >= f.end) s += text(x(f.end) + 4, yy + 6, `r${f.rev}`, { size: 14, weight: 600, anchor: 'start' });
   });
   if (!small && fills.length === 0 && now > 8) s += text((X0 + X1) / 2, y.fills + 30, 'every request hits', { size: 17, colour: '--color-text-secondary' });
   // Cache value over time
   s += label(y.cache, 'Cache');
   const cacheStates = [];
-  let from = M0, st = 1;
+  let from = M0, st = 1, kind = 'before';
   const changes = [];
-  if (del != null) changes.push([del, null]);
-  for (const f of fills) changes.push([f.end, f.rev]);
-  changes.sort((a, b) => a[0] - b[0]).forEach(([at, v]) => { cacheStates.push([from, at, st]); from = at; st = v; });
-  cacheStates.push([from, M1 + 1, st]);
-  s += track(y.cache, cacheStates);
+  if (del != null) changes.push([del, null, null]);
+  for (const f of fills) changes.push([f.end, f.rev, f.rev === 1 ? 'late' : 'current']);
+  changes.sort((a, b) => a[0] - b[0]).forEach(([at, v, k]) => { cacheStates.push([from, at, st, kind]); from = at; st = v; kind = k; });
+  cacheStates.push([from, M1 + 1, st, kind]);
+  s += track(y.cache, cacheStates, '--cache');
   // Axis
   s += line(`M${X0} ${y.axis}H${X1}`, { colour: '--color-text-secondary', width: 1.2 });
   for (const ms of [0, 20, 40, 60, 80]) s += line(`M${x(ms)} ${y.axis}V${y.axis + 6}`, { colour: '--color-text-secondary', width: 1.2 }) + text(x(ms), y.axis + 26, ms ? `${ms} ms` : '0', { size: 16, colour: '--color-text-secondary' });
@@ -288,14 +297,14 @@ function raceDraw(t, variant, small) {
       if (i >= shown) return;
       const cx = cols[i];
       st.title.forEach((l, j) => s += text(cx, rows.title + j * 24, l, { size: j ? 16 : 18, weight: j ? 400 : 700, colour: j ? '--color-text' : '--color-text-secondary' }));
-      s += typeof st.a === 'number' ? revChip(cx, rows.a, st.a, { short: true, size: 17 }) : text(cx, rows.a + 6, st.a === 'done' ? 'saved' : '–', { size: 16, colour: '--color-text-secondary' });
-      s += revChip(cx, rows.db, st.db, { short: true, size: 17 });
-      if (replica) s += revChip(cx, rows.replica, st.replica, { short: true, size: 17 });
-      s += st.cache ? revChip(cx, rows.cache, st.cache.rev, { short: true, size: 17 }) : chip(cx, rows.cache, 'empty', '--color-text-secondary', { size: 17, dash: '3 4' });
+      s += typeof st.a === 'number' ? revChip(cx, rows.a, st.a, '--c0', { short: true, size: 17 }) : text(cx, rows.a + 6, st.a === 'done' ? 'saved' : '–', { size: 16, colour: '--color-text-secondary' });
+      s += revChip(cx, rows.db, st.db, '--db', { short: true, size: 17 });
+      if (replica) s += revChip(cx, rows.replica, st.replica, '--db', { short: true, size: 17 });
+      s += st.cache ? revChip(cx, rows.cache, st.cache.rev, st.cache.bad ? '--miss' : '--cache', { short: true, size: 17 }) : chip(cx, rows.cache, 'empty', '--color-text-secondary', { size: 17, dash: '3 4' });
       const ttl = st.cache ? st.cache.ttl : st.ttl;
       if (ttl) s += text(cx, rows.ttl + 6, ttl, { size: 17, weight: st.cache?.bad ? 700 : 400, colour: st.cache ? '--color-text' : '--color-text-secondary' });
-      if (st.cache?.bad) s += cross(cx + 40, rows.cache - 12, '--coral', 6);
-      s += pulse(t, 0.02 + i * 0.21, cx, rows.cache, st.cache?.bad ? '--coral' : '--teal', 12);
+      if (st.cache?.bad) s += cross(cx + 40, rows.cache - 12, '--miss', 6);
+      s += pulse(t, 0.02 + i * 0.21, cx, rows.cache, st.cache?.bad ? '--miss' : '--cache', 12);
     });
     const outY = rows.ttl + 78;
     if (shown >= 4) s += lines(W / 2, outY, outLines, false, { weight: 600 });
@@ -309,10 +318,10 @@ function raceDraw(t, variant, small) {
     const y = top + i * gap;
     s += text(16, y + 2, `${st.title[0]}  ${st.title.slice(1).join(' ')}`, { size: 16, anchor: 'start' });
     const cy = y + 38, c = cols.length - 1;
-    s += typeof st.a === 'number' ? revChip(cols[0], cy, st.a, { short: true, size: 16 }) : text(cols[0], cy + 5, st.a === 'done' ? 'saved' : '–', { size: 15, colour: '--color-text-secondary' });
-    s += revChip(cols[1], cy, st.db, { short: true, size: 16 });
-    if (replica) s += revChip(cols[2], cy, st.replica, { short: true, size: 16 });
-    s += st.cache ? revChip(cols[c], cy, st.cache.rev, { short: true, size: 16 }) : chip(cols[c], cy, 'empty', '--color-text-secondary', { size: 16, dash: '3 4' });
+    s += typeof st.a === 'number' ? revChip(cols[0], cy, st.a, '--c0', { short: true, size: 16 }) : text(cols[0], cy + 5, st.a === 'done' ? 'saved' : '–', { size: 15, colour: '--color-text-secondary' });
+    s += revChip(cols[1], cy, st.db, '--db', { short: true, size: 16 });
+    if (replica) s += revChip(cols[2], cy, st.replica, '--db', { short: true, size: 16 });
+    s += st.cache ? revChip(cols[c], cy, st.cache.rev, st.cache.bad ? '--miss' : '--cache', { short: true, size: 16 }) : chip(cols[c], cy, 'empty', '--color-text-secondary', { size: 16, dash: '3 4' });
     const ttl = st.cache ? st.cache.ttl : st.ttl;
     if (ttl) s += text(cols[c], cy + 36, ttl, { size: 15, weight: st.cache?.bad ? 700 : 400, colour: st.cache ? '--color-text' : '--color-text-secondary' });
   });
@@ -349,15 +358,15 @@ function depDraw(t, variant, small) {
   const cardX = small ? 112 : 220, listX = small ? 328 : 540, boxY = small ? 200 : 186, bw = small ? 196 : 250;
   s += line(`M${D[0]} ${D[1] + 40}Q${D[0]} ${boxY - 30} ${cardX} ${boxY - 48}`) + line(`M${D[0]} ${D[1] + 40}Q${D[0]} ${boxY - 30} ${listX} ${boxY - 48}`);
   s += database(D[0] + (small ? 0 : 0), D[1], '', '', '--color-text-secondary');
-  s += revChip(D[0] + 52, D[1] - 4, changed ? 2 : 1, { anchor: 'start', size: 16 });
-  if (changed) s += pulse(t, 0.12, D[0], D[1], '--gold', 30);
+  s += revChip(D[0] + 52, D[1] - 4, changed ? 2 : 1, '--db', { anchor: 'start', size: 16 });
+  if (changed) s += pulse(t, 0.12, D[0], D[1], '--db', 30);
   // Card and list boxes.
   const box = (x, title, sub) => `<rect x="${x - bw / 2}" y="${boxY - 46}" width="${bw}" height="${small ? 148 : 140}" rx="16" fill="var(--color-surface)" stroke="var(--teal)" stroke-width="1.8"/>` + text(x, boxY - 16, title, { size: small ? 16 : 19, weight: 600 }) + text(x, boxY + 8, sub, { size: small ? 15 : 16, colour: '--color-text-secondary' });
   s += box(cardX, 'P7’s card', 'product:v1:north:P7:…') + box(listX, 'Lists under GBP 21.00', '300 cached variants');
   const after = t >= 0.4;
-  s += after ? revChip(cardX, boxY + 50, 2, { size: 16 }) : revChip(cardX, boxY + 50, 1, { size: 16 });
+  s += after ? revChip(cardX, boxY + 50, 2, '--cache', { size: 16 }) : revChip(cardX, boxY + 50, 1, '--cache', { size: 16 });
   if (after) s += text(cardX, boxY + 84, 'card deleted, refilled', { size: small ? 15 : 16, colour: '--color-text-secondary' });
-  s += chip(listX, boxY + 50, after && v.listOk ? 'mug removed' : 'includes the mug', after ? (v.listOk ? '--teal' : '--coral') : '--blue', { size: 16 });
+  s += chip(listX, boxY + 50, after && v.listOk ? 'mug removed' : 'includes the mug', after ? (v.listOk ? '--teal' : '--coral') : '--cache', { size: 16 });
   if (after) s += text(listX, boxY + 84, v.listState, { size: small ? 15 : 16, colour: '--color-text-secondary' });
   // Cost bar against the card-fill allowance in database-seconds a second.
   const by = small ? 380 : 370, BX0 = small ? 26 : 60, BX1 = W - (small ? 26 : 60), max = 100, bx = n => BX0 + (BX1 - BX0) * n / max;
@@ -399,34 +408,34 @@ function outboxDraw(t, small) {
     ? line(`M${D[0]} ${D[1] + 120}V${K[1] - 34}`) + line(`M${K[0] + 34} ${K[1]}Q${C[0]} ${K[1]} ${C[0]} ${C[1] + 70}`)
     : line(`M${D[0] + 40} ${D[1]}H${K[0] - 34}`) + line(`M${K[0] + 34} ${K[1]}H${C[0] - 40}`);
   s += server(...S, 'Server', writerDown ? '--coral' : '--color-text-secondary');
-  s += database(...D, 'Database', '', committed ? '--gold' : '--color-text-secondary');
+  s += database(...D, 'Database', '', committed ? '--db' : '--color-text-secondary');
   s += server(...K, 'Outbox worker', crashed ? '--coral' : '--color-text-secondary');
   s += ring(...C, 'Redis', '', '--teal', 38);
   // What the database holds.
   const rowY = D[1] + (small ? 100 : 104);
-  s += revChip(D[0], rowY, committed ? 2 : 1, { size: 15 });
-  s += chip(D[0], rowY + 36, committed ? (done ? 'outbox #41 done' : 'outbox #41 pending') : 'outbox: none', committed ? (done ? '--teal' : '--gold') : '--color-text-secondary', { size: 15 });
+  s += revChip(D[0], rowY, committed ? 2 : 1, '--db', { size: 15 });
+  s += chip(D[0], rowY + 36, committed ? (done ? 'outbox #41 done' : 'outbox #41 pending') : 'outbox: none', committed ? (done ? '--teal' : '--c2') : '--color-text-secondary', { size: 15 });
   // What Redis holds.
-  s += firstDel ? chip(C[0], C[1], 'empty', '--color-text-secondary', { size: 15, dash: '3 4' }) : revChip(C[0], C[1], 1, { short: true, size: 16 });
+  s += firstDel ? chip(C[0], C[1], 'empty', '--color-text-secondary', { size: 15, dash: '3 4' }) : revChip(C[0], C[1], 1, '--cache', { short: true, size: 16 });
   // The writer commits price and outbox row together, then dies before its own DEL.
-  s += travel(t, 0.02, 0.1, S, [D[0] - 36, D[1]], '--gold', 'COMMIT');
+  s += travel(t, 0.02, 0.1, S, [D[0] - 36, D[1]], '--c2', 'COMMIT');
   if (writerDown) s += cross(S[0], S[1], '--coral', 14) + text(S[0], S[1] - 44, 'no DEL sent', { size: 15, weight: 600 });
   // The worker: read the row, DEL (reply 1), crash, restart, DEL again (reply 0), mark done.
   const fromD = small ? [D[0], D[1] + 120] : [D[0] + 30, D[1]];
-  s += travel(t, 0.26, 0.34, fromD, K, '--gold', '#41');
-  s += travel(t, 0.36, 0.44, K, C, '--teal', 'DEL');
+  s += travel(t, 0.26, 0.34, fromD, K, '--c2', '#41');
+  s += travel(t, 0.36, 0.44, K, C, '--c2', 'DEL');
   if (crashed) s += cross(K[0], K[1], '--coral', 14);
-  s += travel(t, 0.62, 0.7, fromD, K, '--gold', '#41');
-  s += travel(t, 0.72, 0.8, K, C, '--teal', 'DEL');
+  s += travel(t, 0.62, 0.7, fromD, K, '--c2', '#41');
+  s += travel(t, 0.72, 0.8, K, C, '--c2', 'DEL');
   s += travel(t, 0.82, 0.9, K, fromD, '--teal', 'done');
   if (done) s += pulse(t, 0.9, D[0], rowY + 36, '--teal', 20);
   // A log that fills in, so the settled frame keeps the whole story.
   const log = [
-    [0.1, '1  COMMIT: price r2 + outbox #41, one transaction', '1  COMMIT: price r2 + outbox #41', '--gold'],
+    [0.1, '1  COMMIT: price r2 + outbox #41, one transaction', '1  COMMIT: price r2 + outbox #41', '--c2'],
     [0.18, '2  Server stops before its DEL; Redis keeps r1', '2  Server stops before its DEL', '--coral'],
-    [0.44, '3  worker: DEL → 1, the old card is removed', '3  worker: DEL → 1, card removed', '--teal'],
+    [0.44, '3  worker: DEL → 1, the old card is removed', '3  worker: DEL → 1, card removed', '--c2'],
     [0.52, '4  worker stops before marking #41 done', '4  worker stops before marking done', '--coral'],
-    [0.8, '5  restarted, DEL → 0: nothing to remove', '5  restarted, DEL → 0: nothing there', '--teal'],
+    [0.8, '5  restarted, DEL → 0: nothing to remove', '5  restarted, DEL → 0: nothing there', '--c2'],
     [0.9, '6  #41 marked done', '6  #41 marked done', '--teal'],
   ];
   const ly = small ? 460 : 300, step = small ? 30 : 32, lx = small ? 20 : 150;
@@ -453,18 +462,18 @@ function revDraw(t, small) {
   s += line(`M${A[0] + 28} ${A[1]}H${S[0] - 32}`) + line(`M${S[0] + 26} ${S[1] - 16}Q${S[0] + 60} ${D[1]} ${D[0] - 38} ${D[1]}`);
   s += line(`M${S[0] + 30} ${S[1] + 4}Q${S[0] + 70} ${K2[1]} ${K2[0] - 38} ${K2[1]}`, { colour: selected ? '--teal' : '--color-rule-strong', width: selected ? 2.2 : 1.8 });
   s += app(...A) + server(...S) + database(...D, small ? 'Primary' : 'PostgreSQL primary', '');
-  s += revChip(D[0], D[1] + 4, 2, { short: true, size: 16 });
+  s += revChip(D[0], D[1] + 4, 2, '--db', { short: true, size: 16 });
   s += ring(...K1, small ? 'key …:r1' : 'Redis …:r1', '', '--color-text-secondary', small ? 34 : 38) + ring(...K2, small ? 'key …:r2' : 'Redis …:r2', '', '--teal', small ? 34 : 38);
-  s += revChip(K2[0], K2[1], 2, { short: true, size: 15 });
+  s += revChip(K2[0], K2[1], 2, '--cache', { short: true, size: 15 });
   // The late fill: a card read at revision 1 before the commit arrives after it.
-  s += travel(t, 0.48, 0.62, L, K1, '--blue', 'late r1 fill');
-  if (late) s += revChip(K1[0], K1[1], 1, { short: true, size: 15 }) + text(K1[0], K1[1] - (small ? 50 : 54), small ? 'late fill: never read' : 'late r1 fill: never selected', { size: small ? 15 : 16, colour: '--color-text-secondary' });
+  s += travel(t, 0.48, 0.62, L, K1, '--miss', 'late r1 fill');
+  if (late) s += revChip(K1[0], K1[1], 1, '--miss', { short: true, size: 15 }) + text(K1[0], K1[1] - (small ? 50 : 54), small ? 'late fill: never read' : 'late r1 fill: never selected', { size: small ? 15 : 16, colour: '--color-text-secondary' });
   else s += chip(K1[0], K1[1], 'empty', '--color-text-secondary', { size: 15, dash: '3 4' });
-  if (late) s += pulse(t, 0.62, ...K1, '--blue', 34);
-  s += travel(t, 0.02, 0.1, A, S, '--coral') + travel(t, 0.12, 0.24, S, [D[0] - 36, D[1]], '--coral', 'revision?') + travel(t, 0.26, 0.4, [D[0] - 36, D[1]], S, '--gold', '2');
-  s += travel(t, 0.44, 0.58, S, [K2[0] - 38, K2[1]], '--coral', 'GET :r2') + travel(t, 0.6, 0.72, [K2[0] - 38, K2[1]], S, '--gold', 'r2') + travel(t, 0.72, 0.82, S, A, '--gold');
+  if (late) s += pulse(t, 0.62, ...K1, '--miss', 34);
+  s += travel(t, 0.02, 0.1, A, S, '--coral') + travel(t, 0.12, 0.24, S, [D[0] - 36, D[1]], '--coral', 'revision?') + travel(t, 0.26, 0.4, [D[0] - 36, D[1]], S, '--db', '2');
+  s += travel(t, 0.44, 0.58, S, [K2[0] - 38, K2[1]], '--coral', 'GET :r2') + travel(t, 0.6, 0.72, [K2[0] - 38, K2[1]], S, '--cache', 'r2') + travel(t, 0.72, 0.82, S, A, '--cache');
   if (selected) s += pulse(t, 0.58, ...K2, '--teal', 34);
-  if (served) s += chip(A[0], A[1] - 54, 'GBP 22.00', '--gold', { size: 16 });
+  if (served) s += chip(A[0], A[1] - 54, 'GBP 22.00', '--cache', { size: 16 });
   // The cost, against plain cache-aside rather than against no cache.
   const cy = small ? 470 : 430;
   const costs = small
@@ -506,18 +515,18 @@ function readDraw(t, variant, small) {
   s += app(...M, 'Merchant') + server(...S);
   routes.forEach(r => {
     s += r.kind === 'ring' ? ring(...r.at, r.name, '', '--teal', 36) : database(...r.at, r.name, '');
-    s += revChip(r.at[0], r.at[1] + (r.kind === 'db' ? 4 : 0), r.rev, { short: true, size: 15 });
+    s += revChip(r.at[0], r.at[1] + (r.kind === 'db' ? 4 : 0), r.rev, r.kind === 'db' ? '--db' : '--cache', { short: true, size: 15 });
   });
   // Save, then read back.
-  s += travel(t, 0.02, 0.1, M, S, '--gold', 'save') + travel(t, 0.1, 0.18, S, M, '--gold', 'saved r2');
-  if (t >= 0.18) s += chip(small ? 12 : M[0], M[1] - 56, 'needs ≥ r2', '--gold', { size: 15, anchor: small ? 'start' : 'middle' });
+  s += travel(t, 0.02, 0.1, M, S, '--c2', 'save') + travel(t, 0.1, 0.18, S, M, '--c2', 'saved r2');
+  if (t >= 0.18) s += chip(small ? 12 : M[0], M[1] - 56, 'needs ≥ r2', '--c2', { size: 15, anchor: small ? 'start' : 'middle' });
   const span = 0.62 / n, legs = routes.map((r, i) => [0.22 + i * span, 0.22 + (i + 1) * span - 0.02]);
   routes.forEach((r, i) => {
     const [a, b] = legs[i], mid = (a + b) / 2, end = small ? [r.at[0], r.at[1] - 44] : [r.at[0] - 44, r.at[1]];
     const ok = r.k === 'primary' ? v.primaryOk : false, answers = !(r.k === 'primary' && !v.primaryOk);
     const ask = r.k === 'replica' ? 'replayed?' : '';
     s += travel(t, a, answers ? mid : b, [S[0], S[1]], end, '--coral', ask);
-    if (answers) s += travel(t, mid, b, end, [S[0], S[1]], REV[r.rev], r.k === 'replica' ? 'no' : `r${r.rev}`);
+    if (answers) s += travel(t, mid, b, end, [S[0], S[1]], r.kind === 'db' ? '--db' : '--cache', r.k === 'replica' ? 'no' : `r${r.rev}`);
     if (t >= b) {
       const mx = small ? r.at[0] : r.at[0] + 62, my = small ? r.at[1] + 96 : r.at[1];
       s += ok ? tick(mx, my) : cross(mx, my, '--coral', 8);
@@ -525,9 +534,9 @@ function readDraw(t, variant, small) {
     }
   });
   const fin = 0.86;
-  if (t >= fin) s += travel(t, fin, 0.95, S, M, v.primaryOk ? '--gold' : '--coral');
+  if (t >= fin) s += travel(t, fin, 0.95, S, M, v.primaryOk ? '--cache' : '--coral');
   if (t >= 0.95) s += v.primaryOk
-    ? chip(small ? M[0] + 10 : M[0], M[1] + (small ? 96 : 92), 'GBP 22.00', '--gold', { size: 15 })
+    ? chip(small ? M[0] + 10 : M[0], M[1] + (small ? 96 : 92), 'GBP 22.00', '--cache', { size: 15 })
     : chip(small ? 8 : 8, M[1] + (small ? 96 : 92), small ? '503: not confirmed' : '503: saved, not confirmed', '--coral', { size: 15, anchor: 'start' });
   const outY = small ? 480 : 456;
   const out = { primary: 'Accept only r2 or later; otherwise read the primary', slow: 'If nothing confirms r2 in time, fail; never return r1', replica: 'A replica counts only once it has replayed the commit' }[variant] ?? '';
