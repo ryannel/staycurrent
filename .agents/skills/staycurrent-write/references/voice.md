@@ -82,9 +82,9 @@ and claims about what someone did need evidence; never invent them. Keep a mater
 unknown explicit in a draft and resolve it before calling the article complete. Ask the
 owner only for facts that require their knowledge.
 
-Ryan's descriptions can supply wording and facts when he has described the subject.
-Stay Current is an engineering publication, so its teaching examples need not all come
-from his personal experience. Distinguish the general principle from a worked product's
+When the owner has described the subject, their descriptions can supply wording and
+facts. Stay Current is an engineering publication, so its teaching examples need not all
+come from the owner's own experience. Distinguish the general principle from a worked product's
 specific behaviour and guarantees.
 
 ## Repair without leaving patches

@@ -56,17 +56,18 @@ brief and exit questions. A bounded repair retains the unaffected plan and check
 ## Accuracy
 
 Check consequential claims against primary sources, and list them under "Sources and
-further reading". Keep observed behaviour distinct from illustration. Claims about engine
-behaviour that rest on execution need a run on an owned, disposable instance; see
-[database verification](references/database-verification.md). Local builds, previews and
-disposable databases are safe: run them, fix what your change breaks and rerun them
-without asking.
+further reading". Keep observed behaviour distinct from illustration. A claim that an
+engine behaves a certain way, presented as something seen, needs a run on a disposable
+instance you started yourself; see
+[database verification](references/database-verification.md).
 
 ## Continuity
 
-A collection's example record in `docs/coverage/` fixes the shared facts; for caching it
-is `application-caching-2026-10-28-example.md`. Develop scenarios from it, keep names, values and roles consistent, and propose any
-extension to the orchestrator rather than inventing a conflicting fact. Familiar figures
+A collection's example record in `docs/coverage/` fixes the shared facts, such as
+`application-caching-2026-10-28-example.md` for the caching collection. Develop scenarios
+from it and keep names, values and roles consistent. When the article needs a fact the
+record lacks, propose it to the coordinator rather than inventing one, because another
+writer may be relying on the same record. Familiar figures
 should evolve as the explanation develops, keeping roles and visual meanings recognisable.
 
 ## Repairs
@@ -98,9 +99,10 @@ or typographical correction needs its affected explanation and later uses checke
   new or changed figures in both themes at desktop and 375 px. Retain unaffected checks
   for local repairs.
 
-Return an integrated article on its branch, previewed as `AGENTS.md` describes under Delivery,
-together with the check results. Note any scope or example changes you propose, and any
-limits on the evidence. In a collection, the coordinator arranges review. A standalone
+Return an integrated article on its branch, previewed on a `/review/` route as the
+repository's instruction file describes under Delivery. With it, give the check results
+and the commands that produced them, any scope or example changes you propose, and any
+limits on the evidence, such as rendered checks you could not run. In a collection, the coordinator arranges review. A standalone
 article goes on to the four lenses in [staycurrent-review](../staycurrent-review/SKILL.md),
 unless the owner asked for an unreviewed draft. Publication is a separate decision for
 the owner.
