@@ -110,8 +110,8 @@ represent invented total entry costs, including keys and bookkeeping, not alloca
 layout. No expiry occurs. This is a generic policy
 illustration, not an execution trace of Redis’s approximate LRU implementation.
 The reader-facing names in this figure are mug (P7), spoon (P8), bowl (P9) and
-plate (P10). Use those names when a product needs identifying; let the drawing
-show the sizes and sequence without repeating them in prose. The identifiers
+plate (P10). Use those names when a product needs identifying. The prose gives the sizes
+and sequence the eviction argument needs, because it must stand without the figure. The identifiers
 remain useful where a different figure is teaching cache-key identity.
 
 The deeper memory replay keeps its existing workload identifiers internally,
