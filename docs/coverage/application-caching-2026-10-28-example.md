@@ -117,9 +117,10 @@ the replay’s byte costs, request order or policy assumptions.
 ## Production scale for Handling cache misses
 
 Proposed 6 November 2026 by the cache-misses pilot planner, agreed by the coordinator,
-and published with Handling cache misses on 6 November 2026. Other articles have not
-yet been revised to use these facts. The Redis deployment (one primary with a replica) needs confirming with
-Operating a cache before wider use. These are invented facts at a realistic scale, so that real magnitudes fit
+and published with Handling cache misses on 6 November 2026. On 30 November 2026 the
+coordinator adopted them for the whole collection's rewrite, and confirmed the Redis
+deployment (one primary with a replica) for Operating a cache, which also explains when
+a single replaceable instance is enough. These are invented facts at a realistic scale, so that real magnitudes fit
 the shop. They are still not measurements of a running service. Where a figure is
 derived, the derivation is in the
 [dossier](application-caching-2026-10-28-dossier.md) (M11, M13). Nothing above

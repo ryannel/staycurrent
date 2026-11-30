@@ -43,6 +43,18 @@ questions, so these are written first, as the plan skill requires.
   example record and in the published Handling cache misses, so a lagging replica is
   not added to the record. Those questions pose the replica as a stated change.
   Question 7's list-variant count and price-change rate stay in the question.
+- Production-scale facts in the example record apply to every rewritten article.
+  Article-local invented settings (for example cache-benefits' 1-second local lifetime,
+  its 2.4/17 ms trace split and 24-card page) are labelled as invented in the article.
+- Caching with Redis: the adapter moves to the record's 150 ms request budget, 10 ms
+  cache timeout and 2 source slots per Server. Its scenarios are rerun on a disposable
+  local Redis; this host has Redis 7.0.15, not the 8.10.3 of the earlier evidence, so
+  the article states the version it was run against.
+- Lookup fan-out: Deciding what and where to cache states the cost of many lookups per
+  page; Caching with Redis owns the batched command (`MGET`) in code.
+- Operating a cache recommends the record's primary-with-replica deployment for the
+  example and says when a single replaceable instance is enough. A short mention of
+  Redis Cluster hash tags is acceptable there, pointing to Cache keys for key format.
 
 ## Review inputs
 
