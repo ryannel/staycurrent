@@ -3,9 +3,9 @@
 Planned 30 November 2026 for the caching rewrite. Brief, headings and boundaries are
 those on the `index` node of
 [application-caching-2026-10-28.yaml](../../../coverage/application-caching-2026-10-28.yaml);
-they are unchanged. The [dossier](../../../coverage/application-caching-2026-10-28-dossier.md)
-so far covers only Handling cache misses' items, so no dossier item is owned by this
-article. These questions are drawn from the brief, the
+they are unchanged. This article's research is in
+[dossier/index.md](../dossier/index.md) (30 November); the questions were first drawn
+from the brief, the
 [example record](../../../coverage/application-caching-2026-10-28-example.md) and the
 children's boundaries. Values come from the record: the teaching slices (Figures 1, 2
 and 6) and its production-scale section. Where a question adds a number, it says so.
@@ -34,8 +34,12 @@ treatment belongs, so the writer stops there.
    *Sketch:* the list needs about 60 s of database time every second uncached (roughly 60
    busy cores); a shared entry refilled once per 30 s needs about 5 ms a second. P7 is
    worth caching for volume. The search page hits almost never, so every request pays a
-   lookup and a save and fills memory with answers nobody reuses. Measured evaluation
-   belongs to *Deciding what and where to cache*.
+   lookup and a save and fills memory with answers nobody reuses; at a 3 ms fill it
+   would need about 24% hits just to break even on latency (dossier IM1). Before caching
+   the list, check its plan: an index can remove most of a list query's cost (dossier
+   ID1 observed 27–46 ms falling to under 0.5 ms), and the source must carry the query
+   whenever the cache is empty. Measured evaluation belongs to *Deciding what and where
+   to cache*.
 
 3. **Choose and defend.** The shop runs 20 `Server` instances. Defend a starting point
    for P7's card: a cache inside each process, or the shared Redis. Say what each
@@ -63,11 +67,19 @@ treatment belongs, so the writer stops there.
    deletes P7's key. A read that obtained revision 1 just before the commit saves its
    card just after the deletion. What do browsing readers see, for how long at most, and
    what does a customer pay at checkout? Why delete after the commit rather than before?
+   A colleague proposes write-through instead (put the GBP 22.00 card after the commit),
+   quoting vendor guidance that write-through data is never stale; another proposes
+   write-behind (write the card first, the database later). What does each change?
    *Sketch:* the cache serves GBP 20.00 until that entry expires, up to 30 s after the
    late fill, not after the commit; the TTL limits the entry's reuse, not the data's age.
    Checkout reads the source and charges GBP 22.00, so display and charge disagree.
-   Deleting before commit lets an ordinary miss reload the old price at once. Remedies
-   belong to *Freshness and invalidation* and *Versioned cache fills*.
+   Deleting before commit lets an ordinary miss reload the old price at once.
+   Write-through avoids the next miss, but the late fill can still overwrite the new
+   card, and so can a second writer's update applied in a different order: no pattern
+   makes the source and cache one transaction. Write-behind makes the cache the only
+   holder of an accepted price until it drains, so losing the cache loses the change;
+   it does not fit a disposable cache. Remedies belong to *Freshness and invalidation*
+   and *Versioned cache fills*.
 
 6. **Estimate and predict.** P7's entry expires at about 250 requests a second with a
    20 ms fill. Roughly how many callers miss before the first fill lands, and what does
@@ -97,9 +109,15 @@ treatment belongs, so the writer stops there.
    about 15 lines of pseudocode or your language, using `GET`, `SET … EX 30` and `DEL` on
    the full key. Treat a cache error differently from a miss, return the card when only
    the save fails, and do not invent a card or absence when the source read fails.
+   Which of these steps would a read-through cache library take over, and which
+   decisions would still be yours?
    *Sketch:* `GET`; on a value, decode and return; on a miss or a cache error, read the
    source; on source failure, return an error; build the card; `SET … EX 30`, ignoring
    (and counting) its failure; return the card. Update: commit at the source, then `DEL`.
+   Expiry goes in the same `SET`: a separate `EXPIRE`, or a later plain `SET`, can leave
+   an entry that never expires (dossier IF5). Read-through moves the lookup, source call
+   and save behind a loader, and may share one load per key; key identity, freshness,
+   error handling and what the source may absorb stay with the application.
    Timeouts, validation and connections belong to *Caching with Redis*.
 
 9. **Diagnose.** A before-and-after view (rates and latency invented beyond the record):
@@ -110,7 +128,8 @@ treatment belongs, so the writer stops there.
    performance?
    *Sketch:* the cache is working; fills grew with traffic from about 1,200 to about 2,160
    a second, past the 2,000 allowance, so the database is the bottleneck shared with
-   checkout. Next: fill rate and source latency against the allowance, then where the card
+   checkout. The source had been sized to the warm cache's fill rate, AWS's "modal
+   behaviour" (dossier ID7). Next: fill rate and source latency against the allowance, then where the card
    path spends its time. A steady hit ratio hides miss volume. Before depending on it,
    test the service with a cold or unavailable cache. Diagnosis practice belongs to
    *Operating a cache*.
@@ -122,11 +141,34 @@ treatment belongs, so the writer stops there.
     *Sketch:* cached pages save disk reads inside the database; the card cache saves the
     round trip, the three queries and assembly, and database concurrency. It adds a second
     copy that can go stale, a dependency that can fail, memory to manage and a cold-start
-    load on the source. The teammate is right when the query is cheap enough, or reuse is
-    low enough, that the source meets the latency and capacity needed without a copy.
+    load on the source. A buffer hit ratio near 100% says nothing about the query's
+    cost: an unindexed list ran 27–46 ms with every page in memory (dossier IM6). The
+    teammate is right when the query is cheap enough, or reuse is low enough, that the
+    source meets the latency and capacity needed without a copy: on one host an indexed
+    card read cost about 0.06 ms, a few times a loopback Redis `GET` (dossier IM2).
 
 Hard by the reference's definition: 1, 2, 3, 5, 6, 7, 8, 9 and 10 (estimate, choose and
 defend, predict, write, diagnose). Question 4 is a diagnosis at an introductory level.
+
+## Revisions after research
+
+30 November 2026, after [dossier/index.md](../dossier/index.md).
+
+- **Standard patterns had no question.** An expert expects cache-aside, read-through,
+  write-through and write-behind named and distinguished, and two vendor sources (AWS
+  ElastiCache, Microsoft) claim write-through is never stale. Rather than add an
+  eleventh question, Q5 now tests write-through and write-behind against the price
+  change, and Q8 asks what a read-through library takes over. Write-through's races
+  stay with *Freshness and invalidation*.
+- **Fix the source first.** The research (ID1, IM6) shows an index can remove most of a
+  list query's cost while the database's buffer hit ratio stays near 100%. Q2's and
+  Q10's sketches now include checking the query and the break-even hit ratio (IM1);
+  the questions' wording is unchanged.
+- **Expiry in one command.** Q8's sketch adds that a separate `EXPIRE` or a later plain
+  `SET` can leave an entry without expiry (IF5, observed on Redis 7.0.15).
+- **Capacity sized to the warm cache.** Q9's sketch names AWS's modal behaviour (ID7).
+- No question was wrong or unanswerable at this level. Observed loopback timings are
+  orders of magnitude only; the questions keep the record's invented production values.
 
 ## Visual coverage map
 
