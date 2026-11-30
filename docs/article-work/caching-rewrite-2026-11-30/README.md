@@ -23,6 +23,8 @@ branch is pushed to `main` after review.
 - Example record: [application-caching-2026-10-28-example.md](../../coverage/application-caching-2026-10-28-example.md)
 - Exit questions and visual coverage maps for the eight articles: `planning/<key>.md`,
   with the questions copied into the tree.
+- Dossier research for the eight articles: `dossier/<key>.md`, merged into the shared
+  dossier once each is accepted.
 
 The tree, briefs and article boundaries are unchanged. The eight articles had no exit
 questions, so these are written first, as the plan skill requires.
@@ -68,14 +70,14 @@ questions, so these are written first, as the plan skill requires.
 
 | Article | Stage |
 | --- | --- |
-| index | planning |
-| cache-benefits | planning |
-| cache-keys | planning |
-| freshness | planning |
-| versioned-fills | planning |
-| cache-memory | planning |
-| redis | planning |
-| operating-caches | planning |
+| index | exit questions written; dossier research running |
+| cache-benefits | exit questions written; dossier research running |
+| cache-keys | exit questions written; dossier research running |
+| freshness | exit questions written; dossier research running |
+| versioned-fills | exit questions written; dossier research running |
+| cache-memory | exit questions being written |
+| redis | exit questions written; dossier research running |
+| operating-caches | exit questions written; dossier research running |
 
 ## Findings
 
