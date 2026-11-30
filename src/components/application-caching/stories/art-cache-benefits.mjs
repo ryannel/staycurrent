@@ -335,7 +335,7 @@ function copyStrip(x, y, w, view, small, p) {
 function fleet(t, small, v) {
   const n = v === '40' ? 40 : 20, W = small ? 440 : 760, model = fleetModel[n];
   const cols = n === 40 ? 8 : 5, sp = n === 40 ? (small ? 30 : 32) : (small ? 40 : 44), r = n === 40 ? 6 : 8;
-  const colH = 590, columns = small ? [[W / 2, 0], [W / 2, colH]] : [[195, 0], [565, 0]];
+  const colH = 590, columns = small ? [[W / 2, 0], [W / 2, colH]] : [[205, 0], [565, 0]];
   const p = ease(phase(t, .15, .65)), q = phase(t, .55, .95);
   let s = '';
   [['A cache in each Server', 'local'], ['One shared cache', 'shared']].forEach(([title, kind], i) => {
@@ -355,7 +355,7 @@ function fleet(t, small, v) {
     if (kind === 'local') {
       const [x0, y0] = spot(0);
       s += T(x0 - r - 12, y0 - 2, 'restarted:', { size: 14, colour: '--color-text-secondary', anchor: 'end' }) + T(x0 - r - 12, y0 + 15, 'empty', { size: 14, colour: '--color-text-secondary', anchor: 'end' });
-      s += T(cx, clusterBottom + 56, `${n} Servers, ${n} separate caches`, { size: small ? 16 : 17, colour: '--color-text-secondary' });
+      s += chip(cx - 6, clusterBottom + 52, '~0.01 ms a hit', '--teal', { size: 14, anchor: 'end' }) + T(cx + 8, clusterBottom + 57, `${n} separate caches`, { size: small ? 16 : 17, colour: '--color-text-secondary', anchor: 'start' });
     } else {
       s += ringIcon(cx, clusterBottom + 50, 22) + T(cx + 34, clusterBottom + 56, 'Redis', { size: 18, anchor: 'start' });
       s += chip(cx - 34, clusterBottom + 52, '0.4 ms a hit', '--teal', { size: 14, anchor: 'end' });
@@ -413,10 +413,11 @@ function layerCounts(t, small) {
     s += ringIcon(Lx, y, 30) + T(Lx, y - 92, 'Local copies', { size: 18 }) + T(Lx, y - 70, '1 s, each Server', { size: 15, colour: '--color-text-secondary' });
     s += ringIcon(Rx, yR, 30) + T(Rx, y - 92, 'Redis', { size: 18 }) + T(Rx, y - 70, '30 s', { size: 15, colour: '--color-text-secondary' });
     s += database(Dx, yF, 'Database');
-    if (p1 > .9) s += T(Lx + 110, y + 205, '8,900 answered locally', { size: 18, weight: 600 }) + T(Lx + 110, y + 229, '44%, mostly the hottest cards', { size: 16, colour: '--color-text-secondary' }) + T((Lx + Rx) / 2 + 30, y + 34, '11,100 lookups', { size: 17 }) + T((Lx + Rx) / 2 + 30, y + 56, 'rarer cards, more misses', { size: 15, colour: '--color-text-secondary' });
+    if (p1 > .9) s += T(Lx + 110, y + 205, '8,900 answered locally', { size: 18, weight: 600 }) + T(Lx + 110, y + 229, '44%, mostly the hottest cards', { size: 16, colour: '--color-text-secondary' }) + T((Lx + Rx) / 2 + 55, y + 34, '11,100 lookups', { size: 17 }) + T((Lx + Rx) / 2 + 55, y + 56, 'rarer cards, more misses', { size: 15, colour: '--color-text-secondary' });
     if (p2 > .9) s += T(Rx + 115, y + 205, '9,900 answered by Redis', { size: 18, weight: 600 }) + T(Rx + 115, y + 229, '89% of the lookups it sees', { size: 16, colour: '--color-text-secondary' }) + T(Rx + 115, y + 251, 'was 94% of all 20,000', { size: 16, colour: '--color-text-secondary' }) + T((Rx + Dx) / 2 + 10, yF - 16, '1,200 fills', { size: 17, weight: 600 });
-    if (t > .85) s += T(W / 2, 515, 'Overall 94% answered from a copy: 0.44 + 0.56 × 0.89', { size: 20 });
-    return svg(s, small, W, 540);
+    if (p2 > .9) s += chip(Lx + 110, y + 284, '~0.01 ms a hit', '--teal', { size: 15 }) + chip(Rx + 115, y + 284, '0.4 ms a hit', '--teal', { size: 15 });
+    if (t > .85) s += T(W / 2, 535, 'Overall 94% answered from a copy: 0.44 + 0.56 × 0.89', { size: 20 }) + T(W / 2, 565, 'Saves about 9,000 Redis lookups a second and 0.44 × 0.4 ≈ 0.2 ms a request', { size: 17, colour: '--color-text-secondary' }) + T(W / 2, 588, 'Database fills are unchanged', { size: 17, colour: '--color-text-secondary' });
+    return svg(s, small, W, 610);
   }
   const x = 150, Ly = 170, Ry = 380, Dy = 600, xL = x + h0 / 2 - hl / 2, xR = x - h0 / 2 + hr / 2, xH = xR + hr / 2 - hh / 2, xF = xR - hr / 2 + hf / 2;
   s += band(`M${x} 70V${Ly}`, h0, '--blue', 1, .8);
@@ -430,8 +431,9 @@ function layerCounts(t, small) {
   s += database(xF, Dy, 'Database');
   if (p1 > .9) s += T(x + 200, Ly + 122, '8,900 answered', { size: 17, weight: 600 }) + T(x + 200, Ly + 144, 'locally: 44%,', { size: 16, colour: '--color-text-secondary' }) + T(x + 200, Ly + 164, 'the hottest cards', { size: 16, colour: '--color-text-secondary' }) + T(xR - 46, (Ly + Ry) / 2, '11,100', { size: 15, anchor: 'end' }) + T(xR - 46, (Ly + Ry) / 2 + 20, 'lookups', { size: 15, anchor: 'end' });
   if (p2 > .9) s += T(x + 200, Ry + 122, '9,900 answered by', { size: 17, weight: 600 }) + T(x + 200, Ry + 144, 'Redis: 89% of', { size: 16, colour: '--color-text-secondary' }) + T(x + 200, Ry + 164, 'its lookups', { size: 16, colour: '--color-text-secondary' }) + T(x + 200, Ry + 184, '(was 94% of all)', { size: 16, colour: '--color-text-secondary' }) + T(xF - 20, Dy - 60, '1,200 fills', { size: 16, weight: 600, anchor: 'end' });
-  if (t > .85) s += T(W / 2, 715, 'Overall 94%: 0.44 + 0.56 × 0.89', { size: 19 });
-  return svg(s, small, W, 740);
+  if (p2 > .9) s += chip(x + 200, Ly + 196, '~0.01 ms a hit', '--teal', { size: 14 }) + chip(x + 200, Ry + 214, '0.4 ms a hit', '--teal', { size: 14 });
+  if (t > .85) s += T(W / 2, 715, 'Overall 94%: 0.44 + 0.56 × 0.89', { size: 19 }) + T(W / 2, 745, 'Saves about 9,000 Redis lookups', { size: 16, colour: '--color-text-secondary' }) + T(W / 2, 767, 'a second and 0.44 × 0.4 ≈ 0.2 ms', { size: 16, colour: '--color-text-secondary' }) + T(W / 2, 789, 'a request. Database fills are unchanged', { size: 16, colour: '--color-text-secondary' });
+  return svg(s, small, W, 805);
 }
 function layerChange(t, small) {
   const W = small ? 440 : 760, L = small ? 132 : 170, R = W - 24, x = sec => L + (R - L) * sec / 1.5, now = 1.5 * ease(phase(t, 0, .85));
@@ -488,9 +490,12 @@ function phases(t, small) {
     if (key === 'steady' && t > .9) s += P(`M${x} ${base + 50}H${x + w}`, { colour: '--teal', width: 2 }) + T(x + w / 2, base + 74, 'a warmed-only test', { size: 15 }) + T(x + w / 2, base + 94, 'sees only this', { size: 15 });
   });
   const ly = small ? 705 : 470;
-  s += P(`M${W / 2 - (small ? 170 : 200)} ${ly - 5}H${W / 2 - (small ? 140 : 170)}`, { colour: '--color-text', width: 1.3, dash: '5 4' }) + T(W / 2 - (small ? 132 : 162), ly, 'fill allowance, 2,000 a second', { size: 15, anchor: 'start' });
+  s += P(`M${W / 2 - (small ? 170 : 280)} ${ly - 5}H${W / 2 - (small ? 140 : 250)}`, { colour: '--color-text', width: 1.3, dash: '5 4' });
+  s += small
+    ? T(W / 2 - 132, ly, 'fill allowance, 2,000 a second,', { size: 15, anchor: 'start' }) + T(W / 2 - 132, ly + 20, 'of about 2,500 the database sustains', { size: 15, anchor: 'start' })
+    : T(W / 2 - 242, ly, 'fill allowance, 2,000 a second, of about 2,500 the database sustains', { size: 15, anchor: 'start' });
   s += T(small ? 20 : 20, small ? 30 : 30, 'Card fills offered to the database, per second', { size: small ? 16 : 18, colour: '--color-text-secondary', anchor: 'start' });
-  return svg(s, small, W, small ? 730 : 495);
+  return svg(s, small, W, small ? 750 : 495);
 }
 
 const workAlt = v => {
@@ -541,9 +546,9 @@ export const scenes = {
   fleet: scene({
     title: 'Twenty caches or one', duration: 6000, draw: fleet, defaultVariant: '20',
     actions: [{ value: '20', label: '20 Servers' }, { value: '40', label: '40 Servers' }],
-    alt: 'Twenty Servers each with a 30-second local cache send about 5,300 fills a second to the database, above the 2,000 fill allowance, and hold about 158,000 card copies at a 74% hit ratio; one restarted Server’s cache is empty. One shared Redis cache, 0.4 ms away, sends about 1,200 fills a second and holds about 35,000 cards at 94%. A card asked once a second hits about 97% of the time in the shared copy, but each local copy sees one request in 20 and hits about 60%.',
-    altFor: v => v === '40' ? 'With 40 Servers, local caches send about 6,400 fills a second and hold about 193,000 copies at a 68% hit ratio; each local copy of a card asked once a second sees one request in 40 and hits about 43%. The shared cache is unchanged: about 1,200 fills a second and 35,000 cards, and its copy of that card hits about 97%.' : 'Twenty Servers each with a 30-second local cache send about 5,300 fills a second to the database, above the 2,000 fill allowance, and hold about 158,000 card copies at a 74% hit ratio; one restarted Server’s cache is empty. One shared Redis cache, 0.4 ms away, sends about 1,200 fills a second and holds about 35,000 cards at 94%. A card asked once a second hits about 97% of the time in the shared copy, but each local copy sees one request in 20 and hits about 60%.',
-    caption: 'The same 20,000 card requests a second with a 30-second entry lifetime, computed from the shop’s invented popularity model. Below each fleet, one card asked about once a second, followed for 100 s through one copy with sample arrival times: coral ticks are fills, teal ticks are hits, and bars show when the copy exists. The load balancer gives each local copy only its share of the requests, so most local copies expire before they are reused. The fill allowance is the share of the database set aside for card fills.',
+    alt: 'Twenty Servers each with a 30-second local cache send about 5,300 fills a second to the database, above the 2,000 fill allowance, and hold about 158,000 card copies at a 74% hit ratio; one restarted Server’s cache is empty. A local hit is a memory read of about 0.01 ms. One shared Redis cache, 0.4 ms a hit, sends about 1,200 fills a second and holds about 35,000 cards at 94%. A card asked once a second hits about 97% of the time in the shared copy, but each local copy sees one request in 20 and hits about 60%.',
+    altFor: v => v === '40' ? 'With 40 Servers, local caches send about 6,400 fills a second and hold about 193,000 copies at a 68% hit ratio; each local copy of a card asked once a second sees one request in 40 and hits about 43%. A local hit still costs about 0.01 ms against 0.4 ms for Redis. The shared cache is unchanged: about 1,200 fills a second and 35,000 cards, and its copy of that card hits about 97%.' : 'Twenty Servers each with a 30-second local cache send about 5,300 fills a second to the database, above the 2,000 fill allowance, and hold about 158,000 card copies at a 74% hit ratio; one restarted Server’s cache is empty. A local hit is a memory read of about 0.01 ms. One shared Redis cache, 0.4 ms a hit, sends about 1,200 fills a second and holds about 35,000 cards at 94%. A card asked once a second hits about 97% of the time in the shared copy, but each local copy sees one request in 20 and hits about 60%.',
+    caption: 'The same 20,000 card requests a second with a 30-second entry lifetime, computed from the shop’s invented popularity model. Below each fleet, one card asked about once a second, followed for 100 s through one copy with sample arrival times: coral ticks are fills, teal ticks are hits, and bars show when the copy exists. The load balancer gives each local copy only its share of the requests, so most local copies expire before they are reused. A local hit reads the Server’s own memory: about 0.01 ms even when it decodes the card, against 0.4 ms for a round trip to Redis. The fill allowance is the 2,000 a second, of the roughly 2,500 the database sustains, that the shop sets aside for card fills.',
   }),
   placement: scene({
     title: 'Separate copies, separate lifetimes', duration: 14000, draw: placement,
@@ -553,13 +558,13 @@ export const scenes = {
   layers: scene({
     title: 'A layer in front of Redis', duration: 7000, draw: layers, defaultVariant: 'counts',
     actions: [{ value: 'counts', label: 'Where requests are answered' }, { value: 'change', label: 'After a price change' }],
-    alt: 'Of 20,000 card requests a second, about 8,900, mostly for the hottest cards, are answered by 1-second local copies. The remaining 11,100, weighted towards rarer cards, reach Redis, which answers about 9,900, or 89% of what it sees, down from 94% of all 20,000 without the local layer. About 1,200 become database fills. Overall, 94% are answered from a copy.',
-    altFor: v => v === 'change' ? 'P7’s price changes to £22 at 0.3 seconds and its Redis key is deleted. Server A’s local copy of £20 lasts until 1.0 second and Server B’s until 1.2 seconds; each then refills with £22.' : 'Of 20,000 card requests a second, about 8,900, mostly for the hottest cards, are answered by 1-second local copies. The remaining 11,100, weighted towards rarer cards, reach Redis, which answers about 9,900, or 89% of what it sees, down from 94% of all 20,000 without the local layer. About 1,200 become database fills. Overall, 94% are answered from a copy.',
+    alt: 'Of 20,000 card requests a second, about 8,900, mostly for the hottest cards, are answered by 1-second local copies. The remaining 11,100, weighted towards rarer cards, reach Redis, which answers about 9,900, or 89% of what it sees, down from 94% of all 20,000 without the local layer. About 1,200 become database fills. Overall, 94% are answered from a copy. A local hit costs about 0.01 ms against 0.4 ms for a Redis hit, so the layer saves about 9,000 Redis lookups a second and about 0.2 ms of mean request time; database fills are unchanged.',
+    altFor: v => v === 'change' ? 'P7’s price changes to £22 at 0.3 seconds and its Redis key is deleted. Server A’s local copy of £20 lasts until 1.0 second and Server B’s until 1.2 seconds; each then refills with £22.' : 'Of 20,000 card requests a second, about 8,900, mostly for the hottest cards, are answered by 1-second local copies. The remaining 11,100, weighted towards rarer cards, reach Redis, which answers about 9,900, or 89% of what it sees, down from 94% of all 20,000 without the local layer. About 1,200 become database fills. Overall, 94% are answered from a copy. A local hit costs about 0.01 ms against 0.4 ms for a Redis hit, so the layer saves about 9,000 Redis lookups a second and about 0.2 ms of mean request time; database fills are unchanged.',
     caption: 'A 1-second local layer on each of the 20 Servers, ahead of Redis’s 30-second entries. In the counts, band widths are proportional to requests a second, computed from the invented model.',
   }),
   phases: scene({
     title: 'What a warmed test leaves out', duration: 9000, draw: phases,
     alt: 'Card fills offered to the database in four separate 10-second runs. From an empty cache, about 9,800 a second at first, above the 2,000 allowance for about six seconds. Warm and steady, about 1,200. When the popular set shifts, a brief peak near 3,700, about three times the steady level, above the allowance for half a second. With Redis unavailable, about 20,000 a second.',
-    caption: 'Demand offered to the database in four test phases, simulated with the shop’s invented workload and no admission limit.',
+    caption: 'Demand offered to the database in four test phases, simulated with the shop’s invented workload. Each point is the average over a quarter-second, so an empty cache starts near 9,800 a second rather than 20,000: the hottest cards are filled within that first quarter-second. Nothing limits fills, so these lines are everything offered to the database.',
   }),
 };
