@@ -180,4 +180,62 @@ figures at either width.
 
 ## Part 2: after the informed material
 
-(Written after reading the findings and the article prose; see below.)
+Read after Part 1 was saved: M1 to M3 and the Low list in
+`cache-memory-visual-v2-informed.md`, the repairer's notes in
+`cache-memory-repairs-v2.md`, and the article prose around Figures 2, 4 and 8 on the
+963a6be build. Part 1 is unchanged.
+
+### Did my account match the intended lesson?
+
+| Figure | Intended lesson (from the prose) | My account | Match |
+|---|---|---|---|
+| 2 | Skewed popularity; with room for every card the 6% of misses are all expiry, so memory cannot help; misses sort by cause and only capacity misses respond to memory; a 5,000 share costs ~4,200 fills and a 20,000 share ~2,200, both over the 2,000 allowance; LRU does worse than a perfect policy; budget first, policy second; expiry sets the flat end at ~35,000 resident. | All of these, including the expiry cause and the no-room/expired split, read from the figure itself rather than supplied. I also took "expiry bounds the resident set and so the memory" from the badges. I did not phrase "a better policy recovers 72 to 79%, only memory recovers 79 to 94%" as such, but I read the LRU gap as smaller than the room gap and named room size as the first decision. | Yes |
+| 4 | maxmemory limits only data counted for eviction; a stalled replica's output buffer is outside it; RSS reached 212 MiB, 2.7× the limit; after draining, used_memory fell to 80 but RSS stayed ~148 MiB because the allocator kept memory; a 128 MiB container would have killed the process; so leave measured headroom. | Same, including the conditional "would" and the allocator retention. The client-output-buffer-limit and full-resync material is prose only, which is fine. | Yes |
+| 8 | volatile- policies evict only keys with an expiry; when fills lack one, Redis evicts all 20,000 v1 cards and then refuses every later fill, behaving like noeviction; reads still work; repair is to restore the expiry and use allkeys-lru (or -lfu) on a cache-only instance; under allkeys-lru all fills succeed. | Same, including the order (evictions end, then refusals begin) and the choice of allkeys-lru. | Yes |
+
+### Prior findings
+
+- **M1 (Figure 8 counters out of order): resolved.** I polled the visible counters every
+  40 ms through each tab. Under volatile-lru, evicted_keys climbs to 20,000 with
+  errorstat_OOM at 0 and no "OOM: refused" tag; only after 20,000 does OOM rise, ending at
+  19,250 while evictions hold. allkeys-lru never showed a refusal; noeviction never showed
+  an eviction. This agrees with the repairer's rerun note.
+- **M2 (Figure 4 phone badge overclaims): resolved.** At 375 px the badge reads "A 128
+  MiB container would kill it" and the limit label reads "container 128 MiB", in both
+  themes.
+- **M3 (Figure 2 does not show why misses occur): resolved.** The shading and key split
+  misses into "no room in the cache" and "expired before next request" on every tab. In
+  Part 1 I read the expiry cause and the room-versus-expiry split from the figure without
+  supplying them, which was the test M3 set.
+- **Low 1 (allkeys-lru survivors unexplained): largely resolved.** The sampling note
+  told me why old keys survive. A residual remains as new Low A below.
+- **Low 9 (Figure 8 tint reverses in dark mode): resolved.** Outlined cells read the same
+  way in both themes.
+
+### Remaining observations (none Critical or Medium)
+
+- **Low A. Figure 8, allkeys-lru: "Every fill stored" against 29 hollow cells.** The
+  prose's "all succeeded" means accepted; the grid shows about 11,000 of the run's own
+  fills already evicted again. "Every fill accepted", at both widths, would remove
+  the apparent contradiction.
+- **Low B. Figure 2, the right-hand miss bar is unlabelled.** I had to guess that the
+  small box at x = 50,000 is the stacked miss split. It duplicates the key, so either
+  label it or drop it.
+- **Low C. Figure 4, the 182 MiB label.** The used_memory total sits beside a bar that
+  is mostly "not counted", which invites "eviction failed". Showing "80 counted + 102
+  not counted" (the prose's own numbers) would let the bar say what the prose says. The
+  30 MiB between used_memory and RSS in the stalled view is unexplained in both figure
+  and prose; acceptable.
+- **Low D. Figure 4 opens on "Replica stalled".** The default view starts mid-story;
+  opening on "Replica keeping up" would match the tab order.
+- **Low E. Figure 8 small counts.** "fills to come" rounds up to the next 1,000, so
+  early frames show hundreds of evictions or refusals against "40,000 fills to come";
+  and the 750 extra stored fills under volatile-lru (explained in prose by the missing
+  expiry entry) and the 181 fills noeviction accepted are not explained in the figure.
+  Neither misleads on the lesson.
+- **Low F. Phone banners.** At 375 px, Figure 4's and Figure 8's banners drop their second
+  clause ("data at the limit", "old keys of both kinds evicted"). The drawings still
+  carry it, so this is acceptable.
+- **Low G. Figure 2's "Shared" tabs.** The tab name does not say what the memory is
+  shared with; the prose says another Redis instance used by other applications. A
+  caption phrase ("a Redis shared with other applications") would close it.
