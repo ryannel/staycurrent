@@ -126,6 +126,7 @@ at once, so later assignments wait for a free slot.
 | Plan L4: client-side caching ownership stated three ways | Accepted. The README decision governs; writers are told | Writer briefs | Writers |
 | Plan L6: redis-py pin | Accepted. A pin change rechecks the quoted defaults | Redis writer brief | Redis writer |
 | Article reviews (all eight): every Critical and Medium finding accepted | Accepted as consolidated in `reviews/<key>-findings.md` | Repairs running | Pending confirmation |
+| Freshness repair: monotonic reads not drawn (finding 13) | Accepted as a gap: a two-request ordering rule, taught in prose; Figure 2 carries the age-enforcement lesson | `freshness.astro` | `reviews/freshness-confirmation.md` |
 | Writer note: the downloadable `cache_lab.py` (shared by Caching with Redis and Versioned cache fills) fails where `redis-server` is a symlink, as on Debian | Accepted as Low; repaired with the article repairs | Pending | Pending |
 | Plan L7: the introduction carries many figures | Accepted. Merge the planned extra burst figure into Figure 5 | Index writer brief | Visual review |
 
