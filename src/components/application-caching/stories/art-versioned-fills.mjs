@@ -81,6 +81,7 @@ const metaColumns = [['db', 'Database'], ['key', 'P7 key'], ['meta', 'Newest hea
 const rebuildColumns = [['db', 'Database'], ['key', 'P7 key'], ['meta', 'Newest heard', 'Newest'], ['a', 'Server A'], ['b', 'Server B']];
 const callerColumns = [['db', 'Database'], ['key', 'P7 key'], ['a', 'Server A'], ['browser', 'Browser'], ['merchant', 'Merchant']];
 const designColumns = [['max', 'Remembered max', 'Remembered'], ['token', 'Fill token', 'Token'], ['lookup', 'Revision lookup', 'Lookup']];
+const lookupColumns = [['db', 'Database'], ['r1', 'Card :r1', ':r1'], ['r2', 'Card :r2', ':r2'], ['a', 'Server A'], ['b', 'Server B']];
 
 // Fill in carried-over values, and mark which cells changed at each step.
 function resolve(columns, start, steps) {
@@ -103,7 +104,7 @@ function table(t, small, columns, model) {
   const colX = i => colLeft + (W - colLeft) / columns.length * (i + 0.5);
   let s = '';
   columns.forEach(([, head, short], i) => { s += text(colX(i), 22, small && short ? short : head, { size: small ? 15 : wide ? 16 : 17, colour: '--color-text-secondary' }); });
-  if (!small) s += text(0, 22, 'Operation', { size: 17, colour: '--color-text-secondary', anchor: 'start' });
+  if (!small) s += text(0, 22, model.head ?? 'Operation', { size: 17, colour: '--color-text-secondary', anchor: 'start' });
   let y = 42;
   const n = rows.length;
   rows.forEach((row, i) => {
@@ -141,7 +142,7 @@ const schedules = {
       { op: '.050  A misses and reads £20, revision 1', set: { a: holdsA } },
       { op: '.100  B, which missed earlier, saves its card', set: { key: card1, b: holdsB1 } },
       { op: '.120  Revision 2 commits: £22', set: { db: db2 } },
-      { op: '.140  Worker: DEL P7 key → 1', set: { key: absent } },
+      { op: '.140  Worker: DEL P7 key → 1, removing B’s card', set: { key: absent } },
       { op: '.180  A: SET P7 key … EX 30 → OK', set: { key: card1 } },
     ],
     outcome: ['£20 is cached until 12:00:30.180, while the database says £22.'],
@@ -198,11 +199,11 @@ const schedules = {
       { op: 'After the restart, B reads revision 1 to rebuild', set: { b: holdsB1 } },
       { op: 'A misses and reads £20, revision 1', set: { a: holdsA } },
       { op: 'Revision 2 commits: £22', set: { db: db2 } },
-      { op: 'Invalidation finds no number, so drops r2', set: {} },
+      { op: 'Old script: no number to raise, so r2 is dropped', set: {} },
       { op: 'B writes the rebuilt number: r1', set: { meta: heard(1) } },
       { op: 'A publishes r1: 1 is not below 1 → 1', set: { key: card1 } },
     ],
-    outcome: ['£20 is cached for 30 seconds. The invalidation fell between the rebuild’s read and its write.'],
+    outcome: ['£20 is cached for 30 seconds. So the invalidation must create a missing number: with r2 recorded, A’s publish → 0.'],
   },
   runid: {
     start: { db: db1, key: absent, meta: noneYet, a: none, b: none },
@@ -215,6 +216,18 @@ const schedules = {
       { op: 'B publishes r2: still Y, nothing heard → 1', set: { key: card2 } },
     ],
     outcome: ['Only the read from before the restart is refused. B’s card is saved, so P7 refills like any cold cache.'],
+  },
+  // A number lost while the server keeps running: run_id cannot see it.
+  sameRun: {
+    start: { db: db1, key: absent, meta: noneYet, a: none, b: none },
+    steps: [
+      { op: 'A notes run_id X, reads £20, revision 1', set: { a: holdsA } },
+      { op: 'Revision 2 commits; its invalidation records r2', set: { db: db2, meta: heard(2) } },
+      { op: 'The number expires, is evicted or is flushed', set: { meta: missing } },
+      { op: 'No restart, so run_id is still X', set: {} },
+      { op: 'A publishes r1: still X, nothing heard → 1', set: { key: card1 } },
+    ],
+    outcome: ['£20 is cached for 30 seconds. run_id changes only on a restart, so the number must never expire, be evicted or be flushed.'],
   },
   token: {
     start: { db: db1, key: absent, a: none, b: none },
@@ -313,14 +326,14 @@ const schedules = {
   checked: {
     start: { db: db1, key: absent, a: none, b: none },
     steps: [
-      { op: 'A reserves loading:A@X on primary X; the replica copies it', set: { key: loading('A') } },
+      { op: 'A reserves loading:A@X on run_id X; the replica copies it', set: { key: loading('A', 'A@X') } },
       { op: 'A reads £20, revision 1', set: { a: holdsA } },
       { op: 'Revision 2 commits: £22', set: { db: db2 } },
       { op: 'Primary: DEL → 1; the replica never gets it', set: { key: absent } },
-      { op: 'Failover: replica Y becomes primary', set: { key: loading('A') } },
-      { op: 'A: publish with token A on Y → 0', set: {} },
+      { op: 'Failover: the replica, run_id Y, becomes primary', set: { key: loading('A', 'A@X') } },
+      { op: 'A: publish with token A on run_id Y → 0', set: {} },
     ],
-    outcome: ['Refused. The copied record names node X, and this is node Y.'],
+    outcome: ['Refused. The copied record names run_id X, and this node is run_id Y.'],
   },
   delayed: {
     start: { db: db1, key: absent, a: none, browser: none, merchant: none },
@@ -330,9 +343,9 @@ const schedules = {
       { op: 'A: publish with token A → 1', set: { key: card1, browser: card1, merchant: fromDb2 } },
       { op: 'About 2 s later: DEL → 1', set: { key: absent, browser: miss } },
       { op: 'B: reserve, read £22, publish → 1', set: { key: card2, browser: card2, merchant: card2 } },
-      { op: 'The same DEL delivered again → 1', set: { key: absent, browser: miss, merchant: fromDb2 } },
+      { op: 'Worker crashed before marking it done: same DEL again → 1', set: { key: absent, browser: miss, merchant: fromDb2 } },
     ],
-    outcome: ['Browsers get £20 for about 2 s; the merchant gets £22 throughout. The repeat costs one more fill.'],
+    outcome: ['Browsers get £20 for about 2 s; the merchant gets £22 throughout. The redelivered DEL removed a good card: wasted work, not a fix.'],
   },
   replicaLate: {
     start: { db: db1, key: absent, a: none, browser: none, merchant: none },
@@ -342,9 +355,9 @@ const schedules = {
       { op: 'A: publish with token A → 1', set: { key: card1, browser: card1, merchant: fromDb2 } },
       { op: 'About 2 s later: DEL → 1', set: { key: absent, browser: miss } },
       { op: 'B: reserve; the replica is still at r1; publish → 1', set: { key: card1, browser: card1 } },
-      { op: 'The same DEL delivered again → 1', set: { key: absent, browser: miss } },
+      { op: 'Worker crashed before marking it done: same DEL again → 1', set: { key: absent, browser: miss } },
     ],
-    outcome: ['B read the lagging replica too, so the repeat removed an old card, not a good one.'],
+    outcome: ['B read the lagging replica too, so B saved £20 again. The replica, not the token, decided that; the redelivery only happened to remove it.'],
   },
   replica: {
     start: { db: db1, key: absent, a: none, browser: none, merchant: none },
@@ -359,17 +372,35 @@ const schedules = {
   },
   // Figure 7: one situation per row, one design per column.
   designs: {
+    head: 'Situation',
     start: { max: none, token: none, lookup: none },
     steps: [
       { op: 'Old fill lands after a processed delete', set: { max: good('refused'), token: good('refused'), lookup: good('never read') } },
       { op: 'The delete arrives 2 s late', set: { max: stale('£20 for 2 s'), token: stale('£20 for 2 s'), lookup: good('£22 at once') } },
-      { op: 'Someone runs FLUSHALL', set: { max: stale('£20 for 30 s'), token: good('refused'), lookup: good('unaffected') } },
-      { op: 'Failover loses a delete', set: { max: asks('run_id check'), token: asks('run_id check'), lookup: good('unaffected') } },
+      { op: 'Fill read from a lagging replica after the delete', set: { max: good('refused'), token: stale('£20 for 30 s'), lookup: good('never read') } },
+      { op: 'FLUSHALL, eviction or expiry: same run_id', set: { max: stale('£20 for 30 s'), token: good('refused'), lookup: good('unaffected') } },
+      { op: 'Failover during a fill, run_id checked', set: { max: good('refused'), token: good('refused'), lookup: good('unaffected') } },
+      { op: 'Failover loses the delete of a saved old card', set: { max: stale('£20 ≤ 30 s'), token: stale('£20 ≤ 30 s'), lookup: good('never read') } },
+      { op: 'Invalidations replayed to the new primary', set: { max: good('removed'), token: good('removed'), lookup: asks('not needed') } },
       { op: 'Writers must supply', set: { max: asks('commit order'), token: asks('nothing'), lookup: asks('card revision') } },
-      { op: 'Added work each second', set: { max: asks('1 write/edit'), token: asks('1,200 Redis'), lookup: dbWork('20,000 primary') } },
+      { op: 'Added work each second', set: { max: asks('1 write/edit'), token: asks('0–1,200 Redis'), lookup: dbWork('20,000 primary') } },
       { op: 'Each hit waits for', set: { max: asks('Redis'), token: asks('Redis'), lookup: dbWork('the primary') } },
     ],
-    outcome: ['Both publish-time designs are cheap; they differ in what they ask of writers and operators.'],
+    outcome: ['Both publish-time designs are cheap. The token is safe when Redis forgets; the remembered maximum also refuses a lagging replica.'],
+  },
+  // Figure 7, second tab: the parent's design at work. Cards are saved under the revision
+  // they hold, and each request asks the primary which revision to read.
+  lookupRun: {
+    start: { db: db1, r1: absent, r2: absent, a: none, b: none },
+    steps: [
+      { op: 'A: primary says 1; :r1 misses; A reads £20', set: { a: holdsA } },
+      { op: 'Revision 2 commits; its delete is 2 s late', set: { db: db2 } },
+      { op: 'B asks the primary: current revision is 2', set: { b: { label: 'wants r2', colour: '--blue' } } },
+      { op: 'B: :r2 misses, so B reads £22 and saves :r2', set: { r2: card2, b: holdsB2 } },
+      { op: 'A saves its late £20 card under :r1', set: { r1: card1 } },
+      { op: 'Next request: primary says 2; :r2 gives £22', set: {} },
+    ],
+    outcome: ['£22 is served at once and the £20 card is never read, at the price of one primary query on every request.'],
   },
 };
 
@@ -396,21 +427,23 @@ export const scenes = {
       : v === 'unknown'
         ? 'The invalidation for revision 2 creates the remembered number at 2, then the key expires. Reading the missing number as unknown refuses the delayed revision 1 fill, but would also refuse every fill for a product that has no number yet.'
         : 'A second Redis key remembers the newest revision heard for P7. The invalidation for revision 2 creates it at 2; a late invalidation for 1 leaves it at 2. Server A’s delayed revision 1 fill is refused.',
-    caption: 'Newest heard is a second Redis key holding the highest revision any invalidation has reported for P7. The same delayed revision 1 fill meets it kept, then lost and read two ways. A publish replies 1 when it saves, 0 when the fill is older, and −1 when it refuses for lack of knowledge.',
+    caption: 'Newest heard is a second Redis key holding the highest revision any invalidation has reported for P7. The same delayed revision 1 fill meets it kept, then lost and read two ways; neither reading works, so the number must not be lost. A publish replies 1 when it saves, 0 when the fill is older, and −1 when it refuses for lack of knowledge.',
     render: tableScene(metaColumns, 'retained'),
   },
   rebuild: {
     title: 'After an empty restart',
     duration: 13000,
     defaultVariant: 'blocked',
-    actions: [{ value: 'blocked', label: 'Missing means unknown' }, { value: 'rebuild', label: 'Rebuild by reading' }, { value: 'runid', label: 'run_id checked' }],
+    actions: [{ value: 'blocked', label: 'Missing means unknown' }, { value: 'rebuild', label: 'Rebuild, old script' }, { value: 'runid', label: 'run_id checked' }, { value: 'sameRun', label: 'Lost, no restart' }],
     alt: 'Server A reads revision 1, revision 2 commits and its invalidation records 2, then Redis restarts empty. With every missing number treated as unknown, A’s publish and Server B’s current revision 2 publish are both refused, so nothing can be cached.',
     altFor: v => v === 'rebuild'
-      ? 'After the restart, Server B reads revision 1 from the primary to rebuild P7’s number. Revision 2 commits, and its invalidation finds no number and drops it. B then writes 1, and A’s revision 1 fill passes, so £20 is cached for 30 seconds.'
+      ? 'With an old invalidation script that only raises existing numbers: after the restart, Server B reads revision 1 from the primary to rebuild P7’s number. Revision 2 commits, and its invalidation finds no number and drops it. B then writes 1, and A’s revision 1 fill passes, so £20 is cached for 30 seconds. An invalidation that creates the missing number would have recorded 2 and refused A.'
       : v === 'runid'
         ? 'A notes run_id X before reading revision 1. Revision 2 commits and is recorded, then Redis restarts empty with run_id Y. A’s publish is refused because the run_id changed; B, which noted Y and read revision 2, publishes.'
-        : 'Server A reads revision 1, revision 2 commits and its invalidation records 2, then Redis restarts empty. With every missing number treated as unknown, A’s publish and Server B’s current revision 2 publish are both refused, so nothing can be cached.',
-    caption: 'After an empty restart every number is missing. Treating that as unknown blocks every fill. Rebuilding by reading the primary loses an invalidation that lands between the read and the write. Noting Redis’s run_id before the read refuses only the reads from before the restart.',
+        : v === 'sameRun'
+          ? 'A notes run_id X before reading revision 1. Revision 2 commits and is recorded, then the number expires, is evicted or is flushed without a restart, so run_id is still X. A’s publish passes and £20 is cached for 30 seconds, so the number must never expire, be evicted or be flushed.'
+          : 'Server A reads revision 1, revision 2 commits and its invalidation records 2, then Redis restarts empty. With every missing number treated as unknown, A’s publish and Server B’s current revision 2 publish are both refused, so nothing can be cached.',
+    caption: 'After an empty restart every number is missing. Treating that as unknown blocks every fill. Rebuilding by reading the primary, with an old invalidation script that skips a missing number, loses an invalidation that lands between the read and the write. Noting Redis’s run_id before the read refuses only the reads from before the restart; a number lost without a restart keeps the same run_id and goes unseen.',
     render: tableScene(rebuildColumns, 'blocked'),
   },
   token: {
@@ -432,16 +465,16 @@ export const scenes = {
     title: 'Losing permission, and getting it back wrongly',
     duration: 13000,
     defaultVariant: 'expired',
-    actions: [{ value: 'expired', label: 'Expired' }, { value: 'counter', label: 'Counter reset' }, { value: 'failover', label: 'Failover' }, { value: 'checked', label: 'Failover, node checked' }],
+    actions: [{ value: 'expired', label: 'Expired' }, { value: 'counter', label: 'Counter reset' }, { value: 'failover', label: 'Failover' }, { value: 'checked', label: 'Failover, run_id checked' }],
     alt: 'A reserves P7 and its read stalls. The reservation expires, B reserves and makes a second source read. A’s publish with token A is refused; B’s publish succeeds.',
     altFor: v => v === 'counter'
       ? 'Tokens come from a counter. A gets 1 and reads £20. Revision 2 commits, Redis restarts empty, and B also gets 1 and reads £22. A’s publish with token 1 matches B’s record and saves £20; B’s publish is then refused.'
       : v === 'failover'
         ? 'A’s reservation is copied to the replica. A reads £20, revision 2 commits, and the primary deletes the key, but the replica never receives the delete. After failover the promoted node still holds loading:A, and A’s publish saves £20.'
         : v === 'checked'
-          ? 'A’s reservation records primary X and is copied to the replica. The delete never reaches the replica, which becomes primary Y. A’s publish is refused because the copied record names X and this node is Y.'
+          ? 'A’s reservation, loading:A@X, records the primary’s run_id X and is copied to the replica. The delete never reaches the replica, which becomes primary with run_id Y. A’s publish is refused because the copied record names X and this node is Y.'
           : 'A reserves P7 and its read stalls. The reservation expires, B reserves and makes a second source read. A’s publish with token A is refused; B’s publish succeeds.',
-    caption: 'Losing a reservation only costs work. Reusing its number, or bringing back a copy that missed the delete, restores the old card, unless the record names the node that issued it.',
+    caption: 'Losing a reservation only costs work. Reusing its number, or bringing back a copy that missed the delete, restores the old card, unless the record names the run_id of the node that issued it.',
     render: tableScene(cardColumns, 'expired'),
   },
   unheard: {
@@ -449,21 +482,25 @@ export const scenes = {
     duration: 12000,
     defaultVariant: 'delayed',
     actions: [{ value: 'delayed', label: 'Delete delayed' }, { value: 'replicaLate', label: 'Replica, delete late' }, { value: 'replica', label: 'Replica, delete done' }],
-    alt: 'A reserves and reads £20. Revision 2 commits but its delete is two seconds behind, so A’s publish matches and saves £20, which browsers receive while the merchant reads £22 from the database. The delete removes it; B fills £22; a repeated delete removes £22 too, costing one more fill.',
+    alt: 'A reserves and reads £20. Revision 2 commits but its delete is two seconds behind, so A’s publish matches and saves £20, which browsers receive while the merchant reads £22 from the database. The delete removes it; B fills £22; a worker that crashed before marking the delete done delivers it again, removing £22 too and costing one more fill.',
     altFor: v => v === 'replicaLate'
-      ? 'Revision 2 commits but its delete is two seconds behind. A reserves, reads a lagging replica at revision 1 and publishes £20. The delete removes it, but B also reads the lagging replica and publishes £20 again, so the repeated delete removes an old card. The merchant reads £22 from the database throughout.'
+      ? 'Revision 2 commits but its delete is two seconds behind. A reserves, reads a lagging replica at revision 1 and publishes £20. The delete removes it, but B also reads the lagging replica and publishes £20 again, so the delete redelivered by a crashed worker happens to remove an old card; the replica, not the token, decided what B saved. The merchant reads £22 from the database throughout.'
       : v === 'replica'
         ? 'Revision 2 commits and the delete finds nothing. A then reserves, reads a replica still at £20, revision 1, and publishes. Browsers get £20 for 30 seconds plus the replica’s lag; the merchant reads £22 from the database.'
-        : 'A reserves and reads £20. Revision 2 commits but its delete is two seconds behind, so A’s publish matches and saves £20, which browsers receive while the merchant reads £22 from the database. The delete removes it; B fills £22; a repeated delete removes £22 too, costing one more fill.',
-    caption: 'Browser is what a public reader gets from P7’s key. Merchant is the read-back after the edit, which takes only revision 2 or later and otherwise reads the database. A matching token proves the reservation was not revoked; it cannot show that the source has not moved on.',
+        : 'A reserves and reads £20. Revision 2 commits but its delete is two seconds behind, so A’s publish matches and saves £20, which browsers receive while the merchant reads £22 from the database. The delete removes it; B fills £22; a worker that crashed before marking the delete done delivers it again, removing £22 too and costing one more fill.',
+    caption: 'Browser is what a public reader gets from P7’s key. Merchant is the read-back after the edit, which takes only revision 2 or later and otherwise reads the database: amber is a database read, teal a cached card. An outbox worker that crashes after deleting but before marking its work done delivers the same DEL again. A matching token proves the reservation was not revoked; it cannot show that the source has not moved on.',
     render: tableScene(callerColumns, 'delayed'),
   },
   choose: {
     title: 'Three designs in the same situations',
-    duration: 12000,
+    duration: 14000,
     defaultVariant: 'designs',
-    alt: 'A comparison of three designs for P7’s card. An old fill after a processed delete: the remembered maximum and the fill token refuse it, and the revision lookup never reads it. A delete 2 seconds late: both publish-time designs serve £20 for 2 seconds, the lookup serves £22 at once. FLUSHALL: the remembered maximum serves £20 for 30 seconds, the token refuses, the lookup is unaffected. A failover that loses a delete: both publish-time designs need a run_id check; the lookup is unaffected. Writers must supply commit-order revisions for the remembered maximum, nothing for the token, and a whole-card revision for the lookup. Added work: one Redis write per edit, about 1,200 Redis commands a second, or 20,000 primary queries a second. Each hit waits for Redis, Redis, or the primary.',
-    caption: 'Each row is one situation for P7’s public card, and each column a design. Teal cells keep the old price out, coral cells serve it, amber cells are work on the database, and grey cells are what the design asks of the system.',
-    render: tableScene(designColumns, 'designs'),
+    actions: [{ value: 'designs', label: 'Compare' }, { value: 'lookupRun', label: 'Lookup at work' }],
+    alt: 'A comparison of three designs for P7’s card. An old fill after a processed delete: the remembered maximum and the fill token refuse it, and the revision lookup never reads it. A delete 2 seconds late: both publish-time designs serve £20 for 2 seconds, the lookup serves £22 at once. A fill read from a lagging replica after the delete: the remembered maximum refuses it, the token serves £20 for 30 seconds, and the lookup never reads it. FLUSHALL, eviction or expiry without a restart, so the run_id is unchanged: the remembered maximum serves £20 for 30 seconds, the token refuses, the lookup is unaffected. A failover during a fill: with the run_id check both publish-time designs refuse; the lookup is unaffected. A failover that loses the delete of an old card already saved: both publish-time designs serve £20 for up to 30 seconds, until invalidations are replayed to the new primary, which removes it; the lookup never reads it. Writers must supply commit-order revisions for the remembered maximum, nothing for the token, and a whole-card revision for the lookup. Added work: one Redis write per edit; up to about 1,200 Redis commands a second, none if the reservation is folded into the miss lookup; or 20,000 primary queries a second. Each hit waits for Redis, Redis, or the primary.',
+    altFor: v => v === 'lookupRun'
+      ? 'The revision lookup at work. Server A asks the primary for P7’s current revision, gets 1, misses on :r1 and reads £20, revision 1. Revision 2 commits and its delete is 2 seconds late. Server B asks the primary for the current revision, gets 2, misses on :r2, reads £22 and saves it under :r2. A’s late £20 card is saved under :r1, which no request selects. The next request asks the primary, gets 2 and reads £22 from :r2. £22 is served at once, at the cost of one primary query on every request.'
+      : scenes.choose.alt,
+    caption: 'Compare: each row is one situation for P7’s public card, and each column a design. Teal cells keep the old price out, coral cells serve it, amber cells are work on the database, and grey cells are what the design asks of the system. Added work counts the fleet’s 1,200 misses a second, none if the reservation is folded into the miss lookup, and its 20,000 card requests a second. Lookup at work: each card is saved under the revision it holds, and each request asks the primary which revision to read.',
+    render: (t, v) => v === 'lookupRun' ? both(table, t, lookupColumns, schedules.lookupRun) : both(table, t, designColumns, schedules.designs),
   },
 };
