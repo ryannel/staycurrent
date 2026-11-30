@@ -112,6 +112,8 @@ function outcomesDraw(t, v, small) {
     if (v !== 'error') s += travel(t, .76, .86, S, C, '--cache', { bend: -10, r: 8 }) + pulse(t, .86, ...C, '--cache', 30);
     s += travel(t, .88, .98, S, A, '--c0', { bend: -18, label: '£20.00' });
   }
+  const doneAt = v === 'valid' ? .6 : v === 'refused' ? .64 : .98;
+  if (t >= doneAt) s += chip(A[0] + (small ? 4 : 0), A[1] - 48, v === 'refused' ? 'price unavailable' : '£20.00', v === 'refused' ? '--miss' : '--c0', { size: 16, anchor: small && v === 'refused' ? 'start' : 'middle' });
   // Counters, grouped by the part that emits them.
   const px = small ? 28 : 540, vx = small ? 412 : 744;
   let y = small ? 450 : 34;
@@ -151,7 +153,7 @@ function lookupDraw(t, v, small) {
   const bracket = (a, b, y, c = '--ink') => path(`M${x(a)} ${y - 7}V${y}H${x(b)}V${y - 7}`, { colour: c, width: 1.4 });
   let s = '';
   const T = small ? { t1: 34, b1: 70, br1: 98, l1: 130, n1: 214, div: 268, t2: 300, b2: 336, br2: 364, l2: 396, n2: 452, lane: 500, kb: 524, kl: 556, ax: 584 }
-                  : { t1: 36, b1: 92, br1: 150, l1: 128, n1: 200, div: 232, t2: 266, b2: 318, br2: 376, l2: 354, n2: 424, lane: 438, kb: 462, kl: 494, ax: 520 };
+                  : { t1: 36, b1: 92, br1: 150, l1: 128, n1: 212, div: 238, t2: 266, b2: 318, br2: 376, l2: 354, n2: 424, lane: 438, kb: 462, kl: 494, ax: 520 };
   // Incident 1: connection churn.
   s += text(X0, T.t1, 'Incident 1 · connection churn', { size: small ? 19 : 21, weight: 600, anchor: 'start' });
   s += grow(0, 20, T.b1, '--c1') + grow(20, 27, T.b1, '--c3') + grow(27, 29.5, T.b1, '--c2') + grow(29.5, 30, T.b1, '--muted');
@@ -167,7 +169,7 @@ function lookupDraw(t, v, small) {
   if (now > 30) {
     s += bracket(27, 37, T.br1, '--ink');
     s += small ? text(X0, T.n1, 'Command timeout covers only the bracket: 10 ms', { size: 17, anchor: 'start' }) + text(X0, T.n1 + 24, 'SLOWLOG: nothing; the GET ran for 2 µs', { size: 17, colour: '--muted', anchor: 'start' })
-      : text(x(37) + 10, T.br1 + 4, '10 ms command timeout starts at sending', { size: 18, anchor: 'start' }) + text(X0, T.n1, 'SLOWLOG: nothing. The GET executed for about 2 µs, the thin mark in the bar.', { size: 18, colour: '--muted', anchor: 'start' });
+      : text(X1, T.br1 + 26, '10 ms command timeout, counted from sending', { size: 18, anchor: 'end' }) + text(X0, T.n1, 'SLOWLOG: nothing. The GET executed for about 2 µs, the thin mark in the bar.', { size: 18, colour: '--muted', anchor: 'start' });
   }
   s += path(`M${X0} ${T.div}H${X1}`, { colour: '--line', width: 1 });
   // Incident 2: an administrative KEYS blocks the command thread.
@@ -188,8 +190,7 @@ function lookupDraw(t, v, small) {
   }
   s += text(X0, T.lane, 'Redis command thread', { size: 18, colour: '--muted', anchor: 'start' });
   s += grow(15, 40, T.kb, '--c3', 18);
-  if (now > 40) s += text(X1, T.kb + 6, '→', { size: 20, anchor: 'end', colour: '--ink' });
-  if (now > 17) s += text(small ? X0 : x(15), T.kl, small ? 'KEYS product:* · 35 ms · in SLOWLOG' : 'KEYS product:* from 10.0.4.17 · 35 ms, ends at 50 ms · in SLOWLOG', { size: 17, anchor: 'start' });
+  if (now > 17) s += text(small ? X0 : X1, T.kl, small ? 'KEYS product:* · 35 ms, to 50 ms · in SLOWLOG' : 'KEYS product:* from 10.0.4.17 · 35 ms, ends at 50 ms · in SLOWLOG', { size: 17, anchor: small ? 'start' : 'end' });
   s += axis(X0, X1, T.ax, [0, 10, 20, 30, 40], x, v => `${v} ms`, { size: 16 });
   return svg(s, small, W, H);
 }
@@ -236,7 +237,7 @@ function saleDraw(t, v, small) {
     }
     s += path(d, { colour: p.limit ? (steady ? '--miss' : '--db') : '--c1', width: 2.6 });
     s += text(X0 + 4, y(p.f(0)) - 10, p.fmt(p.f(0)), { size: 17, anchor: 'start' });
-    if (now >= 70) s += text(X1, y(p.f(120)) - 10, p.fmt(p.f(120)), { size: 18, weight: 600, anchor: 'end' });
+    if (now >= 70) s += text(X1, y(p.f(120)) + (p.limit && p.f(120) < p.limit ? 26 : -10), p.fmt(p.f(120)), { size: 18, weight: 600, anchor: 'end' });
   }
   s += axis(X0, X1, small ? 490 : 460, small ? [0, 60, 120] : [0, 30, 60, 90, 120], x, m => ['10:00', '10:30', '11:00', '11:30', '12:00'][m / 30], { size: 16 });
   return svg(s, small, W, H);
@@ -274,24 +275,24 @@ function validityDraw(t, v, small) {
     if (k === 0) {
       // Source: revision 2 commits at .000.
       s += path(`M${x(0)} ${ly(0) - 12}V${ly(0) + 12}`, { colour: '--db', width: 2 });
-      s += chip(x(0) + 8, ly(0), 'r2 £22.00 committed', '--db', { anchor: 'start', size: 15 });
+      s += chip(x(0) + 8, ly(0), 'r2 £22.00 commits', '--db', { anchor: 'start', size: 15 });
       // Cache key: r1 until the delete at .020, then the late fill at .030.
       s += bar(p.x0, x(20), ly(1), '--c0', 8) + chip(p.x0 + 4, ly(1) - 0, 'r1', '--c0', { anchor: 'start', size: 15 });
       if (show(1, .25)) s += cross(x(20), ly(1), 7) + text(x(20), ly(1) + 30, 'DEL .020', { size: 14, colour: '--muted' });
-      if (show(1, .4)) s += bar(x(30), p.x1, ly(1), '--miss', 8) + chip(x(30) + 4, ly(1) - 22, 'r1 late fill .030', '--miss', { anchor: 'start', size: 15 });
-      if (show(2, .15)) s += disc(x(10), ly(2), '--c0', 7) + chip(x(10) + 10, ly(2), 'r1 at .010, age 19 s', '--c0', { anchor: 'start', size: 15 });
+      if (show(1, .4)) s += bar(x(30), p.x1, ly(1), '--miss', 8) + chip(p.x1, ly(1) - 24, 'r1 again at .030', '--miss', { anchor: 'end', size: 15 });
+      if (show(2, .15)) s += disc(x(10), ly(2), '--c0', 7) + chip(x(10) + 10, ly(2), 'r1, age 19 s', '--c0', { anchor: 'start', size: 15 });
       if (show(3, .55)) s += text(p.x1, ly(3) + 6, '.300: source r2 →', { size: 15, anchor: 'end' });
       if (show(4, .6)) s += chip(p.x0 + 4, ly(4), 'P7 listed at £20.00', '--c2', { anchor: 'start', size: 15 });
       if (show(0, .65)) {
         const vy = small ? ly(4) + 46 : 404;
-        ['Mismatch, but within the promise:', 'read 19 s before serving;', 'the change came later'].forEach((l, i) => { s += text(small ? p.x0 : (p.x0 + p.x1) / 2, vy + i * 22, l, { size: 16, anchor: small ? 'start' : 'middle', colour: i ? '--muted' : '--cache', weight: i ? 400 : 600 }); });
+        ['Mismatch, but within the promise:', 'read 19 s before serving;', 'the change came after the read'].forEach((l, i) => { s += text(small ? p.x0 : (p.x0 + p.x1) / 2, vy + i * 22, l, { size: 16, anchor: small ? 'start' : 'middle', colour: i ? '--muted' : '--cache', weight: i ? 400 : 600 }); });
       }
     } else {
       s += chip((p.x0 + p.x1) / 2, ly(0), 'r2 £22.00', '--db', { size: 15 });
-      if (show(1, .7)) s += bar(p.x0, p.x1, ly(1), '--miss', 8) + chip(p.x0 + 4, ly(1) - 22, 'r1, expires 12:00:30.030', '--miss', { anchor: 'start', size: 15 });
-      if (show(2, .78)) s += disc(x(5000), ly(2), '--c0', 7) + chip(x(5000) + 10, ly(2), 'r1, read 11:59:59.990, age 5 s', '--c0', { anchor: 'start', size: 15 });
-      if (show(3, .84)) s += disc(x(5300), ly(3), '--muted', 6) + text(x(5300) + 10, ly(3) + 5, 'source r2', { size: 15, anchor: 'start' });
-      if (show(4, .88)) s += chip(p.x0 + 4, ly(4), 'check: P7 must leave the list', '--c2', { anchor: 'start', size: 15 });
+      if (show(1, .7)) s += bar(p.x0, p.x1, ly(1), '--miss', 8) + chip(p.x1, ly(1) - 24, 'r1 until 12:00:30', '--miss', { anchor: 'end', size: 15 });
+      if (show(2, .78)) s += disc(x(5000), ly(2), '--c0', 7) + (small ? chip(x(5000) + 10, ly(2), 'r1, age 5 s, read 11:59:59.990', '--c0', { anchor: 'start', size: 15 }) : chip(x(5000) + 10, ly(2), 'r1, age 5 s', '--c0', { anchor: 'start', size: 15 }) + text(x(5000) + 10, ly(2) + 34, 'read at 11:59:59.990', { size: 14, colour: '--muted', anchor: 'start' }));
+      if (show(3, .84)) s += disc(x(5200), ly(3), '--muted', 6) + text(x(5200) + 10, ly(3) + 5, 'source r2', { size: 15, anchor: 'start' });
+      if (show(4, .88)) s += chip(p.x0 + 4, ly(4), 'P7 must leave the list', '--c2', { anchor: 'start', size: 15 });
       if (t >= .94) {
         const vy = small ? ly(4) + 46 : 404;
         ['Within 30 s, but r1 after a delete:', 'the invalidation path is broken,', 'and the late copy will outlive 30 s'].forEach((l, i) => { s += text(small ? p.x0 : (p.x0 + p.x1) / 2, vy + i * 22, l, { size: 16, anchor: small ? 'start' : 'middle', colour: i ? '--muted' : '--miss', weight: i ? 400 : 600 }); });
@@ -321,8 +322,8 @@ function deployLine(kind) {
   return pts;
 }
 function deploymentsDraw(t, v, small) {
-  const W = small ? 440 : 760, H = small ? 500 : 440;
-  const X0 = small ? 60 : 90, X1 = small ? 420 : 720, Y0 = small ? 400 : 350, Y1 = small ? 120 : 100;
+  const W = small ? 440 : 760, H = small ? 520 : 450;
+  const X0 = small ? 60 : 90, X1 = small ? 420 : 720, Y0 = small ? 420 : 350, Y1 = small ? 150 : 100;
   const x = sec => X0 + (X1 - X0) * (sec + 5) / 50, y = f => Y0 - (Y0 - Y1) * f;
   const now = -5 + t * 50;
   let s = '';
@@ -336,11 +337,12 @@ function deploymentsDraw(t, v, small) {
     for (const [sec, f] of deployLine(kind)) { if (sec > now) break; d += `${d ? 'L' : 'M'}${r1(x(sec))} ${r1(y(f))}`; }
     s += path(d, { colour: c, width: kind === 'tuned' ? 3 : 2.6 });
   }
-  if (now > 0) s += path(`M${x(0)} ${Y1 - 10}V${Y0}`, { colour: '--muted', width: 1.2, dash: '3 5' }) + text(x(0), Y1 - 18, 'cache lost', { size: 16, colour: '--muted' });
+  if (now > 0) s += path(`M${x(0)} ${Y1}V${Y0}`, { colour: '--muted', width: 1.2, dash: '3 5' }) + text(x(0), Y0 + 54, 'cache lost', { size: 16, colour: '--muted' });
   const label = (sec, f, lines2, c, anchor = 'start') => lines2.forEach((l, i) => { s += text(x(sec), y(f) + i * 22, l, { size: small ? 16 : 17, weight: i ? 400 : 600, colour: i ? '--muted' : c, anchor }); });
-  if (now > 7) label(6.9, small ? 1.08 : 1.13, ['replica, 5 s detection', 'warm · ≈120,000 fallbacks'], '--cache');
+  const lines2At = (sec, yy, lines2, c) => lines2.forEach((l, i) => { s += text(x(sec), yy + i * 22, l, { size: small ? 16 : 17, weight: i ? 400 : 600, colour: i ? '--muted' : c, anchor: 'start' }); });
+  if (now > 7) lines2At(6.9, y(1) - 40, ['replica, 5 s detection', 'warm · ≈120,000 fallbacks'], '--cache');
   if (now > 12) label(11.6, .56, ['one instance, 10 s restart', 'empty · ≈210,000'], '--c1');
-  if (now > 33) label(12.2, .3, ['replica, default 30 s detection', 'empty: entries expired · ≈590,000'], '--c3');
+  if (now > 33) label(small ? 10.6 : 11.4, .3, small ? ['replica, default', 'expired: ≈590,000'] : ['replica, 30 s detection', 'entries expired · ≈590,000'], '--c3');
   return svg(s, small, W, H);
 }
 const deployments = makeScene({
@@ -378,6 +380,7 @@ function failoverDraw(t, v, small) {
   s += travel(t, .60, .68, A, S, '--c0', { bend: -14 }) + travel(t, .68, .76, S, R, '--c0', { bend: 0 });
   if (tuned) s += travel(t, .76, .84, R, S, '--c0', { bend: 0, label: 'r1 £20.00' }) + travel(t, .86, .96, S, A, '--c0', { bend: -14, label: '£20.00' });
   else s += travel(t, .76, .82, R, S, '--muted', { bend: 0, label: 'nil' }) + travel(t, .82, .87, S, Src, '--c0', { bend: 0 }) + travel(t, .87, .92, Src, S, '--c0', { bend: 0, label: 'r2' }) + travel(t, .92, .98, S, A, '--c0', { bend: -14, label: '£22.00' });
+  if (t >= (tuned ? .96 : .98)) s += chip(A[0], A[1] - 50, tuned ? '£20.00' : '£22.00', tuned ? '--miss' : '--cache', { size: 16 });
   const clock = t < .4 ? '12:00:00.020' : t < .56 ? (tuned ? 'Sentinel waits 5 s' : 'Sentinel waits 30 s') : tuned ? '12:00:06.5' : '12:00:30.8';
   s += text(W / 2, 36, clock, { size: 19, weight: 600 });
   const status = t < .16 ? ['Commit revision 2 at the source'] : t < .34 ? ['The primary acknowledges the deletion'] : t < .4 ? ['The deletion has not reached the replica'] : t < .56 ? ['The primary fails'] : t < .98 ? ['The replica is promoted'] : tuned ? ['Source £22.00 · served £20.00', 'until the copy expires at 12:00:20'] : ['The old copy expired before promotion', 'the read misses and fills £22.00'];
@@ -407,15 +410,16 @@ function clusterDraw(t, v, small) {
   const box = (i, x, y, w, h) => {
     const [lo, hi, load] = shards[i];
     let b = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="none" stroke="var(--line)" stroke-width="1.4"/>`;
-    b += text(x + 14, y + 28, `Shard ${i + 1}`, { size: 18, weight: 600, anchor: 'start' }) + text(x + w - 14, y + 28, `slots ${fmt(lo)}–${fmt(hi)}`, { size: 15, colour: '--muted', anchor: 'end' });
+    b += text(x + 14, y + 28, `Shard ${i + 1}`, { size: 18, weight: 600, anchor: 'start' }) + text(x + 14, y + 50, `slots ${fmt(lo)}–${fmt(hi)}`, { size: 15, colour: '--muted', anchor: 'start' });
     const bw = (w - 28) * load / 8000 * grow;
-    b += bar(x + 14, x + 14 + bw, y + 54, '--c1', 12) + text(x + 14, y + 84, `${fmt(load)} card lookups a second`, { size: 15, colour: '--muted', anchor: 'start' });
-    if (keys && lo <= p7At && p7At <= hi) b += chip(x + 14, y + h - 24, 'P7 card · 250 a second', '--c0', { anchor: 'start', size: 15 }) + pulse(t, .6, x + 30, y + h - 24, '--c0', 10);
-    if (keys && lo <= listAt && listAt <= hi) b += chip(x + 14, y + h - 24, 'list < £21 · 400 a second', '--c2', { anchor: 'start', size: 15 }) + pulse(t, .6, x + 30, y + h - 24, '--c2', 10);
+    b += bar(x + 14, x + 14 + bw, y + 74, '--c1', 12) + text(x + 14, y + 102, `${fmt(load)} card lookups a second`, { size: 15, colour: '--muted', anchor: 'start' });
+    const cx = small ? x + w - 14 : x + 14, cyy = small ? y + 30 : y + h - 22, anchor = small ? 'end' : 'start';
+    if (keys && lo <= p7At && p7At <= hi) b += chip(cx, cyy, 'P7 · 250 a second', '--c0', { anchor, size: 15 });
+    if (keys && lo <= listAt && listAt <= hi) b += chip(cx, cyy, 'list · 400 a second', '--c2', { anchor, size: 15 });
     return b;
   };
   if (small) {
-    const h = 132, gap = 14;
+    const h = 120, gap = 14;
     shards.forEach((_, i) => { s += box(i, 16, 20 + i * (h + gap), 408, h); });
     H = 20 + n * (h + gap) + 50;
   } else if (n === 3) {
@@ -433,7 +437,7 @@ const cluster = makeScene({
   actions: [{ value: 'three', label: 'Three shards' }, { value: 'six', label: 'Six shards' }],
   alt: 'Three shards own slot ranges and receive 5,791, 6,536 and 7,673 card lookups a second. P7’s card, slot 1056, sends all 250 requests a second to shard 1; the list under £21, slot 8198, sends 400 a second to shard 2.',
   altFor: v => v === 'six' ? 'Six shards receive between 2,554 and 4,988 card lookups a second. P7’s card still sends all 250 requests a second to shard 1, and the list sends 400 a second to shard 4.' : 'Three shards own slot ranges and receive 5,791, 6,536 and 7,673 card lookups a second. P7’s card, slot 1056, sends all 250 requests a second to shard 1; the list under £21, slot 8198, sends 400 a second to shard 2.',
-  caption: 'Card traffic by shard, from the real slots of the example’s key names. Adding shards spreads keys, unevenly, but each key’s requests still go to the one shard that owns its slot.',
+  caption: 'Card traffic by shard, from the real slots of the example’s key names; the list is north’s list of products under £21. Adding shards spreads keys, unevenly, but each key’s requests still go to the one shard that owns its slot.',
 });
 
 // ---------------------------------------------------------------- Figure 9: first-step demand
@@ -454,12 +458,13 @@ function rolloutDraw(t, v, small) {
     if (p >= 1) {
       const total = v1 + v2, over = total > 2000;
       const label = `${fmt(v1)} + ${fmt(v2)} ≈ ${fmt(Math.round(total / 10) * 10)}`;
-      s += text(total > 8000 ? x(total) : x(total) + 10, total > 8000 ? y + 40 : y + 6, label, { size: 17, weight: 600, colour: over ? '--miss' : '--cache', anchor: total > 8000 ? 'end' : 'start' });
+      s += text(total > 8000 ? x(total) : x(total) + 10, total > 8000 ? y - 22 : y + 6, label, { size: 17, weight: 600, colour: over ? '--miss' : '--cache', anchor: total > 8000 ? 'end' : 'start' });
     }
   });
   const yTop = small ? 62 : 64, yBot = small ? 390 : 300;
-  s += path(`M${x(2000)} ${yTop}V${yBot}`, { colour: '--miss', width: 1.4, dash: '6 5' });
-  s += text(x(2000) + 6, yBot - 6, 'allowance 2,000', { size: 16, colour: '--muted', anchor: 'start' });
+  STEPS.forEach((_, i) => { s = path(`M${x(2000)} ${rowY(i) - 18}V${rowY(i) + 18}`, { colour: '--miss', width: 1.6, dash: '4 4' }) + s; });
+  s += path(`M${x(2000)} ${yTop + 12}V${yTop + 22}M${x(2000)} ${yBot - 10}V${yBot}`, { colour: '--miss', width: 1.6 });
+  s += text(x(2000) + 6, yTop + 6, 'allowance 2,000', { size: 16, colour: '--muted', anchor: 'start' });
   s += axis(X0, X1, yBot + 20, [0, 2000, 5000, 10000], x, n => fmt(n), { size: 15 });
   return svg(s, small, W, H);
 }
@@ -475,7 +480,7 @@ const RAMP = [1308,1285,1277,1272,1268,1265,1263,1260,1259,1257,1256,1254,1253,1
 const RAMP_STEPS = [[0, '1%'], [60, '5%'], [120, '50%'], [125, '10%'], [185, '25%'], [245, '45%'], [305, '100%']];
 function rampDraw(t, v, small) {
   const W = small ? 440 : 760, H = small ? 440 : 420;
-  const X0 = small ? 56 : 80, X1 = small ? 420 : 730, Y0 = small ? 350 : 340, Y1 = small ? 80 : 70;
+  const X0 = small ? 56 : 80, X1 = small ? 420 : 730, Y0 = small ? 360 : 350, Y1 = small ? 104 : 96;
   const x = sec => X0 + (X1 - X0) * sec / 365, y = n => Y0 - (Y0 - Y1) * n / 3000;
   const now = t * 365;
   let s = '';
@@ -488,7 +493,7 @@ function rampDraw(t, v, small) {
     if (at > now) return;
     const end = RAMP_STEPS[i + 1]?.[0] ?? 365;
     if (at > 0) s += path(`M${x(at)} ${Y1 - 4}V${Y0}`, { colour: '--muted', width: 1, dash: '2 5' });
-    s += text(label === '50%' ? x(at) - 2 : x((at + end) / 2), Y1 - 14, label, { size: small ? 14 : 16, weight: 600, colour: label === '50%' ? '--miss' : '--ink', anchor: label === '50%' ? 'end' : 'middle' });
+    s += text(label === '50%' ? x(at) - 2 : x((at + end) / 2), label === '50%' ? Y1 - 36 : Y1 - 14, label, { size: small ? 14 : 16, weight: 600, colour: label === '50%' ? '--miss' : '--ink', anchor: label === '50%' ? 'end' : 'middle' });
   });
   const upto = Math.min(RAMP.length, Math.floor(now));
   let d = '';
