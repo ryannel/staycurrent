@@ -73,10 +73,32 @@ function draw(t, variant, small) {
     s += text(x(labelAt) + 10, y(v.req[i]) - 24, 'all requests', { size: 18, anchor: 'start' });
     s += text(x(labelAt) + 10, y(v.served[i]) + 28, 'served from the cache', { size: 18, weight: 600, colour: '--cache', anchor: 'start' });
   }
-  if (t >= 0.72) {
-    const end = v.served.at(-1);
-    s += path(`M${X1 + 10} ${y(1)}V${y(end)}`, { colour: '--miss', width: 2.4 });
-    s += text(X1 - 4, small ? y(1) - 12 : y(end) + 30, `${pct(1 - end)} miss`, { size: 18, weight: 600, colour: '--miss', anchor: 'end' });
+  // Misses by cause: requests for cards the cache has no room for, and requests for kept cards
+  // whose copy expired before they came back. Only the first kind responds to more memory.
+  const cause = phase(t, 0.7, 0.8);
+  if (cause > 0) {
+    const ki = ranks.indexOf(Math.min(v.keep, N)), end = v.served.at(-1), kept = v.req[ki];
+    const area = (from, to, lower) => {
+      const idx = ranks.map((r, i) => i).filter(i => ranks[i] >= from && ranks[i] <= to);
+      return 'M' + idx.map(i => `${x(ranks[i]).toFixed(1)} ${y(v.req[i]).toFixed(1)}`).join('L')
+        + 'L' + idx.reverse().map(i => `${x(ranks[i]).toFixed(1)} ${y(lower(i)).toFixed(1)}`).join('L') + 'Z';
+    };
+    s += `<g opacity="${cause.toFixed(2)}">`;
+    s += `<path d="${area(0, v.keep, i => v.served[i])}" fill="var(--miss)" opacity="0.14"/>`;
+    if (v.keep < N) s += `<path d="${area(v.keep, N, () => end)}" fill="var(--miss)" opacity="0.4"/>`;
+    // The miss bar at the right edge, split by cause.
+    const bx = X1 + 6;
+    const seg = (y0, y1, op) => `<rect x="${bx}" y="${y0.toFixed(1)}" width="10" height="${(y1 - y0).toFixed(1)}" fill="var(--miss)" fill-opacity="${op}" stroke="var(--miss)" stroke-width="1.6"/>`;
+    if (kept < 0.9995) s += seg(y(1), y(kept), 0.4);
+    s += seg(y(kept), y(end), 0.14);
+    // The key, in the empty space below the curves.
+    const kx = small ? 112 : 420, ky = small ? 204 : 196, ks = small ? 16 : 17;
+    const sw = (yy, op) => `<rect x="${kx}" y="${yy - 13}" width="16" height="16" rx="3" fill="var(--miss)" fill-opacity="${op}" stroke="var(--miss)" stroke-width="1.6"/>`;
+    const p0 = n => `${Math.round(n * 100)}%`;
+    s += text(kx, ky, `${pct(1 - end)} of requests miss`, { size: 18, weight: 600, colour: '--miss', anchor: 'start' });
+    s += sw(ky + 28, 0.4) + text(kx + 24, ky + 28, `${p0(1 - kept)} no room in the cache`, { size: ks, anchor: 'start' });
+    s += sw(ky + 54, 0.14) + text(kx + 24, ky + 54, `${p0(kept - end)} expired before next request`, { size: ks, anchor: 'start' });
+    s += '</g>';
   }
   // Readouts: hit ratio, fills against the allowance, memory held.
   const show = ease(phase(t, 0.74, 0.86));
@@ -103,10 +125,10 @@ function draw(t, variant, small) {
 }
 
 const alt = {
-  all30: 'With room for every card and a 30-second expiry, about 94% of card requests hit and about 1,170 fills a second reach the source, under the 2,000 allowance. About 35,000 cards are resident, about 39 MiB. Misses come from the tail of the catalogue, whose copies expire before their next request.',
-  all10: 'With room for every card but a 10-second expiry, about 88% of requests hit and fills rise to about 2,370 a second, above the 2,000 allowance. About 23,700 cards are resident, about 26 MiB.',
-  top20000: 'Keeping only the 20,000 most requested cards gives about 89% hits and about 2,170 fills a second even with a perfect policy, just above the allowance. Simulated LRU gives 88% and about 2,410 fills.',
-  top5000: 'Keeping only the 5,000 most requested cards gives about 79% hits and about 4,200 fills a second with a perfect policy, twice the 2,000 allowance. Simulated LRU gives 72% and about 5,590 fills.',
+  all30: 'With room for every card and a 30-second expiry, about 94% of card requests hit and about 1,170 fills a second reach the source, under the 2,000 allowance. About 35,000 cards are resident, about 39 MiB. None of the misses are for want of room: they come from the tail of the catalogue, whose copies expire before their next request.',
+  all10: 'With room for every card but a 10-second expiry, about 88% of requests hit and fills rise to about 2,370 a second, above the 2,000 allowance. Every miss still follows an expiry. About 23,700 cards are resident, about 26 MiB.',
+  top20000: 'Keeping only the 20,000 most requested cards gives about 89% hits and about 2,170 fills a second even with a perfect policy, just above the allowance. About 8% of requests miss because the cache has no room for their card, and about 3% because the copy expired. Simulated LRU gives 88% and about 2,410 fills.',
+  top5000: 'Keeping only the 5,000 most requested cards gives about 79% hits and about 4,200 fills a second with a perfect policy, twice the 2,000 allowance. About 20% of requests miss for want of room and about 1% after expiry. Simulated LRU gives 72% and about 5,590 fills.',
 };
 
 export const scale = makeScene({
@@ -117,6 +139,6 @@ export const scale = makeScene({
   draw,
   alt: alt.all30,
   altFor: v => alt[v] ?? alt.all30,
-  textAlternative: 'Cards are ranked by popularity. The 1,000 most requested receive about two thirds of requests and the top 5,000 about four fifths. With room for every card and a 30-second expiry, 94.1% of requests hit, 1,172 fills a second reach the source and about 35,150 cards are resident on average (about 39 MiB at 1,172 bytes a card). A 10-second expiry gives 88.2% and 2,365 fills, with about 23,650 resident. Keeping exactly the top 20,000 cards gives 89.1% and 2,173 fills; LRU with room for 20,000 gives 88.0% and 2,410 in simulation. Keeping exactly the top 5,000 gives 79.0% and 4,200 fills; LRU gives 72.1% and 5,588. The card-fill allowance is 2,000 a second.',
+  textAlternative: 'Cards are ranked by popularity. The 1,000 most requested receive about two thirds of requests and the top 5,000 about four fifths. With room for every card and a 30-second expiry, 94.1% of requests hit, 1,172 fills a second reach the source and about 35,150 cards are resident on average (about 39 MiB at 1,172 bytes a card). A 10-second expiry gives 88.2% and 2,365 fills, with about 23,650 resident. Keeping exactly the top 20,000 cards gives 89.1% and 2,173 fills; LRU with room for 20,000 gives 88.0% and 2,410 in simulation. Keeping exactly the top 5,000 gives 79.0% and 4,200 fills; LRU gives 72.1% and 5,588. Misses are split by cause: with room for every card, all of them follow an expiry; with room for 20,000, about 8% of requests miss for want of room and 3% after expiry; with room for 5,000, about 20% and 1%. The card-fill allowance is 2,000 a second.',
   caption: 'Calculated for the shop at peak: 50,000 cards with Zipf-like popularity, 20,000 requests a second and a 30-second expiry unless a tab changes it. The allowance is the 2,000 card fills a second the shop lets reach its database. The shared tabs give the cards a smaller share of memory and keep exactly the most requested cards in it; LRU results are simulated.',
 });

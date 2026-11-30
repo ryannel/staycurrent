@@ -3,6 +3,9 @@
 // cards without, counters reset, maxmemory set to current use, then 40,000 more v2 fills
 // without EX.
 // One cell stands for about 1,000 keys; the drawing rounds the observed counts to cells.
+// The counters follow the grid's steps: redis-sequence-run.txt (repair v2) read them after
+// every 1,000 fills and found, under volatile-lru, no OOM error until the last v1 card had
+// gone, then no further eviction.
 import { chip, disc, ease, makeScene, phase, svg, text, fmt } from './ink.mjs';
 
 const FILLS = 40;
@@ -49,7 +52,14 @@ function simulate(policy) {
   return { frames, events };
 }
 const runs = Object.fromEntries(Object.keys(observed).map(p => [p, simulate(p)]));
-const fill = { v1: '--c1', old: '--c0', new: '--c0' };
+// Counters at a point in the run, from the drawn steps, scaled to the observed totals.
+function counters(run, obs, pos) {
+  const k = Math.floor(pos), p = pos - k;
+  const count = test => run.events.reduce((n, e, i) => n + (test(e) ? (i < k ? 1 : i === k ? p : 0) : 0), 0);
+  const all = test => run.events.filter(test).length || 1;
+  const evict = e => e.victim !== undefined, refuse = e => e.refused;
+  return { evicted: obs.evicted * count(evict) / all(evict), oom: obs.oom * count(refuse) / all(refuse) };
+}
 
 function draw(t, policy, small) {
   const run = runs[policy] ?? runs['volatile-lru'], obs = observed[policy] ?? observed['volatile-lru'];
@@ -64,7 +74,7 @@ function draw(t, policy, small) {
   for (let i = 0; i < 40; i++) {
     const [x, y] = cell(i), c = frame[i];
     if (!c) { s += `<rect x="${x + 2}" y="${y}" width="${cw - 4}" height="${ch}" rx="5" fill="none" stroke="var(--line)" stroke-dasharray="3 4"/>`; continue; }
-    s += `<rect x="${x + 2}" y="${y}" width="${cw - 4}" height="${ch}" rx="5" fill="var(${fill[c.kind]})"${c.kind === 'new' ? ' opacity="0.55"' : ''}/>`;
+    s += `<rect x="${x + 2}" y="${y}" width="${cw - 4}" height="${ch}" rx="5" ${c.kind === 'new' ? 'fill="var(--color-surface)" stroke="var(--c0)" stroke-width="2.4"' : `fill="var(${c.kind === 'v1' ? '--c1' : '--c0'})"`}/>`;
     if (c.kind === 'v1') s += `<text x="${x + cw / 2}" y="${y + 23}" text-anchor="middle" fill="var(--color-surface)" style="font:600 15px var(--font-sans)">EX</text>`;
   }
   // The incoming fill, landing in its slot or refused.
@@ -89,16 +99,17 @@ function draw(t, policy, small) {
   const l2 = small ? [gx, ly + 26] : [gx + 250, ly];
   s += `<rect x="${l2[0]}" y="${l2[1] - 14}" width="22" height="16" rx="3" fill="var(--c0)"/>` + text(l2[0] + 30, l2[1], 'v2 card, no expiry', { size: 17, anchor: 'start' });
   const l3 = small ? [gx, ly + 52] : [gx + 470, ly];
-  s += `<rect x="${l3[0]}" y="${l3[1] - 14}" width="22" height="16" rx="3" fill="var(--c0)" opacity="0.55"/>` + text(l3[0] + 30, l3[1], 'written during the run', { size: 17, anchor: 'start' });
+  s += `<rect x="${l3[0] + 1}" y="${l3[1] - 13}" width="20" height="14" rx="3" fill="var(--color-surface)" stroke="var(--c0)" stroke-width="2.4"/>` + text(l3[0] + 30, l3[1], 'written during the run', { size: 17, anchor: 'start' });
   s += text(gx, (small ? ly + 52 : ly) + 26, 'Each cell stands for about 1,000 keys', { size: 16, colour: '--muted', anchor: 'start' });
-  const done = t >= 0.9, frac = Math.min(1, pos / FILLS);
-  const shown = done ? obs : { evicted: obs.evicted * frac, oom: obs.oom * frac };
+  const done = t >= 0.9;
+  const shown = done ? obs : counters(run, obs, Math.min(FILLS, pos));
   const cy = (small ? ly + 52 : ly) + 74;
   const col2 = small ? gx : gx + 300;
   s += text(gx, cy, `evicted_keys: ${fmt(shown.evicted)}`, { size: 19, weight: 600, anchor: 'start', colour: '--ink' });
   s += text(col2, small ? cy + 32 : cy, `errorstat_OOM: ${fmt(shown.oom)}`, { size: 19, weight: 600, anchor: 'start', colour: shown.oom ? '--miss' : '--ink' });
   if (done) {
     s += text(gx, (small ? cy + 64 : cy + 32), `keys=${fmt(obs.keys)}, expires=${fmt(obs.expires)}`, { size: 18, anchor: 'start', colour: '--muted' });
+    if (policy === 'allkeys-lru') s += text(gx, (small ? cy + 92 : cy + 60), small ? 'Survivors: Redis samples, so LRU is approximate' : 'Survivors: Redis samples its candidates, so its LRU is approximate', { size: small ? 16 : 18, anchor: 'start', colour: '--muted' });
     s += chip(W / 2, H - 26, small ? obs.short : obs.note, policy === 'allkeys-lru' ? '--cache' : '--miss', { size: small ? 16 : 19 });
   }
   return svg(s, small, W, H);
