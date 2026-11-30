@@ -211,4 +211,132 @@ of about 2,500 the database sustains".
 
 ## Part 2: informed comparison
 
-Written after Part 1 was saved. See below.
+I wrote this after saving Part 1. I then read two things:
+
+- the Medium and Low findings in `cache-benefits-visual-v2-informed.md`;
+- the article prose around Figures 7 to 10, rendered at
+  `/learn/databases/application-caching/cache-benefits/`.
+
+Part 1 above is unchanged.
+
+### Your question: did the figures show what a local hit costs against a shared one, and so what local caching buys?
+
+**Yes.**
+
+**Figure 7** sets the two costs side by side as badges: "~0.01 ms a hit" and "0.4 ms a
+hit". Its caption explains the local figure ("reads the Server's own memory … even when it
+decodes the card").
+
+**Figure 9** turns that gap into the gain, in the settled summary:
+
+- about 9,000 fewer Redis lookups a second;
+- about 0.2 ms off the mean request;
+- database fills unchanged.
+
+**My Part 1 account named all of this unprompted.** I recovered both what local caching
+buys (fewer Redis round trips and a small latency gain) and what it costs:
+
+- fills multiplied by the fleet when used alone;
+- memory;
+- a restart emptying copies;
+- about 1 s of staleness that a Redis delete does not close.
+
+**What the figures still do not give is the verdict.** The prose says "Against a
+150-millisecond budget, that is small. The layer is worth adding if Redis load or network
+traffic is a real constraint". In Part 1 I could state the 0.2 ms but not judge it. I left
+that as an open question.
+
+I treat this as a reasonable division between figure and prose, not a finding. Figure 1's
+to-scale request (0.4 ms against 20 ms) is the only visual scale for the judgement. A
+reader who has absorbed it can already see that 0.2 ms is small.
+
+### Figure by figure
+
+**Figure 7: matched.**
+
+- **Matched in my account:**
+  - why local caches multiply fills (each copy sees one request in 20 and expires before
+    reuse);
+  - 5,300 against 1,200 fills;
+  - growth to 6,400 at 40 Servers while shared stays at 1,200;
+  - 158,000 against 35,000 cards held;
+  - the local hit's price advantage.
+- **Taken from prose, not figures:**
+  - the teammate's proposal to drop Redis;
+  - the AWS quotation;
+  - the "under 100 nanoseconds" measurement.
+- **Not drawn:** the badges state a 40-fold gap but do not draw it. They are the same
+  size. The prose ("thousands of times cheaper", "about 30 times cheaper" when decoding)
+  carries the ratio. I read the numbers correctly, so this is an observation, not a
+  finding.
+
+**Figure 9: matched, including the part v2 missed.**
+
+- **Matched in my account:**
+  - the cascade;
+  - the conditional 89% ("was 94% of all 20,000");
+  - the overall 94%;
+  - the unchanged fills;
+  - both savings;
+  - the stale window after a price change.
+- **Not drawn:** the prose point that a locally copied entry "keeps its original age".
+  That is acceptable as prose detail.
+
+**Figure 10: matched.**
+
+- **Matched in my account:**
+  - a warm test sees only the calm phase;
+  - a cold start and a popularity shift cross the allowance briefly;
+  - losing Redis sends all 20,000 requests.
+- **Ambiguity cleared by prose:** Part 1 asked whether the local layer is present. The
+  prose places the figure under the shop's shared-cache case ("With Redis unavailable,
+  all 20,000 requests a second head for the database"), which settles it. Read in place,
+  this is no finding.
+- **Durations:** my reading of the durations agrees with the prose:
+  - from empty, above 2,000 for about six seconds;
+  - after a shift, back near steady within about two seconds.
+
+### The v2 findings, checked against this build
+
+| v2 finding | Status in 963a6be | Evidence |
+|---|---|---|
+| **M1.** No figure shows what a local hit costs, so local caching shows only its costs | **Resolved** | Figure 7 shows "~0.01 ms a hit" against "0.4 ms a hit", explained in the caption. Figure 9 shows both badges and "Saves about 9,000 Redis lookups a second and 0.44 × 0.4 ≈ 0.2 ms a request · Database fills are unchanged". My fresh account recovered the benefit unaided. |
+| **L1.** 2,500 sustained and 2,000 allowance not tied together | **Resolved** for these figures | Figure 7's caption reads "the 2,000 a second, of the roughly 2,500 the database sustains, that the shop sets aside". Figure 10's legend reads "fill allowance, 2,000 a second, of about 2,500 the database sustains". I did not have to guess the relation. |
+| **L4.** Figure 7's restart ring is decoration; "restarted:" clipped at 40 Servers on desktop | **Clipping resolved; decoration unresolved (Low)** | "restarted: empty" is fully visible at 1280 and 375 px with 40 Servers. The ring is still static. No count or strip reflects the empty Server, and I noted in Part 1 that it is decorative. |
+| **L6.** Figure 10's 9,800 start and "no admission limit" unexplained | **Resolved** | The caption now gives the quarter-second averaging and why the start is near 9,800. "Nothing limits fills, so these lines are everything offered to the database" replaces the bare "no admission limit". I needed and used both explanations. |
+| **L7.** Figure 9 items: buttons stack with a large gap at 375 px; "rarer cards, more misses" on a band edge | **Band label resolved; button gap unresolved (Low)** | At 1280 px the label sits clear below the band. At 375 px "Where requests are answered" and "After a price change" are still on separate lines about 40 px apart, so the second reads as detached from the first. This is cosmetic. |
+| **L8.** Text alternatives describe only the default variant | **Not checked** | This lens excludes long text alternatives, and the figures-only preview exposes none for Figures 7, 9 or 10, only control labels. Check it against the article page. |
+
+v2's L2, L3 and L5 concern Figures 5, 6 and 8, which are outside this assignment. I did
+not re-check them, apart from noting that Figure 8's caption still does not state when
+the price changes (20 s).
+
+### Unresolved findings in Figures 7, 9 and 10
+
+There are no Critical or Medium findings.
+
+**Low**
+
+- **L-a. Figure 7: the restart ring is static** (carried from v2 L4). Animate the
+  restarted Server's extra fills, or drop the ring and keep the sentence "A restart
+  empties that Server's copies".
+- **L-b. Figure 9: caption and controls.**
+  - The caption covers only the counts view. The "After a price change" view relies on
+    Figure 8's caption for the coral "behind the database" outline. A short clause would
+    let the variant stand alone, for example: "In the timeline, a coral outline marks a
+    copy behind the database."
+  - At 375 px the two variant buttons are widely separated (carried from v2 L7).
+- **L-c. Figure 9: the latency figure is rounded with no hint.** "0.44 × 0.4 ≈ 0.2 ms"
+  evaluates to 0.18 and ignores the 0.01 ms local cost. It is acceptable as an estimate,
+  but "≈ 0.18 ms" would let a reader check it. Optional.
+- **L-d. Figure 9: the headline changes between widths.** The settled price-change
+  headline is "The delete reaches Redis; local copies keep £20 until they expire" at
+  desktop and "Local copies keep £20 until they expire" at 375 px. The shorter version
+  loses the contrast that is the point. It is minor because the Redis row shows "deleted".
+
+### Preserve
+
+- **Figure 7:** the paired cost badges, and the paired 100-second one-card strips.
+- **Figure 9:** the settled summary line ("Saves about 9,000 Redis lookups … Database
+  fills are unchanged"), which is what answered "what does local caching buy?" for me.
+- **Figure 10:** the caption's quarter-second explanation.
