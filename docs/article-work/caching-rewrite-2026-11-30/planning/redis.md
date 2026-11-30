@@ -36,18 +36,22 @@ the teach-back reviewer, not for publication.
    pool, no waiting); both are temporary cache errors the adapter treats as a miss, so
    without the gate every one becomes a database read; the gate (2 slots) turns the
    rest into `Busy`. A blocking pool would add a wait that must sit inside the same
-   lookup limit. Fleet-wide arithmetic stays with Handling cache misses.
+   lookup limit. The pool of four must be stated: unset, redis-py 8.x allows 100
+   (earlier versions 2³¹). Fleet-wide arithmetic stays with Handling cache misses.
 
-2. **Choose and estimate.** You deploy the downloadable adapter unchanged on all 20
-   Servers. Which of its settings are local example values that you must replace from
-   the shop's facts, what would you set each to, and which one, left unchanged, lets
-   the fleet exceed its source allowance? By how much?
-   *Answer contains:* the deadline is passed in from the request (150 ms remaining, not
-   a fresh 200 ms), lookup about 10 ms, retries zero, source gate 2 per Server, TTLs 30
-   and 5 seconds as agreed policy, pool sized from in-flight commands, access settings
-   from the deployment. The source gate of 8 allows 160 concurrent fills against the
-   40 the allowance supports, four times over (up to about 8,000 fills a second at
-   20 ms, beyond the 2,500 at which checkout missed its objective).
+2. **Choose and estimate.** The downloadable adapter now takes its timing and limits
+   from the shop: the request's remaining 150 ms, a 10 ms cache command timeout, no
+   client retries and a source gate of 2 per Server. For each setting, say which fact or
+   policy it comes from. A teammate raises the source gate to 8 on all 20 Servers "to
+   cut `Busy` responses". By how much can the fleet now exceed its source allowance, and
+   what would you change instead?
+   *Answer contains:* the deadline is passed in from the request, not created fresh;
+   the 10 ms limit and zero retries keep cache trouble inside the budget; the gate comes
+   from 2,000 fills a second at a 20 ms median (40 in flight, 2 per Server); TTLs are
+   agreed policy; pool size follows in-flight commands. A gate of 8 allows 160
+   concurrent fills against 40, four times over (up to about 8,000 fills a second at
+   20 ms, beyond the 2,500 at which checkout missed its objective). Fewer `Busy`
+   answers come from better reuse or shared fills, not a wider gate.
 
 3. **Diagnose.** The database shows a read for P99 on every request for it, yet
    `GET product:v1:north:P99:en-GB:GBP` returns the not-found envelope and `TTL`
@@ -59,15 +63,18 @@ the teach-back reviewer, not for publication.
    identity; empty and zero values must also stay values; the envelope's schema,
    context and kind are what decide reuse.
 
-4. **Predict and estimate.** A teammate wraps the source read in
-   `except Exception: value = None` so the request "always returns something". During
-   peak the source times out on P7 for 200 ms. What do P7's viewers see, for how long,
-   and roughly how many card requests are affected across the fleet? What does the
-   adapter do instead?
-   *Answer contains:* the timeout is encoded as a not-found envelope and saved with the
-   5-second negative TTL, so every Server reports P7 as missing for up to 5 s, about
-   1,250 requests at about 250 a second; a failed lookup is not evidence of absence;
-   the adapter propagates the source error and writes nothing.
+4. **Diagnose and choose.** In one minute of logs, a Server's `GET` for P7 raises
+   `TimeoutError` once, and later its source read for P8 raises a statement timeout.
+   What should the adapter do with each, and what goes wrong if it treats the two
+   alike, in either direction? Which exceptions does the adapter catch around cache
+   commands, and which does it let propagate?
+   *Answer contains:* a cache failure is a miss: read the source within the gate and
+   deadline, and the fill becomes optional; a source failure propagates to the caller
+   and nothing is written. Treating a cache failure as a source failure turns a cache
+   stall into errors for every request; treating a source failure as a cache problem
+   hides it, or (as Cache keys explains) can save it as an absence. The adapter catches
+   only the client's connection and timeout errors around cache commands, never around
+   the source read, and lets cancellation propagate.
 
 5. **Write.** Write the miss branch of the read path in about 15 lines: decode with an
    explicit miss sentinel, read the source inside the source gate and the request's
@@ -81,25 +88,34 @@ the teach-back reviewer, not for publication.
    timeout, a teammate enables three retries on timeout with 10 ms backoff. During a
    Redis stall, how long can pass before the source read starts, how much of the budget
    is left for the optional fill if the source takes its 60 ms p99, and what happens if
-   the source slows to 100 ms? What would you configure instead?
-   *Answer contains:* four attempts and three backoffs, about 70 ms before the source;
-   about 130 ms after the source, leaving roughly 15 ms after the 5 ms reserve for a
-   fill that could itself take 70 ms with retries; at 100 ms the request misses its
-   deadline although zero retries would have answered by about 110 ms; zero cache
-   retries, one absolute deadline passed through every call, the fill skipped when time
-   runs short.
+   the source slows to 100 ms? Another teammate instead deletes the explicit `retry=`
+   argument, saying the client's defaults are safe: with the pinned redis-py, what
+   would a lookup do during the stall, and what in the adapter still stops it? What
+   would you configure?
+   *Answer contains:* four attempts and three backoffs, about 70 ms before the source
+   (74 ms observed); about 130–135 ms after the source, leaving roughly 10–15 ms after
+   the 5 ms reserve for a fill that could itself take 70 ms with retries; at 100 ms the
+   request misses its deadline although zero retries would have answered by about
+   110 ms. redis-py 8.x defaults to 10 retries with jittered backoff up to 1 s
+   (3.6–5.1 s observed with a 10 ms socket timeout, 58 s with every default), and each
+   retry reconnects; only the adapter's own lookup deadline cuts that to 10 ms, at the
+   cost of discarded connections. Zero cache retries stated explicitly, one absolute
+   deadline passed through every call, the fill skipped when time runs short.
 
 7. **Predict.** A GET is cancelled by the request deadline after Redis has received it.
    What does Redis do with the command, why must the client discard that connection
    rather than return it to the pool, and what does it cost when the command timeout
    sits below Redis's latency under load? Why does the adapter not queue the failed
    fill and send it after reconnecting?
-   *Answer contains:* Redis still executes it (a cancelled SET may still be stored);
-   the late reply would otherwise be read as the answer to the next command, possibly
-   another request's card; the pinned client disconnects on cancellation and timeout,
-   so each timeout costs a new connection (and a TLS handshake where used); a replayed
-   payload may be older than a later invalidation. Claim checked against the pinned
-   redis-py source, as in `evidence/adapter.md`.
+   *Answer contains:* Redis executes any command it has read (a timed-out SET was
+   observed stored with its 30 s TTL); the late reply would otherwise be read as the
+   answer to the next command, possibly another request's card, as in the ChatGPT
+   outage of March 2023; the pinned client disconnects on cancellation and timeout,
+   so each timeout costs a new connection (about 1.5 ms on loopback, plus a TLS
+   handshake where used); a replayed payload may be older than a later invalidation,
+   and a client-level retry is the same replay hidden in the library (observed: a
+   retried SET rewrote revision 1 after a successful DEL). Claims checked against the
+   pinned redis-py source and the research dossier (RF3–RF5).
 
 8. **Diagnose and predict.** After a backfill script, `TTL product:v1:north:P7:en-GB:GBP`
    returns -1. The price then changes to GBP 22.00 and the invalidating DEL times out.
@@ -108,7 +124,8 @@ the teach-back reviewer, not for publication.
    *Answer contains:* -1 means no expiry, so the old card stays until a successful DEL,
    eviction or an expiring overwrite, against at most 30 s from insertion; the script
    used a plain `SET`, which also clears an existing expiry; a separate `EXPIRE` leaves
-   a window, and a failure between the two leaves a permanent key; use one `SET … EX`.
+   a window, and a failure between the two leaves a permanent key; `MSET` sets no
+   expiry either; use one `SET … EX`.
 
 9. **Choose and defend.** The source commits P7's revision 2 at GBP 22.00, then the
    adapter's DEL times out and it returns `invalidation_confirmed = false`. Do you retry
@@ -120,7 +137,25 @@ the teach-back reviewer, not for publication.
    late revision-1 fill race, which a fresh TTL does not repair; reads needing current
    state go to the source; Freshness and Versioned cache fills own stronger designs.
 
-Seven of the nine are hard in the reference's sense; all nine ask for reasoning a
+10. **Write and predict.** The north home page shows 24 product cards. Replace the
+    per-card lookups with one batched read and one batched fill: write the read with
+    `MGET`, decode each reply separately, read only the misses from the source, and
+    fill them so each keeps its own 30- or 5-second TTL. Roughly what does the batch
+    save over 24 sequential GETs at the 0.4 ms median, and what goes wrong with
+    `asyncio.gather` of 24 GETs on the pool of four? Name two ways a list stored under
+    one card's key, or a move to Redis Cluster, behaves differently from single GETs.
+    *Answer contains:* one round trip instead of 24 (about 9.6 ms of sequential lookups,
+    nearly the whole 10 ms timeout, against well under 1 ms); per-element decoding so
+    one unusable card is one miss; the whole batch shares one timeout and fails as a
+    unit, falling back through the source gate; the fill as
+    `pipeline(transaction=False)` of `SET … EX`, because `pipeline()` defaults to
+    `MULTI`/`EXEC` and `MSET` has no expiry; the gather fails 20 of 24 at once with
+    `MaxConnectionsError`; `MGET` returns nil rather than `WRONGTYPE` for a wrong-type
+    key, so that fault becomes a silent permanent miss; in Cluster `MGET` needs one hash
+    slot (`CROSSSLOT` otherwise), so the client splits by slot or the keys share a hash
+    tag, which Cache keys and Operating a cache own.
+
+Eight of the ten are hard in the reference's sense; all ten ask for reasoning a
 glossary cannot supply.
 
 ## Visual coverage
@@ -154,6 +189,8 @@ Left to prose, code or tables:
   against Redis and what was injected.
 - The settings to supply before operating (question 2): a table of adapter value,
   shop value and owner.
+- The batched page read and fill (question 10): code, with the observed round-trip
+  table (`MGET` against sequential GETs) as a small table rather than a figure.
 
 Gaps: none once the two new figures and three extensions are built. The pool figure is
 the largest missing lesson in the current article.
@@ -170,3 +207,43 @@ the largest missing lesson in the current article.
    sequential GETs open between Deciding what and where to cache and this article. The
    brief does not include it and no question here covers it. Confirm the omission or
    assign it.
+
+## Revisions after research
+
+Made 30 November 2026 after the research dossier
+([`dossier/redis.md`](../dossier/redis.md)).
+
+- **Question 10 added (`MGET`).** The coordinator assigned the batched command to this
+  article, and no question covered it. The research found expert-level traps in it:
+  `MGET` hides `WRONGTYPE`, redis-py's `pipeline()` is a transaction by default, `MSET`
+  sets no TTL, a gather overruns the pool, and Cluster needs one slot. Scope question 2
+  is therefore settled.
+- **Question 6 extended.** redis-py 8.x retries by default (10 attempts, jittered
+  backoff up to 1 s, 5 s socket timeout), so the realistic hidden-retry mistake is
+  deleting the explicit `retry=` argument, not only adding retries. The answer now
+  includes the observed 3.6–5.1 s and 58 s stalls and why the adapter's own deadline
+  still bounds the lookup. The remaining-time figure is corrected to about 10–15 ms
+  using the observed 74 ms.
+- **Question 7 sharpened.** "Redis still executes it" becomes "Redis executes any
+  command it has read", which is what was observed (a command still unsent when the
+  client gives up is not executed). The answer adds the observed client-retry replay
+  after a DEL and the ChatGPT incident as the real case of an unread reply reaching
+  another user.
+- **Questions 1 and 8, answers.** Question 1 notes that the pool size must be explicit
+  because the client default changed to 100 in 8.0; question 8 adds that `MSET` also
+  leaves no expiry.
+- **Scope question 1** (time values) is settled by the commission README: the adapter
+  moves to 150 ms, 10 ms and 2 source slots. That removes question 2's premise (an
+  adapter carrying 200 ms, 25 ms and a source gate of 8). Not changed here; the
+  coordinator should decide whether question 2 becomes "which values must you replace
+  for your own service, and which one, set as in the old adapter, exceeds the source
+  allowance" or is replaced.
+
+## Coordinator revisions (30 November)
+
+- Question 2 reframed: the adapter now uses the example record's values, so the
+  question asks where each setting comes from and what a wider source gate costs.
+- Question 4 refocused on telling cache failures from source failures. Cache keys owns
+  the timeout-saved-as-absence prediction.
+- The writer pins the newest redis-py release it can install and verify, and records
+  the version beside the evidence.
