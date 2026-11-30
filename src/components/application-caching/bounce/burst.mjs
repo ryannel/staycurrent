@@ -16,9 +16,14 @@ function timeline(t, share, small) {
   const W = small ? 440 : 760;
   const X0 = small ? 70 : 150, X1 = small ? 416 : 720;
   const x = v => X0 + (X1 - X0) * v / T;
-  const rowY = i => (small ? 70 : 60) + i * (small ? 50 : 42);
+  const rowY = i => (small ? 90 : 80) + i * (small ? 50 : 42);
   const landed = 2 + LOOK + FILL; // the first fill is saved here
   let s = text(small ? 24 : 30, small ? 26 : 24, share ? 'Callers share one fill' : 'Each caller reads the source', { size: small ? 20 : 22, weight: 600, anchor: 'start' });
+  // The entry's 30-second lifetime ends at 0 ms: the scenario starts with that expiry.
+  if (ms >= 0.5) {
+    s += path(`M${x(0)} ${rowY(0) - 22}V${rowY(arrivals.length) - 4}`, { colour: '--muted', width: 1.4, dash: '6 5' });
+    s += text(x(0) + 6, rowY(0) - 26, 'P7’s entry expires', { size: 17, colour: '--muted', anchor: 'start' });
+  }
   let reads = 0;
   arrivals.forEach((at, i) => {
     const y = rowY(i), miss = at + LOOK < landed;
@@ -64,8 +69,9 @@ function empty(t, small) {
   const x = v => X0 + (X1 - X0) * v / 20000;
   const grow = (start, v) => v * Math.min(1, Math.max(0, (now - start) / 1.6));
   const rows = small ? { warm: 120, empty: 220, axis: 350, H: 490 } : { warm: 110, empty: 200, axis: 260, H: 360 };
-  let s = text(small ? 24 : 30, small ? 26 : 24, 'The whole cache empties', { size: small ? 20 : 22, weight: 600, anchor: 'start' });
-  const label = (y, a) => small ? text(X0, y - 24, a, { size: 18, anchor: 'start' }) : text(X0 - 16, y + 7, a, { size: 19, anchor: 'end' });
+  let s = text(small ? 24 : 30, small ? 26 : 24, small ? 'Redis restarts empty' : 'Redis restarts empty: every card misses', { size: small ? 20 : 22, weight: 600, anchor: 'start' });
+  // On a phone the row names sit to the right of the allowance line, so it never crosses them.
+  const label = (y, a) => small ? text(x(2000) + 10, y - 24, a, { size: 18, anchor: 'start' }) : text(X0 - 16, y + 7, a, { size: 19, anchor: 'end' });
   s += label(rows.warm, 'Warm, 94% hits') + label(rows.empty, 'Empty cache');
   s += text(small ? 24 : 30, 54, 'Fills a second wanted from the database', { size: 17, colour: '--muted', anchor: 'start' });
   // Warm demand sits under the allowance.
@@ -110,6 +116,6 @@ export const burst = makeScene({
     : v === 'share'
       ? 'P7 callers arrive every 4 ms after its entry expires. The first misses and reads the source for 20 ms; the next four miss and wait for that read. When the copy is saved, all five get it, and the two later callers hit. One source read.'
       : 'P7 callers arrive every 4 ms after its entry expires. The first five all miss before the first 20 ms fill lands, and each reads the source. The two later callers hit. Five source reads.',
-  textAlternative: 'After P7’s entry expires, requests arrive about every 4 ms, and each fill takes 20 ms. The first five callers miss before any fill lands. If each reads the source, that is five reads for one answer; if they share the first caller’s fill, it is one read, and the other four wait for it. Either way five callers still need an answer, and later callers hit the saved copy. When the whole cache restarts empty, the misses are for thousands of different cards. Fill demand rises from about 1,200 a second to about 20,000 against a 2,000 allowance; the source admits 2,000, and the other requests need a timely error or a reduced answer.',
-  caption: 'One popular card expires: five callers miss before the first fill lands. Sharing the fill saves reads, not answers. Choose Empty cache to see the demand when every card misses at once.',
+  textAlternative: 'P7’s entry reaches the end of its 30-second lifetime at 0 ms. After it expires, requests arrive about every 4 ms, and each fill takes 20 ms. The first five callers miss before any fill lands. If each reads the source, that is five reads for one answer; if they share the first caller’s fill, it is one read, and the other four wait for it. Either way five callers still need an answer, and later callers hit the saved copy. When Redis restarts empty, the misses are for thousands of different cards. Fill demand rises from about 1,200 a second to about 20,000 against a 2,000 allowance; the application admits 2,000 fills, and the other requests need a timely error or a reduced answer.',
+  caption: 'One popular card expires: five callers miss before the first fill lands. Sharing the fill cuts their five source reads to one, and all seven callers still get an answer. Choose Empty cache to see the demand when every card misses at once.',
 });
