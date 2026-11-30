@@ -1,170 +1,314 @@
 ---
+import { Code } from 'astro:components';
 import StoryFigure from '../../components/application-caching/stories/StoryFigure.astro';
 const { hrefFor } = Astro.props;
-const encodingCode = `function productKey(shop, id, locale, currency) {
-  const parts = [shop, id, locale, currency];
-  if (!parts.every(part => typeof part === 'string')) {
-    throw new TypeError('Key fields must be strings');
-  }
-  return 'product-json:v1:' + JSON.stringify(parts);
+const listKeyCode = `const LIST_FIELDS = [
+  ['shop', 'string'], ['locale', 'string'], ['currency', 'string'],
+  ['maxPricePence', 'integer'], ['sort', 'string'], ['page', 'integer'],
+  ['pageSize', 'integer'], ['projection', 'string'],
+];
+
+function listKey(query) {
+  const parts = LIST_FIELDS.map(([name, type]) => {
+    const value = query[name];
+    const ok = type === 'integer' ? Number.isSafeInteger(value) : typeof value === 'string';
+    if (!ok) throw new TypeError(\`list key: \${name} must be a \${type}\`);
+    return value;
+  });
+  return 'list:v1:' + JSON.stringify(parts);
 }`;
+const listKeyOutput = `list:v1:["north","en-GB","GBP",2100,"price_asc",1,24,"card"]`;
+const listKeyTest = `const base = { locale: 'en-GB', currency: 'GBP', maxPricePence: 2100,
+  sort: 'price_asc', page: 1, pageSize: 24, projection: 'card' };
+assert.notEqual(
+  listKey({ ...base, shop: 'north:outlet' }),
+  listKey({ ...base, shop: 'north', locale: 'outlet:en-GB' }),
+);`;
+const encoders = `node   JSON.stringify  ["north","en-GB","GBP",2100,"price_asc",1,24,"card","café"]
+python json.dumps      ["north", "en-GB", "GBP", 2100, "price_asc", 1, 24, "card", "caf\\u00e9"]`;
+const memory = `key  29 bytes   MEMORY USAGE   584   product:v1:north:P7:en-GB:GBP
+key  81 bytes   MEMORY USAGE   648   search:v1:sha256:<64 hex digits>
+key 2048 bytes  MEMORY USAGE  3112   search:v1:<2,038-byte encoded request>`;
+const keyslots = `> CLUSTER KEYSLOT search:v1:["north","{a}b"]
+(integer) 15495
+> CLUSTER KEYSLOT search:v1:["south","{a}c"]
+(integer) 15495
+> CLUSTER KEYSLOT a
+(integer) 15495`;
 const envelope = `{
   "schema": 1,
-  "context": {
-    "shop": "north", "id": "P7",
-    "locale": "en-GB", "currency": "GBP"
-  },
+  "context": { "shop": "north", "id": "P7", "locale": "en-GB", "currency": "GBP" },
   "kind": "product",
-  "product": {
-    "id": "P7", "name": "Blue mug",
-    "price_pence": 2000, "currency": "GBP",
-    "revision": 1
-  }
+  "product": { "id": "P7", "name": "Blue mug", "price_pence": 2000,
+               "currency": "GBP", "revision": 1 }
 }`;
 const absence = `{
   "schema": 1,
-  "context": {
-    "shop": "north", "id": "P99",
-    "locale": "en-GB", "currency": "GBP"
-  },
+  "context": { "shop": "north", "id": "P99", "locale": "en-GB", "currency": "GBP" },
   "kind": "not-found"
 }`;
+const classifyCode = `// bytes: what the cache lookup returned, or null when there was no entry.
+// want: the request's context { shop, id, locale, currency }.
+function classify(bytes, want) {
+  if (bytes === null) return { kind: 'miss' };
+  let v;
+  try { v = JSON.parse(bytes); } catch { return { kind: 'unusable', why: 'not JSON' }; }
+  if (v?.schema !== 1) return { kind: 'unusable', why: 'schema' };
+  const c = v.context ?? {};
+  if (c.shop !== want.shop || c.id !== want.id ||
+      c.locale !== want.locale || c.currency !== want.currency) {
+    return { kind: 'unusable', why: 'context' };
+  }
+  if (v.kind === 'not-found' && !('product' in v)) return { kind: 'not-found' };
+  const p = v.product;
+  if (v.kind === 'product' && p?.id === want.id && p.currency === want.currency &&
+      Number.isSafeInteger(p.price_pence) && typeof p.name === 'string') {
+    return { kind: 'product', product: p };
+  }
+  return { kind: 'unusable', why: 'kind or fields' };
+}`;
+const readCode = `async function readCard(want) {
+  const key = productKey(want);          // product:v1:north:P99:en-GB:GBP
+  const found = classify(await cache.get(key), want);
+  if (found.kind === 'product' || found.kind === 'not-found') return found;
+  if (found.kind === 'unusable') rejectedEntries.inc(found.why);
+
+  const product = await source.findProduct(want); // throws on a timeout
+  if (product === null) {
+    await cache.set(key, envelopeFor(want, 'not-found'), { ttlSeconds: 5 });
+    return { kind: 'not-found' };
+  }
+  await cache.set(key, envelopeFor(want, 'product', product), { ttlSeconds: 30 });
+  return { kind: 'product', product };
+}`;
 ---
-<p>A cache key names an answer that another request can reuse. The application builds the key before it looks in the cache, so every distinction the lookup needs must already be there. A store can return exactly the value it was given and still return the wrong answer, because two different questions were given the same name.</p>
-
-<p>For the shop’s blue mug, knowing the product is not enough. The card also belongs to a shop, a language and a currency. Those distinctions belong in its name; the browser that asked for it does not.</p>
-
-<p>The examples hold the source state fixed while comparing requests. That lets us decide which requests may share an entry. <a href={hrefFor('freshness')}>Freshness and invalidation</a> takes the next question: what happens when the source or the permission to read it changes.</p>
+<p>The shop keeps finished product cards in Redis. When a request arrives for the blue mug, the application has to say which card it wants before Redis can look for it. It does that with a name, the <strong>cache key</strong>, such as <code>product:v1:north:P7:en-GB:GBP</code>.</p>
+<p>Redis compares that name with the names it holds, byte for byte. It has no idea what the name means. If two requests produce the same name, they get the same stored card. If they produce different names, each needs its own.</p>
+<p>So the application decides, through the names it builds, which requests may share an answer. What has to go into a key so that requests share a card when they can, and never when they shouldn’t?</p>
 
 <section aria-labelledby="names-an-answer">
 <h2 id="names-an-answer">The key names an answer</h2>
-<p>The product ID <code>P7</code> is unique inside shop north, but south can use it for another product. A key containing only that ID lets one shop find the other’s card. The cache reports a hit, even though the application has answered the wrong question.</p>
-<p>Adding the shop separates those two products. But a product card also has a language and a currency, and another operation might store a stock record under the same product ID. The key needs to identify the operation and its context, as well as the product.</p>
-<StoryFigure group="choice" kind="anatomy" number={1} />
-<p>The complete card key is <code>product:v1:north:P7:en-GB:GBP</code>: operation, format, shop, product, language and currency. Each field prevents different answers from being mistaken for one another. The source supplies the requested language and currency; the cache only keeps the result. A prefix reserves an application naming convention, not a protected part of the store.</p>
-<p>At a fixed source state, requests mapped to one key must be able to use the same answer. North and south fail that test even if their prices happen to match today. They are independent products and can differ. Conversely, two requests for north’s P7 in en-GB and GBP can share the card even when they come from different browsers.</p>
-<p>This is an application decision. An in-process dictionary, a cache library and a shared store such as Redis all need the same identity. Moving the value to another store cannot restore a distinction that the application left out.</p>
+<p>Start with a second shop. Alongside north, the same software runs a shop called south, and south has a product with the ID <code>P7</code> too. It is a different product: south sells its P7 for GBP 18.00, while north’s blue mug costs GBP 20.00.</p>
+<p>A new mobile endpoint builds its card key from the product ID, locale and currency: <code>card:P7:en-GB:GBP</code>. A north reader asks for P7 first. The cache has no entry under that name, so the request misses, reads north’s product from the database and saves the card. Then a south reader asks for P7. The endpoint builds the same name, Redis finds the entry, and the south reader is shown a GBP 20.00 card that belongs to another shop.</p>
+<StoryFigure group="art-cache-keys" kind="collision" number={1} />
+<p>Nothing malfunctioned. Redis was asked for a name and returned what was stored under it. The log records a <strong>cache hit</strong>, and the hit counter looks healthy. A hit only means that the name matched. Whether the name described the right answer was the endpoint’s responsibility.</p>
+<p>Adding the shop fixes it. With <code>card:north:P7:en-GB:GBP</code> and <code>card:south:P7:en-GB:GBP</code>, the south reader misses, reads south’s product and saves a card of its own. Each shop now has a separate entry. The endpoint’s key has a second gap. Its <code>card:</code> prefix carries no format version, unlike <code>product:v1:</code>. Its entries can’t share with the established keys, and a later format change will have no name to move to.</p>
+<p>Suppose instead that on some day both shops charge GBP 20.00. Sharing would still be wrong. The two cards describe different products, which can have different names and pictures and will change at different times. When north raises its price, south’s readers would see north’s new price. A key has to separate answers that <em>can</em> differ, whether or not they happen to differ today.</p>
+<p>The worked adapter has a second line of defence. It stores the request’s context inside the value, in an envelope we will look at shortly. A south reader that compares the stored <code>"shop": "north"</code> with its own request can refuse the card.</p>
+<p>That check is worth having, but it can’t replace the shop in the key. Refusing a hit makes it a miss, and the miss saves south’s card under the same name, replacing north’s. North’s next reader refuses that one and replaces it in turn. The two shops keep evicting each other, and nearly every read goes to the database. The check turns wrong answers into wasted work, and it only covers the fields the envelope records. Giving each answer its own name is what lets both shops get hits.</p>
+<p>A key names the result of one operation in one context. It is more specific than a database row: the same row can produce a card, a stock record or part of a list, each in several languages and currencies. This is true of every cache the application uses. An in-process map, Redis, memcached and an HTTP cache all compare names, and none of them can recover a distinction the application left out.</p>
+<p>Security researchers have a name for the missing field. An input that changes the response but is left out of the key is an <strong>unkeyed input</strong>. Whatever difference it causes can be stored and served to other people.</p>
 </section>
 
 <section aria-labelledby="inputs">
 <h2 id="inputs">Which inputs change the result</h2>
-<p>Build the key from the inputs to the work you are saving. For a product card those inputs are small. For a list of products, the question includes its filter, sort order, page and selected fields. Caching only “north’s products” would make different lists share a result.</p>
-<p>Suppose the list asks for products below GBP 21.00, sorted by price, ten per page. P7 belongs to it at GBP 20.00. A page number changes which slice to return; a descending sort changes which products come first. Even before the catalogue changes, those requests need different answers.</p>
-<div class="cache-table-scroll"><table>
-<caption>Changing one input to the product-list request</caption>
-<thead><tr><th scope="col">Change</th><th scope="col">What the result can change</th><th scope="col">Key decision</th></tr></thead>
-<tbody>
-<tr><th scope="row">Price limit: 2100 → 1900 pence</th><td>P7 leaves the result.</td><td>Include the filter.</td></tr>
-<tr><th scope="row">Ascending → descending price</th><td>The order and first page can differ.</td><td>Include the sort.</td></tr>
-<tr><th scope="row">Page 1 → page 2</th><td>A different slice of the ordered result.</td><td>Include the page and page size.</td></tr>
-<tr><th scope="row">Names only → names and prices</th><td>The returned fields differ.</td><td>Include the projection, or cache data that builds both.</td></tr>
-<tr><th scope="row">A new request ID</th><td>Nothing in the list’s contents.</td><td>Leave it out.</td></tr>
-</tbody>
-</table></div>
-<p>A request ID identifies one attempt, which is useful in a trace. Including it in the key would give every attempt its own entry. A timestamp taken on arrival can destroy reuse in the same way. Extra fields are not harmless: each one can divide requests that should have shared a copy.</p>
-<p>Personalisation can make this division necessary. A full response containing a reader’s saved favourites differs for each reader. Often the useful shared result is smaller: cache the public product card, then add the reader’s favourite marker afterwards. <a href={hrefFor('cache-benefits')}>Deciding what and where to cache</a> explains how that choice changes the work a hit saves.</p>
+<p>A reliable way to find the key’s fields is to look at the work being saved. List the inputs the fill reads, not the inputs the request happens to carry. For north’s product card, the fill needs the shop, the product, the locale and the currency. The source supplies the name in the requested language and the price in the requested currency; the cache keeps the finished result.</p>
+<p>That gives the baseline key <code>product:v1:north:P7:en-GB:GBP</code>. Reading it left to right:</p>
+<ul>
+<li><code>product</code> names the operation. A stock record for P7, or a list containing P7, is a different answer and gets a different prefix.</li>
+<li><code>v1</code> names the format of the stored value, which every reader of this key must understand. It is not the product’s revision.</li>
+<li><code>north</code> and <code>P7</code> identify the product within its shop.</li>
+<li><code>en-GB</code> and <code>GBP</code> name the representation the reader asked for.</li>
+</ul>
+<p>Plenty of things about a request leave the card unchanged. A reader using a different browser, a new request ID for tracing, or headers in a different order should all find the same entry. A price rise doesn’t change the name either. When P7 moves from revision 1 to revision 2, the key stays the same and the stored value changes. How long the old value may be served is the subject of <a href={hrefFor('freshness')}>Freshness and invalidation</a>.</p>
+<StoryFigure group="art-cache-keys" kind="anatomy" number={2} />
+<p>Frameworks often build keys for you, from what they can see. Spring’s default key generator, for example, uses a method’s arguments and leaves the operation to the cache’s name, and Spring’s own guide recommends an explicit key because the default “rarely works for all methods”. Django stores its keys as <code>:1:</code> followed by your key, adding a prefix and version. Check what the framework actually writes before relying on it, and give each operation its own namespace.</p>
+
+<h3 id="list">The product list</h3>
+<p>The card has a short list of inputs. A query result has more. North’s home page links to the list of products under GBP 21.00, sorted by ascending price, 24 to a page. Computing the first page costs about 150 milliseconds of database time, and it is requested about 400 times a second at peak. With a 30-second lifetime, one computation every 30 seconds serves all of those requests.</p>
+<p>Like the card, the list depends on its shop, locale and currency. It also depends on the price limit, the sort order, the page and the page size. Finally, it depends on which fields each entry includes, its <strong>projection</strong>. Leave one out and requests that need different answers share one.</p>
+<p>One release keyed the list as <code>list:v1:north:max=2100</code>. A request for page 2 builds that name, hits, and receives page 1. A request sorted by descending price also receives page 1 in ascending order. Both count as hits. The database load is exactly what the correct key would cause, one computation every 30 seconds, so nothing in the load graphs points at the problem. Only the answers are wrong.</p>
+<p>A later release went the other way and keyed the list on its raw query string. The query string carries a <code>trace</code> parameter that is different on every request, so every request builds a new name and misses. That is 400 computations a second:</p>
+<p><code>400 computations/second × 0.15 seconds = 60 seconds of database time every second</code></p>
+<p>On average about 60 copies of the list query are running at any moment. The whole fleet’s allowance for card fills is about 40 running at once, so one list has consumed more than all the cards’ share of the database. Keyed correctly, page 1 costs one computation every 30 seconds, about 5 milliseconds of database time a second. The extra field gave no wrong answers; it simply prevented any sharing.</p>
+<p>Every one of those results is still stored. At any moment about 12,000 copies of the 20 KiB page sit in memory. None is ever read again, and they push out cards that would have been.</p>
+<StoryFigure group="art-cache-keys" kind="designs" number={3} />
+<p>The two mistakes show up differently. A missing field merges answers and fails as a wrong result reported as a hit, often only for some readers. An extra field splits identical answers, which shows up only as a lower hit ratio and more work at the source. Both are errors in the key.</p>
+
+<h3 id="personalised">A personalised card</h3>
+<p>Personalisation is the common way to add a field by accident. Suppose a designer wants each card to show a heart if the reader has saved the product as a favourite, and proposes caching each reader’s finished card under a key that includes the reader’s ID.</p>
+<p>P7 receives about 250 card requests a second at peak. Suppose, as an invented figure for this estimate, that readers rarely view the same card twice within 30 seconds. Then almost every request builds a name nobody has used yet. The hit ratio falls to nearly zero, and P7 alone needs about 250 fills a second.</p>
+<p>At 20 milliseconds a fill, that keeps about five fills running constantly. With about 17 milliseconds of each fill spent in the database, it costs over four seconds of database time every second. That is one eighth of the fleet’s 2,000-a-second fill allowance, for a single product. About 7,500 entries for P7 sit in memory, each read once. Applied to every card, the per-reader key would ask for close to 20,000 fills a second, ten times the allowance.</p>
+<p>With one shared card, P7 needs one fill every 30 seconds, and about 7,499 of every 7,500 requests hit. The heart is the only part that differs by reader. Cache the shared card, and add the reader’s favourite marker after the lookup from that reader’s own small set of favourites.</p>
+<p>The number of distinct keys a design can produce is its <strong>cardinality</strong>. It is the product of the number of values each field can take. North has 50,000 products and requests them in one locale and one currency, so it has 50,000 card keys. Each extra locale or currency multiplies that, and a reader ID multiplies it by the number of readers. Count the keys before adding a field.</p>
 
 <h3 id="normalising">Normalising equivalent requests</h3>
-<p>Different request spellings can mean the same thing. Define the list’s contract to default to page 1 and ascending price. Under that contract, <code>?max_price_pence=2100</code> and <code>?page=1&amp;sort=price_asc&amp;max_price_pence=2100</code> ask for the same list. Parse and validate both into the same typed fields before making the key.</p>
-<p>The canonical form might be the tuple <code>["north", "en-GB", "GBP", 2100, "price_asc", 1, 10, "card"]</code>. Its field order is fixed: shop, locale, currency, price limit, sort, page, page size and projection. Both requests then have one spelling at the cache boundary.</p>
-<p>This normalisation follows the query’s meaning. Sorting parameter names is safe only if their order is irrelevant. Repeated parameters might be a list whose order matters. An omitted search term can mean “all products” while an explicit empty term is invalid. Lowercasing an identifier is safe only when the source treats those cases as identical. Preserve distinctions until the application’s contract says they can be removed.</p>
+<p>The opposite question also matters. Two requests can be spelt differently and still ask for the same answer, and the key should treat them as one. The list endpoint’s contract says:</p>
+<ul>
+<li><code>page</code> defaults to 1 and <code>sort</code> to <code>price_asc</code>;</li>
+<li><code>tag</code> may repeat, and the tags form an unordered set;</li>
+<li><code>locale</code> is a language tag, and language tags are case-insensitive, so <code>en-gb</code> and <code>en-GB</code> name the same locale;</li>
+<li>an explicit empty search, <code>?q=</code>, is rejected as an error.</li>
+</ul>
+<div class="cache-table-scroll"><table>
+<caption>Which spellings may share a key under the list’s contract</caption>
+<thead><tr><th scope="col">Requests</th><th scope="col">Share a key?</th><th scope="col">Why</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>?max_price_pence=2100</code> and <code>?sort=price_asc&amp;page=1&amp;max_price_pence=2100</code></th><td>Yes</td><td>Applying the defaults gives the same page and sort.</td></tr>
+<tr><th scope="row"><code>?tag=blue&amp;tag=mug</code> and <code>?tag=mug&amp;tag=blue</code></th><td>Yes</td><td>The tags are a set; sort the parsed set before building the key.</td></tr>
+<tr><th scope="row"><code>?locale=en-gb</code> and <code>?locale=en-GB</code></th><td>Yes</td><td>One locale; store it in its usual form, <code>en-GB</code>.</td></tr>
+<tr><th scope="row">No <code>q</code> and <code>?q=</code></th><td>No</td><td>The first asks for all products. The second is an error and never reaches the cache.</td></tr>
+</tbody>
+</table></div>
+<p>A tempting shortcut is to sort the raw query string by parameter name. Browsers and Node provide <code>URLSearchParams.sort()</code> for this, and the URL standard notes that it can increase cache hits. Run on these pairs, it merges none of the three that should share. The first pair stays two different strings, because sorting doesn’t apply defaults. The tag pair keeps its value order, because the sort only orders names. The locale pair keeps its case. Meanwhile the parser reads <code>?q=</code> and a bare <code>?q</code> as the same empty search.</p>
+<p>Sorting by whole name-and-value pairs would merge the tag orders, but it would equally merge a repeated parameter whose order matters. If the contract let <code>?sort=price&amp;sort=name</code> mean “by price, then by name”, reordering it would change the answer. Only the contract knows which repetitions are sets.</p>
+<p>So canonicalise by meaning, after parsing. Validate the request, apply its defaults, sort what the contract treats as a set, fold case where the field is case-insensitive, and build the key from the typed fields. The standard for comparing URLs puts the priority well: reduce false negatives while strictly avoiding false positives. For a cache, a false negative costs a fill, and a false positive serves someone the wrong answer.</p>
 </section>
 
 <section aria-labelledby="encoding">
 <h2 id="encoding">Encoding the parts without collisions</h2>
-<p>Choosing the right fields is only half the job. Their encoding must keep them separate. Our baseline key uses colons because its identifiers are validated to contain only ASCII letters, digits, underscores and hyphens. None can contain the separator. The fixed number and order of fields make the boundaries unambiguous.</p>
-<p>Allow the separator inside a field and the boundaries become ambiguous. Suppose one request names shop <code>north:outlet</code> and product <code>P7</code>, while another names shop <code>north</code> and product <code>outlet:P7</code>. Joining either pair with a colon produces <code>north:outlet:P7</code>. The remaining key fields are identical, so the complete keys collide too.</p>
-<StoryFigure group="choice" kind="encoding" number={2} />
-<p>The two field boundaries described different products, but their joined bytes no longer do. The cache cannot recover that distinction. The collision happened in the application’s naming scheme, before any store-specific hashing.</p>
-<p>A fixed JSON array is one unambiguous encoding for these string fields. Quoting and escaping preserve commas, colons and quote characters inside each string. The function below gives that alternative its own <code>product-json:v1:</code> prefix, so it cannot be mistaken for the original colon format.</p>
-<pre class="cache-code"><code>{encodingCode}</code></pre>
-<p>Every reader, writer and invalidator must use the same construction. Agree the field order, accepted types, string normalisation and byte encoding across languages. JSON describes values, but permits different spellings of the same value; a fixed encoder convention is still needed to produce identical keys. Avoid arbitrary object serialisation whose field order may differ between callers. A length-delimited binary encoding is another option when all clients share its definition.</p>
-<p>A digest can shorten a long encoded request. For example, a readable operation prefix can precede a SHA-256 digest of the complete canonical bytes. That introduces the digest’s collision risk, so a design may also retain and compare the original context. Hashing cannot fix either earlier mistake: omitted fields and ambiguous joins already produce identical input bytes.</p>
-<p>Redis accepts binary-safe keys, and colons are only a naming convention. They do not create folders or permissions. Other stores and client APIs impose different character or length limits, so check the whole storage path before choosing an encoding. Keep raw credentials and sensitive request text out of key names, which can appear in diagnostic tools and logs. A digest is not encryption and does not make guessable sensitive input secret.</p>
+<p>Choosing the right fields is half the job. The bytes of the key also have to keep those fields apart. The baseline key joins its fields with colons, which is safe because every field is checked against a restricted alphabet of letters, digits and hyphens. None can contain a colon, and the fields always come in the same number and order, so each colon marks a boundary.</p>
+<p>Now suppose the shop opens an outlet and calls it <code>north:outlet</code>. Its P7 gets the key <code>product:v1:north:outlet:P7:en-GB:GBP</code>. A request for shop <code>north</code> and a product with the ID <code>outlet:P7</code> gives exactly the same string. On a disposable Redis 7.0.15, a value saved under the first request’s name came straight back from a <code>GET</code> built for the second.</p>
+<StoryFigure group="art-cache-keys" kind="encoding" number={4} />
+<p>This failure waits. A scheme can run for years before the first field containing the separator arrives, and when it does, one product’s answer is served for another’s with a clean hit counter. It belongs to the key’s construction, so no store can detect it.</p>
+<p>For fields that can contain anything, such as search text, free-form tags or names chosen by tenants, use an encoding that marks each field’s boundary in its own bytes. A JSON array does this: each string is quoted and its quotes are escaped, and the array keeps its order. A length-prefixed encoding, which writes each field’s length before its bytes, is another choice; Django’s template-fragment keys use one.</p>
+<p>Here is a key constructor for the list. It takes fields that have already been parsed and validated, keeps a readable namespace and format version in front, and encodes the fields in a fixed order:</p>
+<Code code={listKeyCode} lang="js" theme="css-variables" />
+<p>For north’s first page it produces:</p>
+<pre><code>{listKeyOutput}</code></pre>
+<p>Its type check matters. A page number of <code>"1"</code> and a page number of <code>1</code> would otherwise produce two keys for one answer, and a price limit that arrived as a floating-point number could print as <code>2100.0</code> in one language and <code>2100</code> in another. Money in integer pence avoids that.</p>
+<p>The constructor’s tests should include the outlet case, even though the request validator would reject a locale like <code>outlet:en-GB</code>. That way the constructor is safe on its own, whatever its callers check:</p>
+<Code code={listKeyTest} lang="js" theme="css-variables" />
+<p>A colon-joined constructor fails this test: both calls produce <code>list:v1:north:outlet:en-GB:GBP:…</code>.</p>
+
+<h3 id="encoders">Every writer must build the same bytes</h3>
+<p>Two programs that both “use a JSON array” can still disagree. Encoding one tuple with each language’s defaults gave:</p>
+<pre><code>{encoders}</code></pre>
+<p>Python’s default adds a space after each comma and escapes non-ASCII characters. Neither string is wrong, but they are different keys. Imagine a prewarm job, written in Python, that fills the popular lists before the morning peak. It runs, spends its share of the database, and writes keys the Node servers never ask for. The hit ratio doesn’t move, and the number of keys roughly doubles.</p>
+<p>The test that catches this is a shared fixture: a file of field tuples and the exact key each should produce, including non-ASCII text and every numeric field. Both codebases run it in their own tests.</p>
+<p>To make the outputs agree, pin the encoder’s settings in each language. In Python that means <code>separators=(",", ":")</code> and <code>ensure_ascii=False</code>. When the input is an object rather than a fixed array, a defined canonical form such as the JSON Canonicalization Scheme fixes the member order too. The same applies to every writer and every invalidator that deletes keys: if one of them builds names differently, it is working on entries nobody reads.</p>
+
+<h3 id="long-keys">Long keys and digests</h3>
+<p>A search endpoint’s canonical request can reach 2 KB once it includes the search text, filters and options. Suppose the team wants to reuse the same key scheme. Whether a 2 KB name fits depends on the store.</p>
+<p>The memcached text protocol limits keys to 250 characters, without spaces or control characters. Cloudflare Workers KV allows 512 bytes. Django warns about keys over 250 characters so that code stays portable. Redis accepts keys up to 512 MB, but its documentation calls very long keys a bad idea and suggests hashing them.</p>
+<p>The cost in Redis is easy to see. Storing the same 500-byte value under three keys on Redis 7.0.15 and asking <code>MEMORY USAGE</code> gave:</p>
+<pre><code>{memory}</code></pre>
+<p>The long key roughly quintuples the entry. It is also sent with every command and printed in every log line that shows it.</p>
+<p>The usual fix keeps a readable prefix and replaces the long encoding with a fixed-length <strong>digest</strong>: <code>search:v1:sha256:</code> followed by the 64 hexadecimal digits of a SHA-256 hash of the canonical bytes. The key is 81 bytes, inside every limit above. The prefix still shows which operation and format a key belongs to, which is what operators need when they scan for keys or count memory by namespace. To diagnose a particular entry, log its canonical request separately.</p>
+<p>A digest only shortens the bytes it is given. If a field was left out, the digest of the incomplete request is just as incomplete. If the encoding was ambiguous, the outlet and the product called <code>outlet:P7</code> still produce the same bytes and so the same digest. And if two writers encode differently, they hash different bytes. Use the full SHA-256 where users choose the input; a short or non-cryptographic hash lets someone construct two requests that collide.</p>
+<p>A digest also hides less than it seems to. Key names are operational data that operators and their tools read. Redis prints them in <code>SLOWLOG</code> and <code>MONITOR</code> output and in <code>SCAN</code> results. They appear in the reports of <code>redis-cli --bigkeys</code> and <code>--hotkeys</code>, and client libraries include them in error messages.</p>
+<p>A digest of a guessable value, such as an email address, can be reversed by hashing candidates until one matches. A single Python thread on a modest server computed about 2.1 million SHA-256 digests a second and recovered <code>customer481516@example.com</code> from its digest after 481,517 guesses, in under a quarter of a second. Keep credentials and sensitive request text out of key names altogether, and key on an internal ID instead.</p>
+<p>Hashing helps in one more case. Redis Cluster spreads keys across 16,384 hash slots by hashing each key name, with one exception: if the name contains <code>{'{'}</code> followed later by <code>{'}'}</code>, only the text between them is hashed. This <strong>hash tag</strong> lets an operator keep related keys in one slot. It also applies to braces that arrive inside a search term:</p>
+<pre><code>{keyslots}</code></pre>
+<p>Two unrelated searches from different shops landed in the same slot as the bare key <code>a</code>, and a user who controls the search text controls the slot. Enough of them can pile traffic onto one node. A hexadecimal digest contains no braces, so as long as the readable prefix has none either, the whole key is hashed. Deliberate hash tags are part of <a href={hrefFor('operating-caches')}>Operating a cache</a>.</p>
+<p>The colons in a Redis key are a convention. Redis has no folders or namespaces; <code>SCAN MATCH product:*</code> is a pattern match over names. Redis access control lists can restrict a service account to names matching a pattern such as <code>product:v1:north:*</code>, which separates services from each other. A separator collision crosses that boundary too, and nothing in a key name tells the application who its reader is.</p>
 </section>
 
 <section aria-labelledby="permission">
 <h2 id="permission">Sharing data without sharing permission</h2>
-<p>The catalogue so far is public. Consider a separate variation: an application view that only authorised readers may open. A permitted request fills the cache. A denied reader then asks for the same view. If the hit path returns immediately, it has skipped the decision that protected the miss.</p>
-
-<StoryFigure group="choice" kind="permission" number={3} />
-<p>Sharing the data does not mean sharing an earlier reader’s permission. The application checks the current caller against the requested resource. If checking access needs some product attributes, it may retrieve those internally first, but it must still make the decision before returning restricted data.</p>
-<p>A different design caches the already filtered response. If one audience can see fields that another cannot, their responses need separate identities. Include the relevant audience, or the principal when the answer is individual. Derive that context from the application’s authenticated and authorised request, rather than trusting a caller-supplied audience label.</p>
-<p>A shop prefix separates names; it neither authenticates a reader nor grants access. Likewise, putting a user ID in a key does not make an old permission decision current. Revocation and policy changes can invalidate a previously permitted response, which is part of the <a href={hrefFor('freshness')}>freshness problem</a>. Permissions on the shared store itself are covered in <a href={hrefFor('operating-caches')}>Operating a cache</a>.</p>
+<p>The catalogue so far is public: any reader may see any card. For this section, take a labelled variation. Signed-in trade buyers may see a trade price on each card, and retail readers may not. A trade buyer asks for P7, and a moment later a retail reader asks for it too.</p>
+<p>There are two reasonable designs.</p>
+<p><strong>(a) Cache the data and filter on every request.</strong> The cache holds P7’s product data with both prices, under a key with no audience in it. Every request, hit or miss, starts with the server deciding from the reader’s sign-in what they may see.</p>
+<p>Then it looks up the data and removes what the reader may not see. When the retail reader arrives just after the trade buyer’s fill, it hits the same entry. The server has already decided that this reader gets no trade price, and it removes the trade price before replying. The answer is correct, but the cached entry holds restricted data, and any code path that forgets the filter leaks it.</p>
+<p><strong>(b) Cache each audience’s finished card.</strong> The key gains an audience field, so the trade buyer’s card is saved under a name ending <code>:trade</code>. The retail reader’s request builds a name ending <code>:retail</code>, misses, and fills a card without the trade price. The trade entry is never touched.</p>
+<StoryFigure group="art-cache-keys" kind="permission" number={5} />
+<p>Design (a) keeps one entry per product and re-checks permission on every request; it pays for the filtering each time. Design (b) saves that work, at the cost of one entry and one fill per audience, multiplying the card cardinality by the number of audiences. Both are sound if the check runs before any data is returned, on hits as well as misses. The guidance is the same as everywhere else in authorisation: validate permission on every request.</p>
+<p>In design (b), the audience field is only as trustworthy as its source. It must come from the server’s own decision about the authenticated reader. If it came from a request parameter or header, a retail reader could send <code>?audience=trade</code>, build the trade entry’s name and receive its contents. Whatever code builds a name receives what is stored under it.</p>
+<p>That is why neither a <code>trade:</code> prefix nor a user ID in a key grants anything. A prefix separates names; it doesn’t authenticate anyone. A user ID records whose answer an entry was. It doesn’t say whether that user may still see it. If a buyer’s trade account is closed, a card cached under their ID keeps its trade price until it expires or is removed, which makes revocation a <a href={hrefFor('freshness')}>freshness</a> problem.</p>
+<p>The worst case is a key that leaves out the reader entirely for an answer that belongs to one person. On 25 December 2015, while the Steam store was under a denial-of-service attack, a caching configuration was deployed that wrongly cached responses for signed-in users. For about 90 minutes, store pages generated for roughly 34,000 users may have been shown to other users; some included billing addresses and purchase histories.</p>
+<p>Valve’s account says the wrong responses ranged from the front page in the wrong language to another user’s account page: the same unkeyed-input failure, on a harmless field and on a private one.</p>
 </section>
 
 <section aria-labelledby="representation">
 <h2 id="representation">Changing the cached representation</h2>
-<p>A cache entry can outlive the application process that wrote it. During a deployment, old and new readers may also use the store at the same time. Each needs to understand what the stored fields mean.</p>
-<p>A price stored as integer pence and a price stored as display text need different decoding. Changing that format is separate from changing the price itself.</p>
-<StoryFigure group="choice" kind="versions" number={4} />
-<p>A compatible decoder can keep using the same namespace when it understands every format it may encounter. Adding an optional field can work if older readers safely ignore it and newer readers tolerate its absence. An incompatible change can use a new namespace, such as <code>product:v2:</code>, so each reader asks for its own representation.</p>
-<p>The source revision identifies the product state, not how it is encoded. Updating a price can leave the key and format unchanged. Renaming the format on every product update would leave readers needing another way to find the current key.</p>
-<p>The worked adapter stores an <strong>envelope</strong>: metadata around the product that tells the reader how to interpret it. Its format is explicit, as is the request context.</p>
-<pre class="cache-code"><code>{envelope}</code></pre>
-<p>Decoding JSON is the first check. The reader also requires a supported schema, the expected context and a recognised kind. A product result needs the required fields with their expected types and units. Its ID and currency must agree with the context. The context check can catch a wrongly constructed key or a misdirected fill; it does not replace correct key construction.</p>
-<p>Malformed JSON, an unsupported schema or the wrong context makes the cached value unusable. None proves that the product is absent. Treat it as no usable cached answer and follow the bounded source path developed in <a href={hrefFor('redis')}>Caching with Redis</a>. Keep rejected entries observable so repeated bad fills can be repaired.</p>
-<p>A new namespace starts without useful entries while old ones still occupy memory. It can therefore increase both source demand and cache occupancy. <a href={hrefFor('operating-caches')}>Operating a cache</a> follows the deployment and rollback consequences. The key’s format version prevents one kind of confusion; it does not make the rollout free.</p>
+<p>A cache entry can outlive the process that wrote it. During a rolling deploy, old and new releases of the <code>Server</code> run side by side and read the same keys. Each needs to understand what the stored bytes mean.</p>
+<p>The worked adapter stores an <strong>envelope</strong>: the product, wrapped in the information a reader needs to decide whether it can use it.</p>
+<Code code={envelope} lang="json" theme="css-variables" />
+<p><code>schema</code> names the format. <code>context</code> records the request the value answers. <code>kind</code> says whether this is a product or, as we will see, a recorded absence.</p>
+<p>Now a release changes the format. Midway through the deploy, new instances store P7’s price as the display string <code>"£22.00"</code> instead of <code>price_pence: 2200</code>, under the existing <code>product:v1:</code> keys. The old instances validate what they read. They find no integer <code>price_pence</code>, reject the entry and read the source instead. Their count of rejected cache entries rises, and so do their card fills. A few pages that skipped validation read a missing <code>price_pence</code> and show a blank price.</p>
+<StoryFigure group="art-cache-keys" kind="versions" number={6} />
+<p>P7’s revision has nothing to do with it. The product was at revision 2, GBP 22.00, before the deploy and stayed there throughout. <code>revision</code> identifies the state of the product in the source; <code>v1</code> identifies how the stored value is written. A price change moves the revision within one format, and a deploy can change the format with no change to the product. Raising the revision would have told the old readers nothing about the bytes they were reading.</p>
+<p>The deploy needed one of two things.</p>
+<p>A <strong>compatible format</strong> keeps the key and changes the value in a way old readers tolerate. The new release could write <code>price_pence</code> as before and add <code>price_text</code> as a new field, which old readers ignore. Removing or retyping a field takes two deploys: first teach every reader the new form, then change the writers once no old reader remains. Rails 7.0 documents this sequence for its own new cache format, which Rails 6.1 cannot read. A compatible format also keeps rollback safe.</p>
+<p>A <strong>new key version</strong> moves the changed format to <code>product:v2:</code>. Old and new releases then read different names and never see each other’s bytes. The cost comes while both run. The v2 names start empty, so each new instance’s first reads miss, and card fills rise just as they would after a restart. Both copies of each card occupy memory until the old ones expire, and an update must delete the card under both names. <a href={hrefFor('operating-caches')}>Operating a cache</a> works through rolling that out.</p>
+<p>What should the old reader have done with the entry it rejected? Exactly what it did, apart from the blank pages. Validation is more than decoding: <code>"£22.00"</code> is valid JSON. The reader checks the schema, the context and the kind, then the fields its code relies on, with their types and units.</p>
+<p>An entry that fails is <strong>unusable</strong>. It is not a product and not evidence that the product is missing. The reader counts it, so repeated rejections are visible, and reads the source within the same limits as any miss, as described in <a href={hrefFor('cache-misses')}>Handling cache misses</a>. It should also leave alone an entry whose schema it doesn’t recognise, neither deleting nor overwriting it. In a mixed fleet, overwriting makes the other release reject the entry in turn, and the two cohorts keep replacing each other’s cards.</p>
 </section>
 
 <section aria-labelledby="absence">
 <h2 id="absence">Remembering that a result was absent</h2>
-<p>A successful source lookup can establish that a product does not exist. If the application saves nothing, repeated requests each pay for that same lookup. <strong>Negative caching</strong> saves the established absence as an answer.</p>
-<p>An empty cache and a missing product are different facts. A source failure is different again.</p>
-<figure class="source-outcomes">
-<table aria-label="Source outcomes and what the worked adapter saves">
-<thead><tr><th scope="col">Source outcome</th><th scope="col">Save for reuse</th></tr></thead>
-<tbody>
-<tr><th scope="row">Product exists</th><td>The product card</td></tr>
-<tr><th scope="row">Product is absent</th><td>A not-found result</td></tr>
-<tr><th scope="row">Lookup fails</th><td>Nothing</td></tr>
-</tbody>
-</table>
-<figcaption><span>Figure 5.</span> A failed lookup is not evidence of absence.</figcaption>
-</figure>
-<p>For the missing product <code>P99</code>, the key is still <code>product:v1:north:P99:en-GB:GBP</code>. The value records the absence explicitly:</p>
-<pre class="cache-code"><code>{absence}</code></pre>
-<p>A usable <code>kind: "not-found"</code> value is a cache hit. The application has an answer without a source call. An absent cache entry is a miss. A product with a zero price is a present product, and an empty result list can be a present list. Testing truthiness would blur these cases; use an explicit miss marker separate from valid result values.</p>
-<p>A timeout establishes none of them. The source might hold P99 while being unable to answer. The worked adapter propagates source failures and does not save them as not-found results. That choice keeps a temporary failure from becoming a false claim about the catalogue.</p>
-<p>The absence belongs to its context just as a product does. P99 being absent from north says nothing about south. A result filtered by access also belongs to the audience that was checked. Later creation of P99 ends the truth of the cached absence. The adapter illustrates a five-second lifetime for negative entries and thirty seconds for product entries; these are example choices. <a href={hrefFor('freshness')}>Freshness and invalidation</a> explains expiry and the changes that require invalidation.</p>
+<p>North has no product <code>P99</code>. When a request asks for it, the application reads the source and learns that P99 doesn’t exist. If it saves nothing, the next request for P99 asks the source again, and so does the one after. A link from an old email can send a steady stream of such requests.</p>
+<p>Saving the established absence avoids that. This is <strong>negative caching</strong>, a term from DNS, where it means storing the knowledge that something does not exist. The key is the one a present product would use, <code>product:v1:north:P99:en-GB:GBP</code>, and the value records the absence explicitly:</p>
+<Code code={absence} lang="json" theme="css-variables" />
+<p>A lookup can now end three different ways. There may be <em>no entry</em>: a miss, which means the cache doesn’t know. There may be a <em>not-found entry</em>: a hit, whose answer is that the product doesn’t exist. Or the source may <em>fail</em> to answer at all.</p>
+<StoryFigure group="art-cache-keys" kind="absence" number={7} />
+<p>The third outcome is the dangerous one. A timeout tells us the source didn’t answer in time. It says nothing about whether P99 exists: the source may hold P99 and be too busy to return it. The worked adapter propagates source failures to the caller and doesn’t save them as results.</p>
+<p>The read path keeps these outcomes apart. Here is a classifier for what the lookup returned. It needs no Redis client: it takes the bytes, or <code>null</code> when there was no entry, and the request’s context.</p>
+<Code code={classifyCode} lang="js" theme="css-variables" />
+<p>And the path around it. A not-found entry is saved only after the source has answered successfully that there is no product; a timeout is thrown by <code>findProduct</code> and leaves the cache untouched:</p>
+<Code code={readCode} lang="js" theme="css-variables" />
+<p>The five-second and thirty-second lifetimes are the example’s illustrative settings. The Redis client, its own timeouts and what happens when the cache itself fails belong to <a href={hrefFor('redis')}>Caching with Redis</a>.</p>
+<p>Consider what happens if a timeout is saved as not-found instead. P99 exists, the source stalls for a moment, and the server writes <code>kind: "not-found"</code> with its five-second lifetime. For the next five seconds every reader of that key is told, from the cache, that P99 doesn’t exist. The source may have recovered within a second, but nobody asks it.</p>
+<p>If P99 were as popular as P7, that would be about 1,250 wrong answers, each recorded as a hit. If the source is still timing out when the entry expires, the next miss saves another one. Meanwhile the source failure disappears from the error metrics, and the hit ratio looks better during the incident than before it.</p>
+<p>Some systems do cache failures on purpose, briefly, to stop a struggling source being retried by everyone at once. DNS resolvers are required to. They store the failure as a failure, under its own identity, and never as an answer that the name doesn’t exist. Whether this shop does that is a decision for <a href={hrefFor('cache-misses')}>Handling cache misses</a>.</p>
+<p>A not-found value must also be told apart from present values that look empty. A product priced at zero is a product. A list with no matching items is a list, and caching it is fine. Code that tests whether the cached value is “truthy” blurs these cases; check the <code>kind</code> instead.</p>
+<p>An absence belongs to its context, as a product does. P99 being absent from north says nothing about south, and a result filtered by access belongs to the audience that was checked, so the key keeps the shop and any audience field. The absence stops being true the moment someone creates P99. How quickly the cache should find out is a question for <a href={hrefFor('freshness')}>Freshness and invalidation</a>.</p>
 </section>
 
 <section aria-labelledby="checking">
 <h2 id="checking">Checking a key design</h2>
-<p>Check the design with pairs of requests. Hold the source state fixed and change one input. If the requests can need different answers, their cache identities must remain separate. Then change an input that does not affect the answer, such as the request ID, and check that useful sharing survives.</p>
+<p>A key design can be tested with pairs of requests. Hold the source fixed and change one input at a time. Where the answers can differ, the keys must differ. Where the same permitted answer is safe to reuse, the keys should match.</p>
 <div class="cache-table-scroll"><table>
 <caption>Pairs to keep beside the key constructor</caption>
-<thead><tr><th scope="col">Pair</th><th scope="col">Expected result</th></tr></thead>
+<thead><tr><th scope="col">Pair</th><th scope="col">Expected</th></tr></thead>
 <tbody>
 <tr><th scope="row">North P7 / south P7</th><td>Different keys: independent products.</td></tr>
-<tr><th scope="row">Same product, another locale or currency</th><td>Different keys: another requested representation.</td></tr>
-<tr><th scope="row">Same list, another filter, sort or page</th><td>Different keys: another query result.</td></tr>
-<tr><th scope="row">Implicit page 1 / explicit page 1</th><td>Same key under the declared default.</td></tr>
-<tr><th scope="row">Same public card, another request ID</th><td>Same key: no change to the card.</td></tr>
-<tr><th scope="row">Two audiences with different filtered fields</th><td>Different response keys, or share underlying data and filter after retrieval.</td></tr>
-<tr><th scope="row">Incompatible v1 / v2 readers</th><td>Separate namespaces unless decoding is made compatible.</td></tr>
+<tr><th scope="row">Same card in another locale or currency</th><td>Different keys: another representation.</td></tr>
+<tr><th scope="row">Same list, another price limit, sort, page, size or projection</th><td>Different keys: another result.</td></tr>
+<tr><th scope="row">Implicit page 1 / explicit page 1; tags in either order; <code>en-gb</code> / <code>en-GB</code></th><td>Same key under the contract.</td></tr>
+<tr><th scope="row">Same card, another request ID or trace</th><td>Same key.</td></tr>
+<tr><th scope="row">Shop <code>north:outlet</code> / product <code>outlet:P7</code></th><td>Different keys, even with separators inside fields.</td></tr>
+<tr><th scope="row">Node and Python encodings of one tuple</th><td>Byte-identical keys.</td></tr>
+<tr><th scope="row">Trade and retail audiences, if their filtered cards are cached</th><td>Different keys, with the audience taken from the server’s decision.</td></tr>
+<tr><th scope="row">Old and new release after an incompatible format change</th><td>Different key versions, or a format both can read.</td></tr>
 </tbody>
 </table></div>
-<p>Give all read, fill and delete paths the same constructor. Exercise separator characters and invalid types at its boundary. Then check the decoder with a valid product, a valid not-found result, a missing entry and malformed or unsupported content. The tests should establish why each result can be used, not merely that a string was returned.</p>
-<p>A key is useful when it separates answers that can differ while preserving sharing where they cannot. The value must then be something the reader understands and is permitted to use. With that identity established, the next question is <a href={hrefFor('freshness')}>how long the answer remains acceptable</a>.</p>
+<p>Then test the reader: a valid product, a valid not-found entry, no entry, and entries that are malformed, of an unknown schema or for another context. Each should land in the right one of the four results. Every path that reads, fills, prewarms or deletes should use the same constructor. And before debugging a miss, read the keys actually in the store, for example with <code>redis-cli --scan --pattern 'product:v1:north:P7:*'</code>.</p>
+<p>The result is one contract for the shop’s cards. The key names an operation, a format and every input that can change the answer, in bytes that keep those inputs apart. The value says what it is, which request it answers, and whether it is a product or a recorded absence. That settles which requests may share an answer. The next question is for how long: <a href={hrefFor('freshness')}>Freshness and invalidation</a>.</p>
+</section>
+
+<section aria-labelledby="numbers">
+<h2 id="numbers">Where the numbers come from</h2>
+<p>The shop, its traffic and its capacity are an illustrative model shared by this collection, not measurements of a production service. That covers P7’s request rate, the list’s cost and request rate, the card fill time, the fleet’s fill allowance and both lifetimes. The assumption that readers rarely revisit a card within 30 seconds is invented for the personalisation estimate.</p>
+<p>The Redis observations were made on 30 November 2026 with two disposable, local Redis 7.0.15 servers. One was standalone. The other was started in cluster mode so that <code>CLUSTER KEYSLOT</code> could report hash slots. They produced the separator collision, the memory figures, the hash slots and the <code>SLOWLOG</code> entry. The query-string sorting and the encoder outputs were run with Node 22.23.5 and Python 3.13.18. The digest-reversal timing is from a single Python thread on a 4-vCPU Linux host; it shows the order of magnitude, not a benchmark.</p>
+<p>The Steam figures come from Valve’s own statement about the incident.</p>
 </section>
 
 <section class="essay-sources" aria-labelledby="sources">
 <h2 id="sources">Sources and further reading</h2>
 <ul>
-<li><a href="https://redis.io/docs/latest/develop/using-commands/keyspace/">Redis: Keys and values</a> describes binary-safe keys, naming conventions and the absence of built-in namespaces. The product-key choices here belong to the application.</li>
-<li><a href="https://docs.djangoproject.com/en/5.2/topics/cache/#cache-key-prefixing">Django 5.2: cache prefixes, versions and key transformation</a> provides concrete framework examples. Its template-fragment caching section shows explicit variation on language or user context.</li>
-<li><a href="https://www.rfc-editor.org/rfc/rfc8259">RFC 8259: The JSON Data Interchange Format</a> defines arrays, strings, escaping and interoperable value encoding. A JSON representation still needs an agreed canonical spelling when its bytes become a key.</li>
-<li><a href="https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#validate-the-permissions-on-every-request">OWASP: Validate permissions on every request</a> supports the access check on both cache paths. The restricted-view variation applies that rule without changing the public catalogue example.</li>
-<li><a href="https://aws.amazon.com/builders-library/caching-challenges-and-strategies/">Amazon Builders’ Library: Caching challenges and strategies</a> discusses mixed application versions, cached formats and the load caused by rejected entries. The shop examples are illustrative; this article makes no measured performance claim.</li>
+<li>Redis, <a href="https://redis.io/docs/latest/develop/using-commands/keyspace/">Keys and values</a>: binary-safe keys up to 512 MB, the advice to hash very long keys, the colon convention and the absence of namespaces.</li>
+<li>Redis, <a href="https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/">Cluster specification</a>: hash slots and hash tags; and <a href="https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/">ACL</a> key patterns.</li>
+<li>memcached, <a href="https://github.com/memcached/memcached/blob/master/doc/protocol.txt">protocol.txt</a>: the 250-character key limit of the text protocol. Cloudflare, <a href="https://developers.cloudflare.com/kv/platform/limits/">Workers KV limits</a>: 512-byte keys.</li>
+<li>Django 5.2, <a href="https://docs.djangoproject.com/en/5.2/topics/cache/">the cache framework</a>: key prefixes, versions, key transformation and the portability warning; its <a href="https://github.com/django/django/blob/main/django/core/cache/utils.py">template-fragment key</a> length-prefixes each argument before hashing.</li>
+<li>Spring Framework, <a href="https://docs.spring.io/spring-framework/reference/integration/cache/annotations.html">declarative caching annotations</a>: default key generation and the advice to declare keys explicitly.</li>
+<li>Rails, <a href="https://guides.rubyonrails.org/upgrading_ruby_on_rails.html">Upgrading Ruby on Rails</a> (the 7.0 cache format) and <a href="https://guides.rubyonrails.org/caching_with_rails.html">Caching with Rails</a> (stable keys with versions stored in entries).</li>
+<li>WHATWG, <a href="https://url.spec.whatwg.org/#interface-urlsearchparams">URL Standard: URLSearchParams</a>; IETF, <a href="https://www.rfc-editor.org/rfc/rfc3986.html#section-6">RFC 3986 §6</a> on comparing URIs without false positives; <a href="https://www.rfc-editor.org/rfc/rfc5646.html#section-2.1.1">RFC 5646 §2.1.1</a> on the case of language tags.</li>
+<li>IETF, <a href="https://www.rfc-editor.org/rfc/rfc8259">RFC 8259</a>, JSON, and <a href="https://www.rfc-editor.org/rfc/rfc8785.html">RFC 8785</a>, the JSON Canonicalization Scheme.</li>
+<li>James Kettle, <a href="https://portswigger.net/research/practical-web-cache-poisoning">Practical Web Cache Poisoning</a>, PortSwigger, 2018: cache keys and unkeyed inputs. IETF, <a href="https://www.rfc-editor.org/rfc/rfc9111.html">RFC 9111</a>, HTTP caching, for the HTTP cache key and its handling of authorised requests.</li>
+<li>OWASP, <a href="https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#validate-the-permissions-on-every-request">Authorization Cheat Sheet: validate the permissions on every request</a>.</li>
+<li>Valve, <a href="https://store.steampowered.com/news/19852">statement on the Steam store caching incident</a>, December 2015.</li>
+<li>US Federal Trade Commission, Office of Technology, <a href="https://www.ftc.gov/policy/advocacy-research/tech-at-ftc/2024/07/no-hashing-still-doesnt-make-your-data-anonymous">No, hashing still doesn’t make your data anonymous</a>, 2024.</li>
+<li>Amazon Builders’ Library, <a href="https://aws.amazon.com/builders-library/caching-challenges-and-strategies/">Caching challenges and strategies</a>: reading formats written by earlier versions, the load caused by discarding them, and negative caching.</li>
+<li>IETF, <a href="https://www.rfc-editor.org/rfc/rfc2308.html">RFC 2308</a> and <a href="https://www.rfc-editor.org/rfc/rfc9520.html">RFC 9520</a>: DNS negative caching, and caching resolution failures separately from absence.</li>
 </ul>
 </section>
-<style>
-.source-outcomes { margin:1.5rem 0 2rem; }
-.source-outcomes table { display:table; width:100%; table-layout:fixed; border-collapse:collapse; font:1rem/1.5 var(--font-sans); }
-.source-outcomes th, .source-outcomes td { padding:1rem .75rem; text-align:left; vertical-align:top; border-bottom:1px solid var(--color-rule); }
-.source-outcomes thead th { padding-top:.5rem; font-size:.8rem; font-weight:400; color:var(--color-text-secondary); border-bottom-color:var(--color-rule-strong); }
-.source-outcomes tbody th { font-weight:500; }
-.source-outcomes figcaption { margin-top:.85rem; font:.83rem/1.6 var(--font-sans); color:var(--color-text-secondary); }
-@media(max-width:500px) { .source-outcomes table { font-size:.9rem; }.source-outcomes th,.source-outcomes td { padding:.9rem .5rem; } }
+<style is:global>
+  .cache-story[data-group="art-cache-keys"] {
+    --ink: var(--color-text);
+    --muted: var(--color-text-secondary);
+    --line: var(--color-rule-strong);
+    --c0: #c4603f; --c1: #4f7ea3; --c2: #b07d22; --c3: #8b6e98;
+    --cache: #277a73; --miss: #b4523a; --db: #9a6b1f;
+  }
+  :where(:root[data-theme="dark"]) .cache-story[data-group="art-cache-keys"] {
+    --c0: #e08a6c; --c1: #93b4cd; --c2: #d6ac67; --c3: #b39cc2;
+    --cache: #8ac7bb; --miss: #ee9a7e; --db: #d6ac67;
+  }
+  @media (prefers-color-scheme: dark) {
+    :where(:root:not([data-theme])) .cache-story[data-group="art-cache-keys"] {
+      --c0: #e08a6c; --c1: #93b4cd; --c2: #d6ac67; --c3: #b39cc2;
+      --cache: #8ac7bb; --miss: #ee9a7e; --db: #d6ac67;
+    }
+  }
 </style>
