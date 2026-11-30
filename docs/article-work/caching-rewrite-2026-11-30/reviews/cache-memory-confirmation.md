@@ -87,3 +87,78 @@ return it and count the failed fill.
 article's observed run (19,250, 38,750). The article's reasoning transfers, but the
 question does not state the 18,000 starting v2 keys or the 40,000 fills, so the
 arithmetic check relies on the article's setup.
+
+## 2. Marks for questions 5 and 8
+
+Marked against the sketches in `planning/cache-memory.md` and the evidence
+(`evidence/cache-memory/scale-model.txt`, `export-full-room.txt`, `redis-repair-runs.txt`).
+
+- **Question 5: Supported.** Every number the question asks for is stated with its
+  method (rate × hit fraction × work per hit), and the rule matches the sketch: rank by
+  work saved per byte, budget expensive answers separately, refuse large rarely reused
+  ones, hit counts hide this. The sketch's P7 figures (about 5 s, 4.3 s per KiB) and tail
+  0.5 ms are stale; the article's 4.3 s and 3.7 s per KiB and 0.4 ms follow from the
+  question's own data (250 × 17 ms = 4.25 s; 4.26 / 1.145 KiB = 3.72; tail 0.42 ms,
+  `scale-model.txt`). The tail card's per-KiB value (about 0.37 ms) is left for the reader
+  to divide, which the question's level allows.
+- **Question 8: Supported.** The article gives the cause (missing `EX`), the order
+  (volatile-lru evicts only expiring keys, then behaves like noeviction; reads succeed,
+  writes refused), why stored fills exceed evictions, and both Redis lines, matching the
+  sketch. The question's counters (20,000 / 19,429 / 38,571) are from the dossier's
+  recorded run EF1; the article's are from rerun D2 (20,000 / 19,250 / 38,750). Both are
+  observed and self-consistent; the reader applies the article's arithmetic to the
+  question's numbers. Kept deliberately (repairs record, item 4).
+
+## 3. Findings
+
+HEAD when this check began was 23ea8ad; during the check the branch advanced to a851345
+(the Redis repair merge). `git diff --stat 23ea8ad a851345` is empty for the article, its
+figure components and its evidence, so the result applies to both. The rendered page at
+port 4516 contains the repaired text (checked for seven repaired phrases).
+
+| # | Finding | Mark | Evidence |
+|---|---|---|---|
+| 1 | Figures teach capping entry size (Critical) | **Partly** | Informed check passes: new Figure 7 shows the 4 KiB limit refusing the list and keeping 21 tail cards worth 0.009 s/s, against 60 s/s when ranked per KiB (numbers match `export-full-room.txt`: 2.49 s/KiB, 3.72, 8.9 ms); Figure 6 marks the catalogue page and vase "0 · asked once", matching the new prose that the limit is right there for lack of reuse; Figure 3's chip says "needs". But this repair changes what the figures teach, so the skill requires a fresh visual reader of the sequence (Figures 3, 6, 7) before informed comparison, and none was run (the figures-only preview was not regenerated). |
+| 2 | `allkeys-lfu` reason relied on minute decay (Medium) | **Confirmed** | Prose now gives counter 5 at fill, 6 after first hit, 5 again after refill (observed, run E2), so decay hardly acts and any card hit since its fill outranks export entries; simulated result "15% to 17%" LRU against "never above 12.5%" LFU matches `export-sampled-sim.txt` (14.6/17.1 and max 12.5 during the export). Long-lived-key risk correctly moved. |
+| 3 | Replica buffer limit unnamed; Figure 4 no container (Medium) | **Confirmed** | Names `client-output-buffer-limit replica` with default `256mb 64mb 60` and `repl-backlog-size` 1 MiB (observed, run G), the 32 MB disconnect and full resync (run G log: "scheduled to be closed ASAP", `sync_partial_err:1`, `sync_full:2`); 256 MB ≈ 3.8 × 64 MiB. Figure 4 now draws a 128 MiB container line against 212 MiB RSS; caption says it is drawn for comparison. |
+| 4 | volatile-lru counters unrecorded and not adding up (Medium) | **Confirmed** | Article and Figure 8 now show run D2 exactly (`evicted_keys:20000`, `errorstat_OOM:count=19250`, `keys=38750,expires=0`); 20,750 + 19,250 = 40,000 and 18,000 + 20,750 = 38,750; v1 cards left 0. allkeys-lru survivors 687 + 9,743 ≈ 10,400 of 39,335 evictions, earlier run 7,802 + 7,585 ≈ 15,000: both recomputed. |
+| 5 | Eviction half not tied to the 64 MiB cache (Medium) | **Confirmed** | Opening, "Room is not always plentiful" (6 MiB share; 5,000 × 1,172 B = 5.6 MiB), 22 MiB share (20,000 × 1,172 B = 22.4 MiB), a new section opener saying the 64 MiB cache evicts nothing and examples use the 20,000-card share, the export's effect on the 64 MiB cache (14,849 fills, 1,172 → 2,657 a second, 55.9 MiB, `export-full-room.txt`), and the 4 KiB proposal placed in the share. |
+| 6 | Allowance not linked to database seconds (Medium) | **Confirmed** | "at most 2,000 card fills a second … about 34 seconds of database work every second" (2,000 × 17 ms); the list's 60 s/s is "nearly twice" that (1.76×). Figure 2 labels "card-fill allowance 2,000" and its caption defines it (rendered shot checked). |
+| 7 | Toy-trace scan claim and LFU counts (Medium) | **Confirmed** | Prose now says the browse evicts nothing under the limit so this trace cannot show scan resistance; use count defined. Replayed by hand: mug and jug 3 uses after phase 1, 4 after return, vase 1; spoon evicts vase; newcomers evict each other; LFU 6 hits, LRU 12, and plain LRU 10 hits / 50 units as Figure 6 shows. Figure 6's LFU tab reads "LFU without decay" with per-resident uses. |
+| 8 | "Three changes make answers smaller" (Medium) | **Confirmed** | Now two changes, then "A third option stores fewer answers instead: a maximum entry size". |
+| 9 | Headings state lessons (Medium) | **Confirmed** | Eight headings renamed to field terms; anchor ids unchanged; no other source page quotes the old heading text. |
+| 10 | Figure 6 tabs/costs, Figure 3 switch, Figure 8 OOM tag (Medium) | **Confirmed** | Rendered shots: Figure 6 rule line underlines the changed rule, caption names the baselines, costs remain at 375 px ("Mug · 2"); Figure 3 tabs "The 189 B example card" / "A real card and a list" and the real card is labelled "not the 189 B example card"; Figure 8 phone frame shows no overlap, and mid-frame checks recorded none (`rendered-checks-repair*.json`). |
+
+## 4. Nearby effects of the repair (all Low)
+
+- **Tail card in the share.** Question 5's comparison now sits in the 20,000-card LRU
+  share, but the tail card's "hits a little more than half the time" is its full-room
+  rate; the article itself says a card unrequested for about eight seconds is evicted from
+  that share. The figures are what each entry saves when kept, which is the right measure
+  for the decision, but the text does not say so. The conclusion only strengthens.
+- **"Outranks every export entry".** With Redis's minute clock, a card hit once just
+  before a minute boundary decays from 6 to 5 and ties with export entries. "Hardly acts"
+  covers it; "every" is slightly strong. The simulation models this decay, so the result
+  stands.
+- **Section opener vs export paragraph.** The admission section says its examples use the
+  20,000-card share, then the export paragraph begins with the 64 MiB cache; it names the
+  cache explicitly, so no reader should be misled.
+- Soft limit: "A replica that crosses either limit is disconnected" compresses "exceeds the
+  soft limit for 60 seconds"; the preceding sentence supplies it.
+- Stray space before `</p>` after "is disconnected." in the source; harmless.
+
+## 5. Records for the coordinator
+
+- **Fresh visual reading outstanding** for Figures 3, 6 and 7 (and, optionally, Figure
+  4's added container limit) before finding 1 can be Confirmed; `tools/figures-only.mjs`
+  still produces an empty page for this layout, so isolated figures need another route.
+- The planning sketch for question 7 still gives the minute-decay mechanism ("a tail card
+  idle for a few minutes falls below a new key's 5") that finding 2 corrected, and
+  "roughly 17%" where the article now says 14% to 19% (exact LRU) and 15% to 17% (sampled).
+  Question 5's sketch figures for P7 and the tail are stale.
+- Question 4 still says a rarer card "misses every time"; the article now says "mostly
+  misses" (noted by the repairer).
+- Evidence limits: the two export simulations differ slightly (exact LRU peaks 16.5% and
+  18.6%; sampled peaks 14.6% and 17.1%), both disclosed as simulations. The sampled model
+  shows a bump 15 s after the export starts under both policies, attributed to synchronised
+  warm-up; "never above 12.5%" for LFU holds only for the export window.
