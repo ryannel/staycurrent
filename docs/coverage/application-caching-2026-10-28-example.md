@@ -151,5 +151,9 @@ choices. This section describes the production fleet they were distinguished fro
 - **An expensive answer.** North's list of products under GBP 21.00 (first page, 24
   products) costs about 150 ms of database time to compute. It is requested about 400
   times a second at peak, because the home page links to it.
+- **Value sizes.** A serialised product card is about 1 KiB; the cached first page of
+  the under-GBP-21.00 list is about 20 KiB. These are invented sizes, added on
+  30 November 2026 for Cache memory and eviction. Redis's per-entry overhead is measured
+  separately in the dossier.
 - **Request budget.** A product-card request has 150 ms at the `Server`. A cache
   command times out after 10 ms.

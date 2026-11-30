@@ -52,6 +52,9 @@ questions, so these are written first, as the plan skill requires.
   cache timeout and 2 source slots per Server. Its scenarios are rerun on a disposable
   local Redis; this host has Redis 7.0.15, not the 8.10.3 of the earlier evidence, so
   the article states the version it was run against.
+- Cache memory: the example record adds invented production value sizes (about 1 KiB
+  per card, about 20 KiB for the under-GBP-21.00 list). The planner's Redis 7.0.15
+  measurements go into the dossier as Observed through the research stage.
 - Lookup fan-out: Deciding what and where to cache states the cost of many lookups per
   page; Caching with Redis owns the batched command (`MGET`) in code.
 - Operating a cache recommends the record's primary-with-replica deployment for the
@@ -75,7 +78,7 @@ questions, so these are written first, as the plan skill requires.
 | cache-keys | exit questions written; dossier research running |
 | freshness | exit questions written; dossier research running |
 | versioned-fills | exit questions written; dossier research running |
-| cache-memory | exit questions being written |
+| cache-memory | exit questions written; dossier research running |
 | redis | exit questions written; dossier research running |
 | operating-caches | exit questions written; dossier research running |
 
