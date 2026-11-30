@@ -1,0 +1,107 @@
+// Figure 3: the same P7, P8 and P9 trace through a local cache in each server and
+// through one shared cache. The load balancer alternates A, B; each completed fill
+// precedes that key's next request (example record). Six misses locally, three shared.
+import { app, balancer, cache, chip, curve, database, makeScene, path, pulse, server, svg, text, travel } from './ink.mjs';
+
+const D = 16;
+const keys = [{ key: 'P7', colour: '--c0' }, { key: 'P8', colour: '--c3' }, { key: 'P9', colour: '--c1' }];
+// Requests: product index and target server (0 = A, 1 = B). Two warm requests close the trace.
+const trace = [[0, 0], [0, 1], [1, 0], [1, 1], [2, 0], [2, 1], [0, 0], [1, 1]];
+const start = i => 0.4 + i * 1.75;
+// Legs of one request, in seconds from its start.
+const L = { lb: [0, .35], srv: [.35, .7], look: [.7, 1.0], hitBack: [1.0, 1.3], hitLb: [1.3, 1.6], hitApp: [1.6, 1.9],
+  back: [1.0, 1.25], toDb: [1.25, 1.65], fromDb: [1.75, 2.15], save: [2.15, 2.45], outLb: [2.45, 2.75], outApp: [2.75, 3.05] };
+
+// Work out each request's outcome in each arrangement, in time order.
+function outcomes(shared) {
+  const held = [new Set(), new Set()];
+  const fills = [];
+  return trace.map(([k, target], i) => {
+    const slot = shared ? 0 : target, lookAt = start(i) + L.look[1];
+    for (const f of fills) if (f.at <= lookAt) held[f.slot].add(f.k);
+    const hit = held[slot].has(k);
+    if (!hit) fills.push({ slot, k, at: start(i) + L.save[1] });
+    return { k, target, slot, hit, i };
+  });
+}
+const local = outcomes(false), shared = outcomes(true);
+
+function panel(now, small, isShared, oy) {
+  const list = isShared ? shared : local;
+  const pt = (x, y) => [x, y + oy];
+  const A = small ? pt(70, 120) : pt(80, 150);
+  const LB = small ? pt(70, 290) : pt(215, 150);
+  const SA = small ? pt(215, 150) : pt(370, 80), SB = small ? pt(215, 360) : pt(370, 230);
+  const CA = isShared ? (small ? pt(290, 255) : pt(520, 155)) : (small ? pt(285, 150) : pt(440, 80));
+  const CB = isShared ? CA : (small ? pt(285, 360) : pt(440, 230));
+  const DB = small ? pt(395, 255) : pt(670, 155);
+  const r = isShared ? (small ? 30 : 34) : 20;
+  let s = text(small ? 24 : 30, oy + (small ? 30 : 22), isShared ? (small ? 'One shared cache, over the network' : 'One shared cache') : 'A local cache in each server', { size: small ? 21 : 22, weight: 600, anchor: 'start' });
+  // Paths. Source routes bend around the caches and their contents.
+  s += curve(A, LB, 0) + curve(LB, SA, small ? 0 : -10) + curve(LB, SB, small ? 0 : 10);
+  s += curve(SA, CA, 0) + curve(SB, CB, 0);
+  const bendA = small ? (isShared ? -95 : 60) : -150, bendB = small ? (isShared ? 95 : -60) : 150;
+  s += curve(SA, DB, bendA) + curve(SB, DB, bendB);
+  s += app(...A) + balancer(...LB) + server(...SA, 'Server A') + server(...SB, 'Server B');
+  // What each cache holds at this moment.
+  const held = [new Set(), new Set()];
+  for (const q of list) if (!q.hit && now >= start(q.i) + L.save[1]) held[q.slot].add(q.k);
+  const drawCache = (C, slot) => {
+    let c = cache(...C, { r, filled: held[slot].size > 0, label: '' });
+    const ks = [...held[slot]].sort();
+    if (isShared) ks.forEach((k, j) => { c += chip(C[0] - (small ? 16 : 0) - (ks.length - 1) * 22 + j * 44, C[1] + r + (small ? 26 : 30), keys[k].key, keys[k].colour, { size: 15 }); });
+    else if (ks.length) c += text(C[0] + 30, C[1] + 6, ks.map(k => keys[k].key).join(' '), { size: small ? 16 : 17, weight: 600, anchor: 'start' });
+    return c;
+  };
+  s += drawCache(CA, 0);
+  if (!isShared) s += drawCache(CB, 1);
+  if (isShared && !small) {
+    s += text(CA[0], CA[1] - r - (small ? 34 : 36), 'Cache', { size: 19 });
+    s += text(CA[0], CA[1] - r - (small ? 12 : 12), 'over the network', { size: 16, colour: '--muted' });
+  } else if (!isShared) {
+    s += text(CA[0], CA[1] - r - 12, 'in process', { size: 16, colour: '--muted' });
+    s += text(CB[0], CB[1] - r - 12, 'in process', { size: 16, colour: '--muted' });
+  }
+  s += database(...DB, 'Database');
+  // Moving requests and answers.
+  let misses = 0, reads = 0;
+  for (const q of list) {
+    const a = now - start(q.i), { key, colour } = keys[q.k];
+    const S = q.target ? SB : SA, C = q.target ? CB : CA, bend = q.target ? bendB : bendA;
+    if (a < 0) continue;
+    if (a >= L.look[1] && !q.hit) misses++;
+    if (a >= L.toDb[1] && !q.hit) reads++;
+    s += travel(a, ...L.lb, A, LB, key, colour) + travel(a, ...L.srv, LB, S, key, colour) + travel(a, ...L.look, S, C, key, colour);
+    s += pulse(a, L.look[1], ...C, q.hit ? '--cache' : '--miss', r, 0.5);
+    if (q.hit) {
+      s += travel(a, ...L.hitBack, C, S, key, '--cache') + travel(a, ...L.hitLb, S, LB, key, colour) + travel(a, ...L.hitApp, LB, A, key, colour);
+    } else {
+      s += travel(a, ...L.back, C, S, key, colour) + travel(a, ...L.toDb, S, DB, key, colour, { bend });
+      s += pulse(a, L.toDb[1], ...DB, '--db', 38, 0.5);
+      s += travel(a, ...L.fromDb, DB, S, key, colour, { bend }) + travel(a, ...L.save, S, C, key, '--cache');
+      s += travel(a, ...L.outLb, S, LB, key, colour) + travel(a, ...L.outApp, LB, A, key, colour);
+    }
+  }
+  const tally = `${misses} ${misses === 1 ? 'miss' : 'misses'} · ${reads} database ${reads === 1 ? 'read' : 'reads'}`;
+  s += text(small ? 24 : 740, small ? oy + 480 : oy + 312, tally, { size: small ? 20 : 21, weight: 600, anchor: small ? 'start' : 'end' });
+  return s;
+}
+
+function draw(t, _v, small) {
+  const now = t * D;
+  const W = small ? 440 : 760, PH = small ? 500 : 330;
+  let s = panel(now, small, false, 0);
+  s += path(`M24 ${PH + 10}H${W - 24}`, { colour: '--line', width: 1, opacity: 0.6 });
+  s += panel(now, small, true, PH + 30);
+  return svg(s, small, W, PH * 2 + 40);
+}
+
+export const placement = makeScene({
+  title: 'Where the copy lives',
+  duration: 16000,
+  defaultVariant: 'story',
+  draw,
+  alt: 'Two arrangements receive the same requests for P7, P8 and P9, sent alternately to Server A and Server B. With a local cache inside each server, each server misses each product once: six misses and six database reads. With one shared cache across a network hop, each product misses once: three misses and three reads. Later requests hit in both.',
+  textAlternative: 'The load balancer sends P7 to Server A, then P7 to Server B, then P8 to A and B, then P9 to A and B, then two more requests. Each fill finishes before the same product is asked for again. With a cache inside each server process, A’s copy of P7 cannot answer B, so each server fills each product itself: six misses and six database reads, and each server ends up holding its own P7, P8 and P9. With one shared cache, B finds the copy A saved: three misses and three reads. The shared cache is reached over a network hop; the local copies are not. The final two requests hit in both arrangements.',
+  caption: 'The same six requests reach two servers. A copy inside Server A cannot answer Server B; a shared copy can, at the cost of a network hop on every lookup.',
+});
