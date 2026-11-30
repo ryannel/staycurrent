@@ -55,15 +55,17 @@ function entry(t, small) {
 }
 
 function sizes(t, small) {
-  const W = small ? 440 : 760, H = small ? 520 : 400;
+  const W = small ? 440 : 760, H = small ? 550 : 430;
   const x0 = 40, span = W - 80, px = span / 24664;
   let s = '';
   const step = (i) => ease(phase(t, 0.05 + i * 0.22, 0.25 + i * 0.22));
   // A card, charged with its key and expiry.
-  let y = 50, p = step(0);
-  s += text(x0, y, 'One card · 1,000 B value', { size: 19, weight: 600, anchor: 'start' });
+  let y = 44, p = step(0);
+  s += text(x0, y, 'The shop’s real card · 1,000 B value', { size: 19, weight: 600, anchor: 'start' });
+  s += text(x0, y + 26, small ? 'not the 189 B example card' : 'larger than the 189 B example card', { size: 16, colour: '--muted', anchor: 'start' });
+  y += 26;
   s += block(x0, y + 18, 1172 * px * p, 30, '--c0');
-  s += text(x0 + 1172 * px + 12, y + 40, '1,172 B with key and expiry', { size: 17, colour: '--muted', anchor: 'start', opacity: p });
+  s += text(x0 + 1172 * px + 12, y + 40, small ? '1,172 B, all costs counted' : '1,172 B with key, expiry and table', { size: 17, colour: '--muted', anchor: 'start', opacity: p });
   // The list page.
   y += small ? 110 : 100; p = step(1);
   s += text(x0, y, 'Under-GBP-21.00 list · 20,480 B value', { size: 19, weight: 600, anchor: 'start' });
@@ -75,23 +77,23 @@ function sizes(t, small) {
   s += text(x0, y, 'The same room holds 21 cards', { size: 19, weight: 600, anchor: 'start' });
   const n = Math.round(21 * p);
   for (let i = 0; i < n; i++) s += block(x0 + i * 1172 * px + 1, y + 18, 1172 * px - 2, 30, '--c0', { rx: 3 });
-  if (t >= 0.85) s += chip(W / 2, y + (small ? 110 : 100), 'One list takes the room of 21 cards', '--ink', { size: small ? 18 : 20 });
+  if (t >= 0.85) s += chip(W / 2, y + (small ? 110 : 100), 'One list needs the room of 21 cards', '--ink', { size: small ? 18 : 20 });
   return svg(s, small, W, H);
 }
 
 const alt = {
-  entry: 'One small card in Redis 7.0.15. The 189-byte JSON value sits in a 224-byte block with a 4-byte header and 31 bytes of rounding. A 16-byte object header, a 32-byte block for the 29-byte key and a 24-byte hash-table entry bring MEMORY USAGE to 296 bytes. Not in that report: an expiry entry of about 41 bytes and about 19 bytes of hash-table buckets and other overhead per key.',
-  sizes: 'A production card of about 1,000 bytes costs about 1,172 bytes with its key and expiry. The 20,480-byte list page is charged 24,664 bytes, because it needs the next block size up. The list takes the room of 21 cards.',
+  entry: 'The example’s small card in Redis 7.0.15. The 189-byte JSON value sits in a 224-byte block with a 3-byte header, a final zero byte and 31 bytes of rounding. A 16-byte object header, a 32-byte block for the 29-byte key and a 24-byte hash-table entry bring MEMORY USAGE to 296 bytes. Not in that report: an expiry entry of about 41 bytes and about 19 bytes of hash-table buckets and other overhead per key.',
+  sizes: 'The shop’s real cards are larger than the 189-byte example: a card of about 1,000 bytes costs about 1,172 bytes with its key, expiry and share of the table. The 20,480-byte list page is charged 24,664 bytes, because it needs the next block size up. The list needs the room of 21 cards.',
 };
 
 export const bytes = makeScene({
   title: 'What one entry costs',
   duration: 6000,
   defaultVariant: 'entry',
-  actions: [{ value: 'entry', label: 'One small card' }, { value: 'sizes', label: 'A card and a list' }],
+  actions: [{ value: 'entry', label: 'The 189 B example card' }, { value: 'sizes', label: 'A real card and a list' }],
   draw: (t, v, small) => (v === 'sizes' ? sizes : entry)(t, small),
   alt: alt.entry,
   altFor: v => alt[v] ?? alt.entry,
-  textAlternative: 'For the example’s 189-byte P7 card under its 29-byte key, Redis 7.0.15 reports MEMORY USAGE of 296 bytes: a 224-byte block holding the value with its 3-byte header, terminator and 31 bytes of rounding; a 16-byte object header; a 32-byte block for the key; and a 24-byte hash-table entry. Loading 50,000 cards in bulk shows two more costs per key that the report omits: about 41 bytes for the expiry entry and about 19 bytes of hash-table buckets and other table overhead. A production card of about 1,000 bytes adds about 1,172 bytes with its key and expiry. The 20,480-byte list page is charged 24,664 bytes, the room of 21 cards.',
-  caption: 'Measured on Redis 7.0.15 with jemalloc. Widths are proportional to bytes within each view; the split of 296 bytes follows Redis’s source.',
+  textAlternative: 'For the example’s 189-byte P7 card under its 29-byte key, Redis 7.0.15 reports MEMORY USAGE of 296 bytes: a 224-byte block holding the value with its 3-byte header, terminator and 31 bytes of rounding; a 16-byte object header; a 32-byte block for the key; and a 24-byte hash-table entry. Loading 50,000 cards in bulk shows two more costs per key that the report omits: about 41 bytes for the expiry entry and about 19 bytes of hash-table buckets and other table overhead. The shop’s real cards are larger than the example, about 1,000 bytes, and each adds about 1,172 bytes with its key and expiry. The 20,480-byte list page is charged 24,664 bytes, the room of 21 such cards.',
+  caption: 'Measured on Redis 7.0.15 with jemalloc. The first view splits the 189-byte example card’s 296 bytes, following Redis’s source; the second uses the shop’s real 1,000-byte card. Widths are proportional to bytes within each view.',
 });

@@ -35,8 +35,8 @@ function curves(ttl, keep) {
 const variants = {
   all30: { label: 'Room for every card', ttl: 30, keep: N },
   all10: { label: 'Expiry 10 s', ttl: 10, keep: N },
-  top20000: { label: 'Room for 20,000', ttl: 30, keep: 20000, lru: { hit: 0.880, fills: 2410 } },
-  top5000: { label: 'Room for 5,000', ttl: 30, keep: 5000, lru: { hit: 0.721, fills: 5588 } },
+  top20000: { label: 'Shared: room for 20,000', ttl: 30, keep: 20000, lru: { hit: 0.880, fills: 2410 } },
+  top5000: { label: 'Shared: room for 5,000', ttl: 30, keep: 5000, lru: { hit: 0.721, fills: 5588 } },
 };
 for (const v of Object.values(variants)) Object.assign(v, model(v.ttl, v.keep), curves(v.ttl, v.keep));
 const pct = f => `${(f * 100).toFixed(f > 0.995 ? 0 : 0)}%`;
@@ -91,7 +91,7 @@ function draw(t, variant, small) {
     s += `<rect x="${F0}" y="${fy - 9}" width="${(fx(v.fills) - F0).toFixed(1)}" height="18" rx="9" fill="var(${v.fills > ALLOWANCE ? '--miss' : '--cache'})"/>`;
     s += text(Math.min(fx(v.fills) + 10, F1 - 4), fy + 6, fmt(Math.round(v.fills / 10) * 10), { size: 19, weight: 600, anchor: fx(v.fills) + 70 > F1 ? 'end' : 'start' });
     s += path(`M${fx(ALLOWANCE)} ${fy - 20}V${fy + 22}`, { colour: '--ink', width: 1.6, dash: '4 4' });
-    s += text(fx(ALLOWANCE), fy + 46, 'allowance 2,000', { size: 17, colour: '--muted' });
+    s += text(fx(ALLOWANCE), fy + 46, 'card-fill allowance 2,000', { size: 17, colour: '--muted' });
     if (v.lru) {
       const ly = fy + 82;
       s += `<rect x="${F0}" y="${ly - 7}" width="${(fx(v.lru.fills) - F0).toFixed(1)}" height="14" rx="7" fill="none" stroke="var(--miss)" stroke-width="1.6" stroke-dasharray="5 4"/>`;
@@ -118,5 +118,5 @@ export const scale = makeScene({
   alt: alt.all30,
   altFor: v => alt[v] ?? alt.all30,
   textAlternative: 'Cards are ranked by popularity. The 1,000 most requested receive about two thirds of requests and the top 5,000 about four fifths. With room for every card and a 30-second expiry, 94.1% of requests hit, 1,172 fills a second reach the source and about 35,150 cards are resident on average (about 39 MiB at 1,172 bytes a card). A 10-second expiry gives 88.2% and 2,365 fills, with about 23,650 resident. Keeping exactly the top 20,000 cards gives 89.1% and 2,173 fills; LRU with room for 20,000 gives 88.0% and 2,410 in simulation. Keeping exactly the top 5,000 gives 79.0% and 4,200 fills; LRU gives 72.1% and 5,588. The card-fill allowance is 2,000 a second.',
-  caption: 'Calculated for the shop at peak: 50,000 cards with Zipf-like popularity, 20,000 requests a second and a 30-second expiry unless a tab changes it. “Room for” keeps exactly the most requested cards; LRU results are simulated.',
+  caption: 'Calculated for the shop at peak: 50,000 cards with Zipf-like popularity, 20,000 requests a second and a 30-second expiry unless a tab changes it. The allowance is the 2,000 card fills a second the shop lets reach its database. The shared tabs give the cards a smaller share of memory and keep exactly the most requested cards in it; LRU results are simulated.',
 });
