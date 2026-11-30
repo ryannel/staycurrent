@@ -95,14 +95,19 @@ questions, so these are written first, as the plan skill requires.
 
 | Article | Stage |
 | --- | --- |
-| index | plan reviewed; writing |
-| cache-benefits | plan reviewed; writing |
-| cache-keys | plan reviewed; writing |
-| freshness | plan reviewed; writing |
-| versioned-fills | plan reviewed; writing |
-| cache-memory | plan reviewed; writing |
-| redis | plan reviewed; writing |
-| operating-caches | plan reviewed; writing |
+| index | merged (v1b, port 4502); reviews running; teach-back marking queued |
+| cache-benefits | merged (v1b, port 4502); reviews running; teach-back marking queued |
+| cache-keys | merged (v1b, port 4502); reviews running; reader informed stage running; marking queued |
+| freshness | merged (v1a, port 4501); reviews running; reader informed stage and marking running |
+| versioned-fills | merged (v1a, port 4501); reviews running; reader informed stage and marking running |
+| cache-memory | writing |
+| redis | writing |
+| operating-caches | writing |
+
+Review builds are fixed snapshots in the session scratchpad (`builds/v1a`, `builds/v1b`),
+served locally; review inputs are in `reviews/inputs/`, and `reviews/stage-hashes.txt`
+records each first-stage output before informed inputs were sent. At most 20 agents run
+at once, so later assignments wait for a free slot.
 
 ## Findings
 
