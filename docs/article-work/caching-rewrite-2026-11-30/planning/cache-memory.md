@@ -52,24 +52,28 @@ Hard questions are marked (H). Short answer sketches follow each question for th
 and the teach-back reviewer; they are not text for the article.
 
 1. (H, estimate) At peak, with the example's popularity and a 30-second insertion TTL,
-   about 35,000 cards are resident at a time and fills run near 1,200 a second. Budget 1 KiB
-   a card for key, value, bookkeeping and allocator rounding. Does a 64 MiB `maxmemory`
-   hold that working set? Would doubling it raise the 94% hit ratio, and which counter
-   would you check before buying the memory?
-   *Sketch:* about 35 MiB resident, the whole catalogue about 50 MiB, so yes. The misses
-   are first requests after each expiry, not capacity misses; `evicted_keys` stays near
-   zero. More memory saves nothing here; the TTL and request pattern set the ratio.
+   about 35,000 cards are resident at a time and fills run near 1,200 a second. A card's
+   value is about 1,000 bytes; measured in Redis 7.0.15 with its key and expiry, each card
+   adds about 1,172 bytes. Does a 64 MiB `maxmemory` hold that working set? Would doubling
+   it raise the 94% hit ratio, and which counter would you check before buying the memory?
+   *Sketch:* about 39 MiB resident, plus up to about a tenth more for expired keys Redis
+   has not yet reclaimed; the whole catalogue would be about 56 MiB. So yes, with room for
+   buffers. The misses are first requests after each expiry, not capacity misses;
+   `evicted_keys` stays near zero. More memory saves nothing here; the TTL and request
+   pattern set the ratio. (A value a few bytes over 1,018 would move every card to a
+   1,280-byte block, about 48 MiB resident: one reason to measure.)
 
 2. `MEMORY USAGE product:v1:north:P7:en-GB:GBP` reports 296 bytes for a 189-byte
    envelope. Where do the other bytes go, what does the figure leave out, and why is
    50,000 × 296 bytes the wrong budget for the card namespace?
-   *Sketch:* the 29-byte key and its header, object and table-entry bookkeeping, and
-   allocator size-class rounding. It omits the expiry table, connection and replication
-   buffers, allocator retention and the process baseline. Card sizes vary (longer names,
+   *Sketch:* on Redis 7.0.15, a 224-byte block for the 193-byte string (31 bytes of
+   rounding), a 32-byte block for the 29-byte key, a 16-byte object header and a 24-byte
+   table entry. It omits the expiry entry (about 42 bytes a key in bulk), table buckets,
+   connection and replication buffers, allocator retention and the process baseline. Card sizes vary (longer names,
    not-found envelopes, list results), the resident set is not the catalogue, and the
    process needs headroom. Measure size groups, not one card.
 
-3. (H, estimate) The card cache moves to a shared Redis where it may use only about 5 MiB,
+3. (H, estimate) The card cache moves to a shared Redis where it may use only about 6 MiB,
    room for some 5,000 cards. Even with a perfect policy that kept exactly the 5,000 most
    requested cards, roughly what hit ratio and fill rate result, how does that compare with
    the 2,000-fill allowance, and why will LRU do worse?
@@ -88,13 +92,14 @@ and the teach-back reviewer; they are not text for the article.
    expresses how long an answer may be used; set a memory budget and policy separately.
 
 5. (H, choose and defend) A teammate proposes a 4 KiB maximum entry size so large results
-   cannot displace cards. North's under-GBP-21.00 list takes about 20 KiB, costs 150 ms to
-   compute and is requested 400 times a second; P7's card takes 1 KiB, costs 20 ms and is
+   cannot displace cards. North's under-GBP-21.00 list is about 20 KiB (Redis charges about
+   24 KiB), costs 150 ms to compute and is requested 400 times a second; P7's card is
+   charged about 1.15 KiB, costs 20 ms and is
    requested 250 times a second; the 40,000th card is requested about once every 23
    seconds. Compare the source work each saves per KiB, and defend a rule against the
    proposal.
-   *Sketch:* the list saves about 60 s of database time each second (3 s per KiB), P7
-   about 5 s (5 s per KiB), the tail card about 0.5 ms. The size limit would reject the
+   *Sketch:* the list saves about 60 s of database time each second (about 2.5 s per
+   charged KiB), P7 about 5 s (about 4.3 s per KiB), the tail card about 0.5 ms. The size limit would reject the
    most valuable entry in the cache while tail cards occupy far more room. Rank by
    saved work per byte, exempt or separately budget known expensive answers, and reject
    oversize answers that are rarely reused. Hit counts alone would hide this.
@@ -120,12 +125,15 @@ and the teach-back reviewer; they are not text for the article.
    misses at thousands a second, cost more. Redis LFU gives new keys a small starting
    count, so export entries mostly compete with other rarely used keys, but decaying counts
    can still be slow to follow a new popular product. Do not fill the cache from one-use
-   bulk readers; their source work belongs to the source budget.
+   bulk readers; their source work belongs to the source budget. Redis LFU decays one
+   count a minute: a tail card idle for a few minutes falls below a new key's 5, so
+   export entries can outrank cold cards, while a former favourite takes hours to fade.
 
 8. (H, diagnose) After the v2 card format ships, fills begin failing with
    `OOM command not allowed when used memory > 'maxmemory'.` `INFO` shows
-   `maxmemory_policy:volatile-lru`, `evicted_keys` that rose sharply and then stopped, and
-   `db0:keys=19709,expires=0,avg_ttl=0`. What happened, in what order, and what two
+   `maxmemory_policy:volatile-lru`, `evicted_keys:20000` that rose sharply and then
+   stopped, `expired_keys:0`, `errorstat_OOM:count=19429` and
+   `db0:keys=38571,expires=0,avg_ttl=0`. What happened, in what order, and what two
    configuration or code changes do you make? Write the Redis lines.
    *Sketch:* the v2 writer omitted `EX`. `volatile-lru` may evict only keys with an
    expiry, so it first removed every v1 and v2 card that had one, then had no candidates
@@ -142,7 +150,9 @@ and the teach-back reviewer; they are not text for the article.
    buffers; it does not bound RSS. The resync adds a replica output buffer (not counted for
    eviction) and fork copy-on-write pages, on top of allocator retention and connections.
    Measure peak RSS during resync, persistence and churn on the selected deployment, then
-   set the limit from that headroom rather than a universal percentage.
+   set the limit from that headroom rather than a universal percentage. (Observed on
+   7.0.15: with `maxmemory 80mb`, a stalled replica took `used_memory` to 182 MiB and RSS
+   to 211 MiB while eviction kept the dataset at the limit.)
 
 10. (H, write) Write a replay of about 20 lines that takes a recorded trace of
     `(key, bytes, source_cost)` and a byte budget, applies LRU with a maximum entry size,
@@ -153,6 +163,31 @@ and the teach-back reviewer; they are not text for the article.
     skip fills above the size limit. Beyond 3 KiB the remaining misses are first requests.
     It cannot show sampled victim choice, concurrent or delayed fills, expiry and
     invalidation timing unless recorded, or process memory beyond charged entry bytes.
+
+## Revisions after research
+
+Made 30 November 2026 after the research in
+[the dossier](../dossier/cache-memory.md); the planner's computed and simulated tables were
+reproduced exactly (EM6, EM7).
+
+- **Question 1.** "Budget 1 KiB a card for key, value, bookkeeping" conflicted with the
+  example record, where the *value* is about 1 KiB. Measured on Redis 7.0.15, a
+  1,000-byte card with its key and expiry adds 1,172 bytes; a 1,024-byte one adds 1,428
+  (EM2). The question now gives the measured charge, and the sketch adds expired keys not
+  yet reclaimed (EM11). The answer is unchanged.
+- **Question 2.** The sketch now gives the source-derived breakdown of 296 bytes (EM1),
+  so Figure 2 can show it as a version-specific fact, not an illustration.
+- **Question 3.** 5,000 cards need about 6 MiB at the measured charge, not 5.
+- **Question 5.** Uses charged sizes: the 20 KiB list occupies a 24 KiB block (EM2). The
+  per-KiB comparison and the conclusion stand.
+- **Question 7.** The sketch adds Redis LFU's decay arithmetic (EM9), which decides how
+  export entries compete with cold cards.
+- **Question 8.** The earlier evidence (`evicted_keys:14000` from 2,000 keys with an
+  expiry; `keys=19709`) was not self-consistent. The question now quotes a rerun (EF1).
+- **Question 9.** The sketch cites the observed stalled-replica run (EM10).
+- No question was added: Redis's one-second LRU clock and sampling (EM8) are covered by
+  question 10's "what the replay cannot tell you", and modern admission policies
+  (W-TinyLFU, S3-FIFO) by question 7. The set stays at ten.
 
 ## Visual coverage
 

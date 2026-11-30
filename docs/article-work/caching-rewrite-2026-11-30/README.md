@@ -53,7 +53,9 @@ questions, so these are written first, as the plan skill requires.
   local Redis; this host has Redis 7.0.15, not the 8.10.3 of the earlier evidence, so
   the article states the version it was run against.
 - Cache memory: the example record adds invented production value sizes (about 1 KiB
-  per card, about 20 KiB for the under-GBP-21.00 list). The planner's Redis 7.0.15
+  per card, about 20 KiB for the under-GBP-21.00 list). After research, the card is
+  restated as about 1,000 bytes: a 1,024-byte value crosses a jemalloc size class and
+  costs 1,428 bytes in Redis rather than about 1,172. The planner's Redis 7.0.15
   measurements go into the dossier as Observed through the research stage.
 - A timeout cached as "not found": Cache keys owns the concept (its question 8),
   because it owns cached absence. Redis question 4 is refocused on how the adapter's code
