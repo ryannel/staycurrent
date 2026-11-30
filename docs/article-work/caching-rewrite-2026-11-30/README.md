@@ -99,14 +99,15 @@ questions, so these are written first, as the plan skill requires.
 | cache-benefits | done: repaired, confirmed, fresh visual checks passed after a second figure repair |
 | cache-keys | done: repaired, confirmed, fresh visual check passed; collection repair merged |
 | freshness | done: repaired, confirmed, fresh visual check passed; collection repair (race colours) merged |
-| versioned-fills | done: repaired, confirmed, fresh visual check passed; collection repair running |
+| versioned-fills | done: repaired, confirmed, fresh visual check passed; collection repair merged |
 | cache-memory | done: repaired, confirmed (counters fixed after a rerun), fresh visual check passed |
 | redis | done: repaired, confirmed, Figure 2 repaired and rechecked; collection repair merged |
 | operating-caches | done: repaired, confirmed, fresh visual check passed; collection repair merged |
 
 The collection review ran once (`reviews/collection-practitioner.md`,
 `reviews/collection-reader-visual.md`); its decisions and assignments are in
-`reviews/collection-findings.md`.
+`reviews/collection-findings.md`, and a fresh agent confirmed them in
+`reviews/collection-confirmation.md` (10 resolved, 2 partly, no new Critical or Medium).
 
 Each article's accepted findings are consolidated in `reviews/<key>-findings.md`, with
 the evidence in the four lens files beside it; each repairer records what it changed in
@@ -135,8 +136,10 @@ at once, so later assignments wait for a free slot.
 | Writer note: the downloadable `cache_lab.py` (shared by Caching with Redis and Versioned cache fills) fails where `redis-server` is a symlink, as on Debian | Accepted as Low; repaired with the article repairs | `practice/cache_lab.py` | Redis confirmation |
 | Plan L7: the introduction carries many figures | Accepted. Merge the planned extra burst figure into Figure 5 | Index writer brief | Visual review |
 
-| Collection P C1 (Critical): the Redis adapter overwrote entries Cache keys says to leave in place | Accepted. Rejected entries stay in place; adapter, downloads and scenarios rerun | `redis.astro`, `practice/` | Collection confirmation |
-| Collection P M1–M7, RV M1–M4 | Accepted as recorded in `reviews/collection-findings.md`; deep-dive recaps of the introduction accepted as a gap | index, redis, operating-caches, cache-keys, versioned-fills, freshness | Collection confirmation |
+| Collection P C1 (Critical): the Redis adapter overwrote entries Cache keys says to leave in place | Accepted. Rejected entries stay in place; adapter, downloads and scenarios rerun | `redis.astro`, `practice/` | `reviews/collection-confirmation.md` |
+| Collection P M1–M7, RV M1–M4 | Accepted as recorded in `reviews/collection-findings.md`; deep-dive recaps of the introduction accepted as a gap | index, redis, operating-caches, cache-keys, versioned-fills, freshness | `reviews/collection-confirmation.md` |
+| Collection confirmation, P M5 partly: Versioned cache fills still sent readers to Operating a cache for hash tags | Accepted; pointed to Cache keys by the coordinator | `versioned-fills.astro` | Coordinator; site link check |
+| Collection confirmation, RV M4 partly: a revision a server holds is coral in the introduction and Freshness, amber in Versioned cache fills | Accepted as Low: labels and Versioned's caption state the encoding; left for a later pass, with N2–N5 | Not fixed | n/a |
 
 ## Limits on the evidence
 
