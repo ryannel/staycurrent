@@ -28,12 +28,20 @@ for (const slug of slugs) {
   const main = root.querySelector('main');
   // Keep only the article inside main; drop site navigation, search and footers.
   main.set_content(article.outerHTML);
-  root.querySelectorAll('body > header nav, body > footer, [data-pagefind-body]').forEach(n => n.remove?.());
+  root.querySelectorAll('body > header nav, body > footer').forEach(n => n.remove());
+  root.querySelectorAll('[data-pagefind-body]').forEach(n => n.removeAttribute('data-pagefind-body'));
+  // Figures rewrite their aria-label when a variant is chosen; keep the short label.
+  main.insertAdjacentHTML('beforeend', `<script>
+    const keep = () => document.querySelectorAll('article figure').forEach((f, i) =>
+      f.querySelectorAll('[role="img"]').forEach(n => { if (n.getAttribute('aria-label') !== 'Figure ' + (i + 1)) n.setAttribute('aria-label', 'Figure ' + (i + 1)); }));
+    new MutationObserver(keep).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['aria-label'] });
+    keep();
+  </script>`);
   root.querySelector('head').insertAdjacentHTML('beforeend', '<meta name="robots" content="noindex, nofollow">');
   const outDir = path.join(dist, 'review-figures', slug);
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, 'index.html'), root.toString());
-  const visible = parse(main.outerHTML);
+  const visible = parse(root.querySelector('main')?.outerHTML ?? '');
   visible.querySelectorAll('script,style,svg').forEach(n => n.remove());
   report[slug] = { figures: figures.length, nonSvgText: visible.text.replace(/\s+/g, ' ').trim().slice(0, 4000) };
 }
