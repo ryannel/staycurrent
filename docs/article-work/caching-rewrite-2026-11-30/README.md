@@ -39,6 +39,10 @@ questions, so these are written first, as the plan skill requires.
   invented workloads remain where the lesson is arithmetic, labelled as invented.
 - Versioned fills, question 9: the question states its own lookup-cost assumption; it is
   not added to the example record.
+- Freshness, questions 2, 5 and 10: card fills read the PostgreSQL primary in the
+  example record and in the published Handling cache misses, so a lagging replica is
+  not added to the record. Those questions pose the replica as a stated change.
+  Question 7's list-variant count and price-change rate stay in the question.
 
 ## Review inputs
 
