@@ -11,10 +11,10 @@ def product_card(shop, product_id):
         saved = redis.get(key)                     # GET
     except CacheError:                             # a timeout or refused connection: not a miss
         metrics.cache_errors += 1
-        return build_card(db.read_product(shop, product_id))   # use the source; skip the save
+        saved = None                               # but read the source as a miss would
     if saved is not None:
         return decode(saved)                       # hit
-    card = build_card(db.read_product(shop, product_id))   # miss; a source error propagates
+    card = build_card(db.read_product(shop, product_id))   # a source error propagates
     try:
         redis.set(key, encode(card), ex=30)        # SET ... EX 30: value and expiry in one command
     except CacheError:
@@ -74,11 +74,7 @@ const expiryTrace = `> SET product:v1:north:P7:en-GB:GBP '{"price_pence":2000}' 
 
 <p>That is against 20 ms for every request without a cache. The database feels the difference more strongly still. Only the 6% that miss need a fill, so it builds about 1,200 cards a second instead of 20,000.</p>
 
-<p>The same arithmetic tells us when a cache stops paying. Each hit saves a fill but pays for a lookup. Each miss pays for a lookup and a save on top of the fill. The cache breaks even when what the hits save just covers what the misses add. Writing <em>h</em> for the hit ratio, that is <code>h × (fill − lookup) = (1 − h) × (lookup + save)</code>, which rearranges to:</p>
-
-<p><code>break-even hit ratio = (lookup + save) ÷ (fill + save)</code></p>
-
-<p>The top is the cache’s overhead on a miss; the bottom is set mostly by the fill. For the card, that is <code>0.8 ÷ 20.4</code>, about 4%: a 20 ms fill dwarfs the overhead. For a query that costs 3 ms, it is <code>0.8 ÷ 3.4</code>, about 24% hits before the cache is any faster at all. For a 0.5 ms query, it is <code>0.8 ÷ 0.9</code>, nearly 90%.</p>
+<p>The same arithmetic shows when a cache stops paying. Every miss adds about 0.8 ms, a lookup and a save, to work it would have done anyway, and only hits pay that back. Against a 20 ms fill, a few percent of hits are enough. For a 3 ms query, about a quarter of lookups must hit before the cache is any faster. For a 0.5 ms query, nearly nine in ten must.</p>
 
 <p>So the answers worth caching are the ones that are expensive and asked for again. Compare three of the shop’s answers:</p>
 
@@ -90,9 +86,9 @@ const expiryTrace = `> SET product:v1:north:P7:en-GB:GBP '{"price_pence":2000}' 
 
 <p>Before caching an expensive answer, ask why it is expensive. For this article, a cut-down version of the list query ran on a disposable PostgreSQL 16 database holding 50,000 products, on one machine. With only primary keys, it took 16 to 30 ms per run. Every page it touched was already in memory. Adding one index on <code>(shop, currency, price_pence, product_id)</code> brought it to 0.5 to 0.8 ms. A cache would have hidden that problem, and the database would still have to run the slow query whenever the cache was empty.</p>
 
-<p>The same run makes PostgreSQL’s own caching concrete. Over the session, 99.85% of the storage pages, or blocks, that queries asked for were already in memory, and the unindexed list was still slow. A high buffer hit ratio tells you the disk is not the problem. It says nothing about the cost of a query.</p>
+<p>So PostgreSQL’s own caching was doing its job, and the list was still slow: a buffer hit removes the disk read, not the work of the query. A teammate who says the database already caches is right when the query is genuinely cheap. For one indexed read taking a fraction of a millisecond, the lookup and the save cost about as much as the work they would spare. The shop’s 20 ms card is expensive because it stands for three queries over a network and some assembly.</p>
 
-<p>When a query is genuinely cheap, a card cache may add little. On that host, the indexed card read executed in about 0.1 ms inside the database. A Redis lookup over the same machine’s loopback connection took about 0.04 ms for the whole round trip. The two are within a small factor, so the cache would save very little. The shop’s 20 ms card is expensive because it stands for three queries over a network and some assembly, not one indexed read.</p>
+<p>How to measure what a hit would really remove, and what the cache does for the database’s load as well as for latency, is the subject of <a href={hrefFor('cache-benefits')}>Deciding what and where to cache</a>.</p>
 
 <h2 id="where-the-copy-lives">Local and shared caches</h2>
 
@@ -106,13 +102,13 @@ const expiryTrace = `> SET product:v1:north:P7:en-GB:GBP '{"price_pence":2000}' 
 
 <p>The shop really runs 20 servers, and that multiplies everything. The mug’s card expires every 30 seconds. With local caches, each of the 20 servers refills it separately, up to 20 fills per expiry where the shared cache needs one.</p>
 
-<p>Across the catalogue it adds up. Keeping the 1,000 most popular cards locally means 20 copies of each, and every copy is refilled when it expires. That is about <code>20 × 1,000 ÷ 30 ≈ 670</code> fills a second, against about 33 for one shared copy of each. It is more than half of the 1,200 fills a second the whole shop normally needs.</p>
+<p>For a card as popular as the mug, that costs little. A less popular card is requested too rarely on each server for that server’s copy to be reused much. Many of its requests become fills, and across the whole catalogue those fills come to more than the database can take.</p>
 
 <p>Price changes multiply too. When a price changes, one deletion clears the shared copy. Twenty local copies each need to hear about the change, or each keeps showing the old price until its own expiry. If the mug went up to GBP 22.00, one server could show GBP 20.00 and another GBP 22.00 for up to 30 seconds.</p>
 
 <p>The shared cache pays for this with a 0.4 ms network hop on every lookup, and with one more service that can be slow or down. For the card at this scale, that is a good trade, and the shared Redis is the sensible starting point.</p>
 
-<p>A local cache suits data that is read very often, changes rarely and is affordable to hold on every server, or a service with only a few instances. Combining the two, a local layer in front of the shared one, has its own design; Redis supports one form of it, called client-side caching. Measuring a real workload and choosing among these is the subject of <a href={hrefFor('cache-benefits')}>Deciding what and where to cache</a>.</p>
+<p>A local cache suits data that is read very often, changes rarely and is affordable to hold on every server, or a service with only a few instances. Deciding what and where to cache works out those duplicate fills across the catalogue, and when a local layer in front of the shared one earns its place.</p>
 
 <h2 id="which-requests-can-share-an-answer">Cache keys: which requests share an answer</h2>
 
@@ -197,7 +193,9 @@ const expiryTrace = `> SET product:v1:north:P7:en-GB:GBP '{"price_pence":2000}' 
 
 <p>That sounds harsh, but the alternative is worse. If every miss went to the database, fills would queue and slow down. Callers would time out and retry, adding more work. Checkout shares the same database, so it would fail too. Turning some requests away quickly keeps the rest working, including the fills that refill the cache.</p>
 
-<p>Those fills restore most of the service quickly, because popularity is uneven. At the allowance, the 1,000 most requested cards are back within about half a second, and they carry about two thirds of all requests. The long tail of the catalogue takes longer.</p>
+<p>Those fills restore most of the service within seconds, because popularity is uneven: the 1,000 most requested cards carry about two thirds of all requests.</p>
+
+<p>At the allowance they could all be filled in half a second, but only if customers asked for them in order of popularity, and they do not. In the shop’s simulation the hit ratio was about 61% after one second and 80% after five, and the last of those 1,000 cards was back after about eight seconds. The long tail of the catalogue takes longer still.</p>
 
 <p>None of this shows in a steady 94% hit ratio. The cache spends most of its life warm, and the moments that decide whether the service survives are the ones when it is not. Bounded waiting, leases, refresh before expiry, limits on database work and refilling a cold cache are built in detail in <a href={hrefFor('cache-misses')}>Handling cache misses</a>.</p>
 
@@ -229,11 +227,15 @@ const expiryTrace = `> SET product:v1:north:P7:en-GB:GBP '{"price_pence":2000}' 
 
 <Code code={cacheAside} lang="python" theme="css-variables" />
 
-<p>Each branch reflects a decision from earlier. The key is built from the shop and the product, with the language and currency, every time it is used. A miss and a cache failure are different things. A miss is an answer: the key is not there. A timeout or a refused connection tells you nothing about whether the card exists. In both cases the code goes to the database, but it counts failures separately. After a failed lookup it also skips the save, which would only wait on the failing cache a second time.</p>
+<p>Each branch reflects a decision from earlier. The key is built from the shop and the product, with the language and currency, every time it is used. A miss and a cache failure are different things. A miss is an answer: the key is not there. A timeout or a refused connection tells you nothing about whether the card exists. In both cases the code goes to the database, but it counts failures separately.</p>
+
+<p>After a failed lookup it still tries the save, as the adapter in Caching with Redis does. If the failure was brief, the save puts the card back. If the cache is still failing, the save fails too and costs one more short wait, and the caller gets its card either way.</p>
 
 <p>If the database read fails, the code returns an error. It does not invent a card or decide the product does not exist. If only the save fails, the caller still gets the card it just built; the next request will simply miss again.</p>
 
-<p>The sketch leaves out three things a production read needs. First, it sets no time limits on cache calls. The collection’s example gives each command 10 ms within a 150 ms request budget, and <a href={hrefFor('redis')}>Caching with Redis</a> sets those limits, along with connection handling and checks on what comes back. Second, it does no request coalescing. Third, it sends every miss to the database with no fill limit, so if the cache fails at peak, every request becomes a fill: the cold-cache problem from the stampede section. In a real service, the database read runs through the fill slots that <a href={hrefFor('cache-misses')}>Handling cache misses</a> builds.</p>
+<p>The sketch leaves out three things a production read needs. First, it sets no time limits on cache calls. The collection’s example gives each command 10 ms within a 150 ms request budget, and <a href={hrefFor('redis')}>Caching with Redis</a> sets those limits, along with connection handling and checks on what comes back. It also decides which cache errors count as a miss. A wrong password will not pass by itself, so it is reported as an error rather than sending every request to the database.</p>
+
+<p>Second, the sketch does no request coalescing. Third, it sends every miss to the database with no fill limit, so if the cache fails at peak, every request becomes a fill: the cold-cache problem from the stampede section. In a real service, the database read runs through the fill slots that <a href={hrefFor('cache-misses')}>Handling cache misses</a> builds.</p>
 
 <p>The expiry goes into the same <code>SET</code> as the value. Setting them in two commands leaves a moment in which the card has no expiry, and if the process stops between them, it never gets one. A later <code>SET</code> without <code>EX</code> also removes an existing expiry. On a disposable Redis 7.0.15:</p>
 
@@ -247,11 +249,13 @@ const expiryTrace = `> SET product:v1:north:P7:en-GB:GBP '{"price_pence":2000}' 
 
 <h2 id="keeping-the-cache-useful">Monitoring a cache</h2>
 
-<p>Suppose the shop runs a promotion. Over an afternoon, card requests rise from 20,000 to 36,000 a second. The fleet scales out from 20 servers to 36, keeping about 1,000 requests a second on each. The promotion also brings more orders than usual. The hit ratio stays at 94%. The cache reports no errors, and spot checks of cached cards against the database find them all correct. Yet card latency at the 95th percentile climbs from 25 ms to 90 ms, and checkout starts missing its own latency objective.</p>
+<p>Suppose the shop runs a promotion. Over an afternoon, card requests rise from 20,000 to 36,000 a second. The fleet scales out from 20 servers to 36, keeping about 1,000 requests a second on each. The promotion also brings more orders than usual. Its discounts send customers across many products that are normally rarely viewed, so the hit ratio stays at 94%.</p>
+
+<p>The cache reports no errors, and spot checks of cached cards against the database find them all correct. Yet card latency at the 95th percentile climbs from 25 ms to 90 ms, and checkout starts missing its own latency objective.</p>
 
 <BounceFigure kind="service" number={8} />
 
-<p>Is the cache broken? Every cache measurement says no, and they are right. The cache is still answering 94% of lookups. But 6% of a larger number is a larger number. Fills have grown from about 1,200 a second to about <code>36,000 × 0.06 ≈ 2,160</code>.</p>
+<p>Is the cache broken? Every cache measurement says no, and they are right. The cache is still answering 94% of lookups. More requests for the same popular cards would have raised that ratio. The collection’s popularity model gives about 96% at this traffic, but it assumes customers look at the same products as before, and the promotion changed that. At 94%, 6% of a larger number is a larger number. Fills have grown from about 1,200 a second to about <code>36,000 × 0.06 ≈ 2,160</code>.</p>
 
 <p>That is past the 2,000 allowance, and the fill limit should have held it there. It did not, because the limit was two slots per server. With 36 servers there are 72 slots, enough for about 3,600 fills a second, so the limit no longer binds.</p>
 
@@ -275,10 +279,10 @@ const expiryTrace = `> SET product:v1:north:P7:en-GB:GBP '{"price_pence":2000}' 
 <h2 id="numbers">Where the numbers come from</h2>
 <p>The shop, its catalogue, its traffic and its database allowance are an invented model at a realistic scale. Every article in this collection shares it, and none of it is measured from a running service.</p>
 <p>At peak, 20,000 card requests a second reach 20 servers. A Redis lookup has a median of 0.4 ms. A card fill has a median of 20 ms, about 17 ms of it database time and 3 ms assembly. The steady hit ratio is near 94%. The calculations use those medians as constants.</p>
-<p>The same model supplies the list’s 150 ms and 400 requests a second, and the 2,500 fills a second from an invented load test. It also sets the 2,000-a-second fill allowance, with two fill slots per server. The recovery time of the most popular cards after a restart is computed from it.</p>
-<p>Some values are invented for one example only. They are the 3 ms search query and the two-server trace. They also include the 8 KiB cache with its entry sizes and request order, and the promotion’s traffic, server count, extra orders, latencies and spot checks. The 8 KiB cache illustrates a least-recently-used policy; it is not a trace of Redis’s own eviction.</p>
+<p>The same model supplies the list’s 150 ms and 400 requests a second, and the 2,500 fills a second from an invented load test. It also sets the 2,000-a-second fill allowance, with two fill slots per server. The recovery after a restart comes from a simulation of the same model, described in Handling cache misses.</p>
+<p>Some values are invented for one example only. They are the 3 ms search query and the two-server trace. They also include the 8 KiB cache with its entry sizes and request order. For the promotion, they are its traffic, server count, spread across products, extra orders, latencies and spot checks. The 8 KiB cache illustrates a least-recently-used policy; it is not a trace of Redis’s own eviction.</p>
 <p>The observed results come from a run on 30 November 2026 on a shared 4-vCPU host, using disposable PostgreSQL 16.15 with default settings and Redis 7.0.15 on loopback. The schema held 50,000 products across three tables. The list query read 961 blocks per run, all from memory, before the index was added.</p>
-<p>Database timings are execution time reported by <code>EXPLAIN ANALYZE</code>; the Redis timing is a client’s round trip measured by <code>redis-benchmark</code>. Those timings show orders of magnitude on one machine; a production network, schema and load would give different values. The script and its output are kept with this article’s working files.</p>
+<p>Database timings are execution time reported by <code>EXPLAIN ANALYZE</code>. They show orders of magnitude on one machine; a production network, schema and load would give different values. The script and its output are kept with this article’s working files.</p>
 </section>
 
 <section class="essay-sources" aria-labelledby="sources">
@@ -290,10 +294,10 @@ const expiryTrace = `> SET product:v1:north:P7:en-GB:GBP '{"price_pence":2000}' 
 <li>Nishtala et al., <a href="https://www.usenix.org/system/files/conference/nsdi13/nsdi13-final170_update.pdf">Scaling Memcache at Facebook</a>, NSDI 2013: a demand-filled look-aside cache, deleting rather than updating cached data because deletes are idempotent, and leases against stale sets and thundering herds.</li>
 <li>Ehcache, <a href="https://www.ehcache.org/documentation/3.10/caching-patterns.html">Cache usage patterns</a>, and Oracle Coherence, <a href="https://docs.oracle.com/en/middleware/standalone/coherence/14.1.1.2206/develop-applications/caching-data-sources.html">Caching data sources</a>: cache-aside, read-through, write-through and write-behind.</li>
 <li>Caffeine, <a href="https://github.com/ben-manes/caffeine/wiki/Population">Population</a>: manual and loading in-process caches, with one load per key.</li>
-<li>Redis documentation: <a href="https://redis.io/docs/latest/commands/get/">GET</a>, <a href="https://redis.io/docs/latest/commands/set/">SET</a>, <a href="https://redis.io/docs/latest/commands/del/">DEL</a>, <a href="https://redis.io/docs/latest/commands/ttl/">TTL</a>, <a href="https://redis.io/docs/latest/develop/reference/eviction/">key eviction</a> (including <code>maxmemory</code> and <code>maxmemory-policy</code>) and <a href="https://redis.io/docs/latest/develop/reference/client-side-caching/">client-side caching</a>.</li>
+<li>Redis documentation: <a href="https://redis.io/docs/latest/commands/get/">GET</a>, <a href="https://redis.io/docs/latest/commands/set/">SET</a>, <a href="https://redis.io/docs/latest/commands/del/">DEL</a>, <a href="https://redis.io/docs/latest/commands/ttl/">TTL</a> and <a href="https://redis.io/docs/latest/develop/reference/eviction/">key eviction</a> (including <code>maxmemory</code> and <code>maxmemory-policy</code>).</li>
 <li><a href="https://valkey.io/">Valkey</a>, and Redis, <a href="https://redis.io/blog/agplv3/">Redis 8 is now available under the AGPLv3</a>, on the licence change and the fork.</li>
 <li>PostgreSQL 16, <a href="https://www.postgresql.org/docs/16/runtime-config-resource.html">shared_buffers</a> and <a href="https://www.postgresql.org/docs/16/sql-explain.html">EXPLAIN</a> with <code>BUFFERS</code>: the database’s own page cache and how queries report it.</li>
 <li>Valve, <a href="https://store.steampowered.com/news/19852/">statement on the Steam Store caching incident</a> of 25 December 2015: pages for signed-in users cached and shown to others.</li>
-<li>Hennessy and Patterson, <em>Computer Architecture: A Quantitative Approach</em>: average access time as hit time plus miss rate times miss penalty, the model behind the break-even calculation.</li>
+<li>Hennessy and Patterson, <em>Computer Architecture: A Quantitative Approach</em>: average access time as hit time plus miss rate times miss penalty, the model behind the average-cost and break-even arithmetic.</li>
 </ul>
 </section>
