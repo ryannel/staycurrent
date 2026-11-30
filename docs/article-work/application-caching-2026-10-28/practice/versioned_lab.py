@@ -10,7 +10,7 @@ import platform
 import shutil
 import signal
 
-from cache_lab import OwnedRedis, KEY, PRODUCT, change_source, encoded
+from cache_lab import Connection, OwnedRedis, KEY, PRODUCT, change_source, encoded
 
 
 # One key is either absent, loading:<unique token>, or ready:<product JSON>.
@@ -40,7 +40,7 @@ def state(redis):
     return {'state': 'ready', 'product': json.loads(raw[6:])}
 
 
-def scenarios(redis):
+def scenarios(redis, owner_path):
     results = []
     def reset():
         redis.command('DEL', KEY)
@@ -125,11 +125,33 @@ def scenarios(redis):
     source = reset()
     assert reserve(redis, 'attempt-I')
     old = deepcopy(source)
-    assert redis.command('GET', KEY) == 'loading:attempt-I'  # WRONG split check.
+    assert redis.command('GET', KEY) == 'loading:attempt-I'  # WRONG: check in the client...
     change_source(source)
-    redis.command('DEL', KEY)
-    redis.command('SET', KEY, 'ready:' + encoded(old), 'EX', 30)
-    record('split-check-write-counterexample', source, accepted=True)
+    assert redis.command('DEL', KEY) == 1
+    assert reserve(redis, 'attempt-J')  # Server B misses and reserves.
+    fresh = deepcopy(source)
+    # ...then write in a separate command. XX only asks whether some record exists.
+    assert redis.command('SET', KEY, 'ready:' + encoded(old), 'XX', 'PX', 30000) == 'OK'
+    assert publish(redis, 'attempt-J', fresh) == 0
+    assert state(redis)['product']['revision'] == 1
+    record('split-check-write-counterexample', source, candidate_revision=1, accepted=True,
+           newer_attempt_rejected=True)
+
+    source = reset()
+    watcher = Connection(owner_path)  # A second client holds the WATCH during the read.
+    try:
+        assert watcher.command('WATCH', KEY) == 'OK'  # WRONG: nothing exists to watch.
+        old = deepcopy(source)
+        change_source(source)
+        assert redis.command('DEL', KEY) == 0  # Deleting nothing modifies nothing.
+        assert watcher.command('MULTI') == 'OK'
+        assert watcher.command('SET', KEY, 'ready:' + encoded(old), 'PX', 30000) == 'QUEUED'
+        assert watcher.command('EXEC') == ['OK']
+    finally:
+        watcher.close()
+    assert state(redis)['product']['revision'] == 1
+    record('watch-missing-key-counterexample', source, candidate_revision=1, accepted=True,
+           delete_reply=0)
 
     source = reset()
     old = deepcopy(source)
@@ -161,7 +183,7 @@ def main():
               'helper_sha256': hashlib.sha256(Path(__file__).with_name('cache_lab.py').read_bytes()).hexdigest()}
     with OwnedRedis(args.redis_server) as owned:
         report['identity'] = owned.identity
-        report['scenarios'] = scenarios(owned.connection)
+        report['scenarios'] = scenarios(owned.connection, owned.path)
         owned.connection.command('DEL', KEY)
         assert reserve(owned.connection, 'before-empty-restart')
         report['commands'] = owned.connection.trace
