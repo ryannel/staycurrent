@@ -77,7 +77,7 @@ function empty(t, small) {
   // Warm demand sits under the allowance.
   s += bar(x(0), x(grow(0.3, 1200)), rows.warm, '--db', 18);
   if (now >= 1.9) s += text(x(2000) + 10, rows.warm + 7, '1,200', { size: 19, weight: 600, anchor: 'start' });
-  // Empty demand: the part the source can take, and the rest.
+  // Empty demand: the part the allowance admits, and the rest.
   const e = grow(2.2, 20000);
   s += bar(x(0), x(Math.min(e, 2000)), rows.empty, '--db', 18);
   if (e > 2000) s += `<rect x="${x(2000)}" y="${rows.empty - 9}" width="${Math.max(0, x(e) - x(2000))}" height="18" rx="5" fill="var(--miss)" fill-opacity=".18" stroke="var(--miss)" stroke-width="1.6" stroke-dasharray="4 4"/>`;
@@ -96,7 +96,7 @@ function empty(t, small) {
     }
   }
   s += axis(X0, X1, rows.axis + 30, small ? [0, 10000, 20000] : [0, 5000, 10000, 15000, 20000], x, v => v.toLocaleString('en-GB'), { size: 16 });
-  if (now >= 5.2) s += text(W / 2, rows.H - 14, small ? 'Ten times what the source can take' : 'About ten times the allowance, for many different cards', { size: small ? 19 : 21, weight: 600 });
+  if (now >= 5.2) s += text(W / 2, rows.H - 14, small ? 'About ten times the allowance' : 'About ten times the allowance, for many different cards', { size: small ? 19 : 21, weight: 600 });
   return svg(s, small, W, rows.H);
 }
 

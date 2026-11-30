@@ -1,7 +1,8 @@
-// Figure 7: an illustrative 8 KiB cache (example record). Mug P7 (2 KiB), spoon P8 (1),
-// bowl P9 (2) and plate P10 (2) are saved in that order and each requested often. Later
-// requests reorder them by recency (plate, mug, spoon, bowl, plate), leaving the mug
-// least recently used, then the spoon, then the bowl. A 5 KiB export, asked for the first
+// Figure 7: an illustrative 8 KiB cache (example record). Plate P10 (2 KiB), mug P7 (2),
+// spoon P8 (1) and bowl P9 (2) are saved in that order and each requested often. Later
+// requests (mug, spoon, bowl, plate) leave the mug least recently used, then the spoon,
+// then the bowl. The plate was saved first but asked for last, so least recently used
+// keeps it where oldest-first would evict it. A 5 KiB export, asked for the first
 // time, arrives. 'lru': save every result and evict the least recently used: mug, spoon
 // and bowl leave, and their next requests read the source. 'admit': an admission rule
 // saves a large answer only on its second request, so the export is returned unsaved.
@@ -10,14 +11,14 @@ import { chip, chipWidth, makeScene, path, phase, pulse, svg, text, ease } from 
 
 const D = 15;
 const cards = [
-  { name: 'mug', size: 2, at: 0.6, colour: '--c0' },
-  { name: 'spoon', size: 1, at: 1.3, colour: '--c3' },
-  { name: 'bowl', size: 2, at: 2.0, colour: '--c1' },
-  { name: 'plate', size: 2, at: 2.7, colour: '--c2' },
+  { name: 'plate', size: 2, at: 0.6, colour: '--c2' },
+  { name: 'mug', size: 2, at: 1.3, colour: '--c0' },
+  { name: 'spoon', size: 1, at: 2.0, colour: '--c3' },
+  { name: 'bowl', size: 2, at: 2.7, colour: '--c1' },
 ];
 const colourOf = Object.fromEntries(cards.map(c => [c.name, c.colour]));
 // Requests after the saves: the order the cache sees them in.
-const asks = [['plate', 3.4], ['mug', 4.0], ['spoon', 4.6], ['bowl', 5.2], ['plate', 5.8]];
+const asks = [['mug', 3.4], ['spoon', 4.1], ['bowl', 4.8], ['plate', 5.5]];
 const ARRIVE = 6.6, SAVED = 11.2, NEXT = 11.8;
 const leave = { mug: 8.0, spoon: 8.8, bowl: 9.6 };
 
@@ -71,6 +72,11 @@ function draw(t, variant, small) {
     s += block(c.name, c.size, x, y + (1 - enter) * 110 - ease(out) * 20, c.colour, Math.min(enter, 1 - out));
     for (const [name, at] of asks) if (name === c.name) s += pulse(now, at, x, y, c.colour, 26, 0.5);
   }
+  // Position records save order, so recency visibly differs from age.
+  // Shown once the saves have landed, and hidden while the export rises past it.
+  if (now >= cards[3].at + 0.5 && !(lru && now >= SAVED - 0.9 && now < SAVED)) s += text(W / 2, y + 64, 'saved left to right, oldest first', { size: small ? 15 : 16, colour: '--muted' });
+  // The oldest card survives because it was asked for last.
+  if (lru && now >= SAVED) s += text(W / 2, y + 96, small ? 'plate: saved first, asked last: kept' : 'plate: saved first but asked for last, so it stays', { size: small ? 16 : 18, weight: 600, colour: '--cache' });
   // A request for a card already held, named while it happens.
   for (const [name, at] of asks) if (now >= at && now < at + 0.55) s += text(W / 2, y - 58, `${name} asked for again`, { size: 18, colour: '--muted' });
   // The export arrives, asked for the first time, and waits below the full cache.
@@ -79,9 +85,9 @@ function draw(t, variant, small) {
     const enter = lru ? ease(phase(now, SAVED - 0.8, SAVED)) : 0;
     const refuse = lru ? 0 : ease(phase(now, 8.2, 9.2));
     const cy = y + 140 + (1 - arrive) * 40 - enter * 140 + refuse * 40;
-    if (arrive * (1 - refuse) > 0.01) s += block('export', 5, slotX(0, 5), cy, '--c2', arrive * (1 - refuse), lru && now >= SAVED ? '5 KiB' : '5 KiB · first request');
-    if (!lru && now >= 8.6) s += text(W / 2, y + 90, 'large and not asked before: returned, not saved', { size: small ? 16 : 18, weight: 600, colour: '--muted' });
-    if (lru && now >= ARRIVE + 0.8 && now < SAVED - 0.8) s += text(slotX(0, 5), cy + 56, 'needs 5 KiB; 1 KiB free', { size: small ? 16 : 18, colour: '--muted' });
+    if (arrive * (1 - refuse) > 0.01) s += block('export', 5, slotX(2, 5), cy, '--c2', arrive * (1 - refuse), lru && now >= SAVED ? '5 KiB' : '5 KiB · first request');
+    if (!lru && now >= 8.6) s += text(W / 2, y + 96, 'large and not asked before: returned, not saved', { size: small ? 16 : 18, weight: 600, colour: '--muted' });
+    if (lru && now >= ARRIVE + 0.8 && now < SAVED - 0.8) s += text(slotX(2, 5), cy + 56, 'needs 5 KiB; 1 KiB free', { size: small ? 16 : 18, colour: '--muted' });
   }
   if (lru) for (const [name, at] of Object.entries(leave)) if (now >= at && now < at + 0.6) s += text(W / 2, y - 58, `${name}: asked longest ago`, { size: 18, colour: '--muted' });
   // Later requests for the cards.
@@ -110,10 +116,10 @@ export const memory = makeScene({
   defaultVariant: 'lru',
   actions: [{ value: 'lru', label: 'Save every result' }, { value: 'admit', label: 'Save large answers on a second request' }],
   draw,
-  alt: 'An 8 KiB cache fills with four product cards; requests change which was used least recently; then a 5 KiB export, asked for the first time, arrives.',
+  alt: 'An 8 KiB cache fills with four product cards; later requests change which was used least recently; then a 5 KiB export, asked for the first time, arrives.',
   altFor: v => v === 'admit'
-    ? 'The mug (2 KiB), spoon (1 KiB), bowl (2 KiB) and plate (2 KiB) fill 7 of 8 KiB. Requests for the plate, mug, spoon, bowl and plate leave the mug asked longest ago. A 5 KiB export asked for the first time arrives; an admission rule that saves large answers only on their second request returns it unsaved. All four cards stay, and their next requests hit.'
-    : 'The mug (2 KiB), spoon (1 KiB), bowl (2 KiB) and plate (2 KiB) fill 7 of 8 KiB. Requests for the plate, mug, spoon, bowl and plate leave the mug asked longest ago, then the spoon, then the bowl. A 5 KiB export asked for the first time arrives, and the cache saves every result. The least recently used cards leave in turn: mug, spoon, bowl. The export is saved and never asked for again. The next requests for the mug, spoon and bowl miss and read the source; the plate hits.',
-  textAlternative: 'An 8 KiB cache holds four often-requested product cards, saved in this order: the mug at 2 KiB, the spoon at 1 KiB, the bowl at 2 KiB and the plate at 2 KiB, leaving 1 KiB free. A list beside the cache tracks the order of their last requests. Requests arrive for the plate, the mug, the spoon, the bowl and the plate again, so the mug has gone longest without a request, then the spoon, then the bowl. A 5 KiB export, asked for the first time, arrives. If the cache saves every result, it must free 4 KiB more, so least-recently-used eviction removes the mug, then the spoon, then the bowl, although none has expired. The export is saved and never asked for again, and the next requests for the mug, spoon and bowl miss and read the source. If an admission rule saves a large answer only on its second request, the export is returned but not saved, all four cards stay, and their next requests hit.',
-  caption: 'A full cache must choose what leaves. Least recently used evicts the cards asked for longest ago, three useful ones for an answer nobody asks for again. An admission rule that waits for a second request keeps them. Widths show invented entry sizes; nothing expires.',
+    ? 'The plate (2 KiB), mug (2 KiB), spoon (1 KiB) and bowl (2 KiB) are saved in that order and fill 7 of 8 KiB. Requests for the mug, spoon, bowl and then the plate leave the mug asked longest ago. A 5 KiB export asked for the first time arrives; an admission rule that saves large answers only on their second request returns it unsaved. All four cards stay, and their next requests hit.'
+    : 'The plate (2 KiB), mug (2 KiB), spoon (1 KiB) and bowl (2 KiB) are saved in that order and fill 7 of 8 KiB. Requests for the mug, spoon, bowl and then the plate leave the mug asked longest ago, then the spoon, then the bowl. A 5 KiB export asked for the first time arrives, and the cache saves every result. The least recently used cards leave in turn: mug, spoon, bowl. The plate, saved first but asked for last, stays. The export is saved and never asked for again. The next requests for the mug, spoon and bowl miss and read the source; the plate hits.',
+  textAlternative: 'An 8 KiB cache holds four often-requested product cards, saved in this order, left to right: the plate at 2 KiB, the mug at 2 KiB, the spoon at 1 KiB and the bowl at 2 KiB, leaving 1 KiB free. A list beside the cache tracks the order of their last requests. Requests arrive for the mug, the spoon, the bowl and then the plate, so the mug has gone longest without a request, then the spoon, then the bowl, and the plate, although saved first, was asked for most recently. A 5 KiB export, asked for the first time, arrives. If the cache saves every result, it must free 4 KiB more, so least-recently-used eviction removes the mug, then the spoon, then the bowl, although none has expired. The plate stays: an oldest-first rule would have evicted it, but least recently used goes by the last request, not the save. The export is saved and never asked for again, and the next requests for the mug, spoon and bowl miss and read the source. If an admission rule saves a large answer only on its second request, the export is returned but not saved, all four cards stay, and their next requests hit.',
+  caption: 'A full cache must choose what leaves. Least recently used evicts the cards asked for longest ago, not the oldest: the plate, saved first but asked for last, stays, while three useful cards leave for an answer nobody asks for again. An admission rule that waits for a second request keeps them. Widths show invented entry sizes; nothing expires.',
 });
