@@ -1,0 +1,41 @@
+# Operating a cache: repairs (v1 findings)
+
+Repairs on branch `repair/operating-caches`, against `operating-caches-findings.md`.
+Evidence runs (Redis 7.0.15, disposable, ports 347xx, all stopped) are in
+`evidence/operating-caches/`: `acl-sentinel.py` → `acl-sentinel-output.txt`,
+`rdb-fields.sh` → `rdb-fields-output.txt`, `cancel.py` → `cancel-output.txt`,
+`ramp.py` → `ramp-output.txt` (rerun), `motion-repair.cjs` and `checks.md` (repair section).
+
+## Findings
+
+1. **Release incident (Critical).** "Unusable hits in a mixed fleet": the cause is now a rolling deployment paused at half the fleet, each half refusing the other's format and rewriting the shared keys, so 30-second expiry cannot end it; the rollback paragraph accounts for the schema 2 cards already saved (rejected by restored readers for at most 30 s, no flush) and says what the rejection count should then do. The rollout section's opening ties back to the mixed fleet.
+2. **`default off` breaks replica and Sentinel.** "Access control": new paragraphs and code blocks give the replication, Sentinel and admin users, `masteruser`/`masterauth` on both nodes, `sentinel auth-user`/`auth-pass`, the order (users first, `default off` last), and proof by forced reconnection and a failover test; the NOAUTH counterexample is shown. Verified in `acl-sentinel.py` (part A passes, part B reproduces NOAUTH and a false `+odown`). The Sentinel user follows the current Redis docs (`resetchannels &__sentinel__:hello`), and no other user gets channels. "High availability" requirements paragraph points to it.
+3. **ACL vs adapter; `HELLO`; `KEYS`.** The rule adds `+mget` and drops `+hello`; the text derives it from the adapter's commands and says RESP2 authenticates with `AUTH` (redis-py 8.2.0 run: MONITOR shows AUTH, CLIENT SETNAME, MGET; its two CLIENT SETINFO errors on 7.0 ignored). v2 keys: a paragraph in "Access control" and the change record's Change row add `~product:v2:north:*` before the first step (verified NOPERM before, DRYRUN OK after, on both nodes); Finish removes v1. One position on `KEYS`: no user needs it; admin is `+@all -keys`, scripts use `SCAN` (slow-request section and access section agree).
+4. **Memorystore.** "Client behaviour during failover": ElastiCache moves a DNS name; Memorystore keeps the IP and drops connections to the primary endpoint (Google's HA page, now in Sources); detection time unstated by ElastiCache, so measure the whole interval (also Low L7).
+5. **"Recovers sooner" for host failure.** "High availability": comparison by failure type in prose and a new table (process vs machine × three deployments); recommendation restated per failure; Figure 6 gains a "Machine fails" variant. README's corrected lesson kept (default detection keeps nothing warm; tuned detection changes that).
+6. **Question 7 (load fields).** "Persistence and restarts" now says what each field counts and that together they are the keys the file held. **Correction to the finding's premise:** in Redis 7.0.15, `rdb_last_load_keys_loaded` counts the keys *kept*, not every key read; an expired key increments only `rdb_last_load_keys_expired` (`src/rdb.c` at tag 7.0.15, `rdbLoadRioWithLoadingCtx`; `rdb-fields.sh`: 1,000 expired + 500 live → loaded 500, expired 1000, DBSIZE 500). The old run's `loaded:1000` came from 1,000 long-lived keys loaded beside 1,000 short ones, which the article had misdescribed. The teach-back mark's formula "kept = loaded − expired" is wrong for this version; the planning file's intended answer ("loaded shows what was kept") was right. The tree's reworded question 7 is answerable: kept = loaded; file held = loaded + expired.
+7. **"19 seconds" only in Figure 5.** "Monitoring stale answers": the rule (revision plus `observed_at`, which this check adds to the envelope) comes first, then both recorded read times (11:59:41.010 and 11:59:59.990) in prose.
+8. **Rollout sequence, Figures 9 and 10.** Model rerun with the stop returning to 5%, the last good step, and 90 s after the last step; prose tells the whole sequence and why the 50% step asks for 2,940 rather than the worst-case 10,600 (Figure 9 is a bound; Figure 10 shares fills per card and counts demand before admission, now labelled on the axis title). Prose and Figure 10 labels explain the split-traffic plateau, the fall at 100% and the 30-second echoes (the old "bump"). Permit row changed to "at least one minute, two card lifetimes" to match the modelled steps. Also Lows L6 (headroom, split by product) and L7 (model 1,170 vs example 1,200).
+9. **`WAIT` and in-flight fills; Figure 7.** "Lost invalidations after failover": what `WAIT` does and reports, why it cannot undo or force the deletion, how the price-change path can use it, and the multi-replica caveat (Redis WAIT page). In-flight fills: the adapter never sends a fill after its 150 ms deadline, so the replay runs twice, on promotion and a second later. Figure 7 now shows the DEL token sent on the replication link after the acknowledgement and crossed out when the primary fails, with matching status lines.
+10. **Connection churn has no cause or fix.** "Connection churn": cause (an app version cancelling requests for cards scrolled past; a lookup cancelled in flight must close its connection) and fix (let a sent lookup finish, `asyncio.shield`), verified with redis-py 8.2.0 (`cancel.py`: 499 new connections for 500 cancellations, 5 shielded). The old fresh-connection aside is gone.
+11. **Shape, headings, "allowance", 30 ms puzzle.** H2s are now searchable subjects: Hit ratio and application outcomes; Cache latency and the slow log; Source load and the hit ratio; Monitoring stale answers; High availability: Sentinel and failover; Persistence and restarts; Redis Cluster and hot keys; Access control: ACLs and TLS; Rolling out a new cache format. Persistence, Cluster and access are their own H2s; H3s added for connection churn, a blocking command and client behaviour during failover. "Allowance" now means only the fill allowance. The 30 ms puzzle is posed in the section's first paragraph and answered after both incidents, with the KEYS causal steps in order.
+12. **Figure 5 and label defects.** Figure 5 adds a "Late fill" lane drawing the read before the commit and the save after the DEL; window 2's verdict says within the promise when served, broken invalidation, and outliving its read's 30 s by 40 ms (the actual excess), and the caption no longer calls it only a warning. Labels: Figure 1's "price unavailable" chip no longer clipped; Figure 2's KEYS bar fits a 0–50 ms axis; Figure 7's DEL token no longer covers the primary's chip; Figure 4's identifiers break at underscores; Figure 9's allowance label moved on phone and the 1% sum kept right of the allowance line. Figures 2 and 6 use the same labels at both widths (Figure 2 legend with durations, 1.6 µs as in the prose; Figure 6 "default 30 s detection" and "fallbacks" on every label).
+
+## Low findings repaired in passing
+
+Practitioner L1 and reader L1 (restart sample now 820,000 lookups in 41 s, and no longer
+"later in the same incident"); L3 (malformed table cell); L5 ("Along with the live cards");
+L7; reader L2 (treat any decrease as a reset); L3/L4 (merged promotion-time paragraph,
+removed "Here is why that matters" and the KEYS puzzle announcement); L5 (old price stated
+in the validity section); L6 (single-instance conditions); L8 (criterion for the two routes);
+L9 (machine failure); visual L8 (Figure 7 times 6.4 s and 31.2 s, prose 12:00:06.4 and 13.6 s);
+visual L15 (Figure 1, 6 and 10 text alternatives). Not repaired: practitioner L2 (sale ratio
+against the model), L4 (replication backlog), visual L1, L4–L6, L9–L10, L14 (optional, and
+outside the named findings).
+
+## Checks
+
+- Reread the whole article in order from the extracted prose (`tools/extract-prose.mjs`), figures omitted; fixed two repetitions found on the reread. All ten exit questions answered from prose against the intended answers (question 7 as corrected above).
+- `pnpm build`: passes, every rule ok; dense-prose warnings only on other pages.
+- `pnpm check -- --rule=dense-prose --page=/learn/databases/application-caching/operating-caches/`: ok (33 flags after the first repair draft, all rewritten).
+- Rendered checks (see `evidence/operating-caches/checks.md`, repair section).

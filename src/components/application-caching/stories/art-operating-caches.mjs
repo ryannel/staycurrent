@@ -113,7 +113,9 @@ function outcomesDraw(t, v, small) {
     s += travel(t, .88, .98, S, A, '--c0', { bend: -18, label: '£20.00' });
   }
   const doneAt = v === 'valid' ? .6 : v === 'refused' ? .64 : .98;
-  if (t >= doneAt) s += chip(A[0] + (small ? 4 : 0), A[1] - 48, v === 'refused' ? 'price unavailable' : '£20.00', v === 'refused' ? '--miss' : '--c0', { size: 16, anchor: small && v === 'refused' ? 'start' : 'middle' });
+  // A refused fill's chip is long: start it at the canvas edge so it is never clipped.
+  if (t >= doneAt) s += v === 'refused' ? chip(small ? A[0] + 4 : 14, A[1] - 48, 'price unavailable', '--miss', { size: 16, anchor: 'start' })
+    : chip(A[0] + (small ? 4 : 0), A[1] - 48, '£20.00', '--c0', { size: 16 });
   // Counters, grouped by the part that emits them.
   const px = small ? 28 : 540, vx = small ? 412 : 744;
   let y = small ? 450 : 34;
@@ -132,7 +134,7 @@ const outcomeAlt = {
   valid: 'A P7 request reaches the server, which finds a usable £20.00 revision 1 card in Redis and returns it. Redis counts a keyspace hit; the application counts a valid hit. No source work.',
   miss: 'Redis has no P7 key and counts a miss. The application counts a miss, admission admits a fill, PostgreSQL runs a card query, the server saves the card and returns £20.00.',
   unusable: 'Redis returns a value in an unsupported schema and counts a hit. The application rejects it, counts it as found but unusable, and fills from PostgreSQL through admission.',
-  error: 'The Redis lookup gets no reply within 10 ms. Redis counts nothing; the application counts a cache error and fills from PostgreSQL through admission without saving a copy.',
+  error: 'The Redis lookup gets no reply within 10 ms. Redis counts nothing; the application counts a cache error and fills from PostgreSQL through admission.',
   refused: 'Redis counts a miss. Admission refuses the fill, so no query runs, and the server returns a reduced card with the price unavailable.',
 };
 const outcomes = makeScene({
@@ -143,60 +145,49 @@ const outcomes = makeScene({
 });
 
 // ---------------------------------------------------------------- Figure 2: where a lookup waits
-// Invented incident timings at the p99; GET execution (about 2 µs) and KEYS (18–41 ms over
-// 50,000 keys) are from local Redis 7.0.15 runs.
+// Invented incident timings at the p99; GET execution (about 1.6 µs) and KEYS (18–41 ms over
+// 50,000 keys) are from local Redis 7.0.15 runs. Both widths carry the same labels: a legend
+// with each segment's duration under its bar.
 function lookupDraw(t, v, small) {
-  const W = small ? 440 : 760, H = small ? 640 : 560;
-  const X0 = small ? 24 : 60, X1 = small ? 416 : 720, x = ms => X0 + (X1 - X0) * ms / 40;
-  const now = t * 44;
+  const W = small ? 440 : 760, H = small ? 660 : 640;
+  const X0 = small ? 24 : 60, X1 = small ? 416 : 720, x = ms => X0 + (X1 - X0) * ms / 50;
+  const now = t * 54;
   const grow = (a, b, y, c, h = 24) => now > a ? bar(x(a), x(Math.min(b, now)), y, c, h) : '';
   const bracket = (a, b, y, c = '--ink') => path(`M${x(a)} ${y - 7}V${y}H${x(b)}V${y - 7}`, { colour: c, width: 1.4 });
+  const legend = (rows, y0) => rows.map(([c, label, at], i) => now > at ? disc(X0 + 7, y0 + i * 26 - 6, c, 7) + text(X0 + 22, y0 + i * 26, label, { size: 17, anchor: 'start' }) : '').join('');
   let s = '';
-  const T = small ? { t1: 34, b1: 70, br1: 98, l1: 130, n1: 214, div: 268, t2: 300, b2: 336, br2: 364, l2: 396, n2: 452, lane: 500, kb: 524, kl: 556, ax: 584 }
-                  : { t1: 36, b1: 92, br1: 150, l1: 128, n1: 212, div: 238, t2: 266, b2: 318, br2: 376, l2: 354, n2: 424, lane: 438, kb: 462, kl: 494, ax: 520 };
+  const T = small ? { t1: 34, b1: 70, br1: 96, bl1: 122, l1: 156, n1: 240, div: 290, t2: 322, b2: 358, br2: 384, bl2: 410, l2: 444, lane: 520, kb: 544, kl: 576, ax: 604 }
+                  : { t1: 36, b1: 80, br1: 108, bl1: 134, l1: 172, n1: 262, div: 290, t2: 322, b2: 366, br2: 394, bl2: 420, l2: 456, lane: 526, kb: 548, kl: 578, ax: 594 };
   // Incident 1: connection churn.
   s += text(X0, T.t1, 'Incident 1 · connection churn', { size: small ? 19 : 21, weight: 600, anchor: 'start' });
   s += grow(0, 20, T.b1, '--c1') + grow(20, 27, T.b1, '--c3') + grow(27, 29.5, T.b1, '--c2') + grow(29.5, 30, T.b1, '--muted');
   if (now > 28) s += path(`M${x(28)} ${T.b1 - 16}V${T.b1 + 16}`, { colour: '--ink', width: 1.4 });
-  if (small) {
-    const rows = [['--c1', '20 ms waiting for a pooled connection', 0], ['--c3', '7 ms connecting: handshake, AUTH', 20], ['--c2', '3 ms command, reply and decode', 27]];
-    rows.forEach(([c, label, at], i) => { if (now > at) s += disc(X0 + 7, T.l1 + i * 26 - 6, c, 7) + text(X0 + 22, T.l1 + i * 26, label, { size: 17, anchor: 'start' }); });
-  } else {
-    if (now > 2) s += text(x(10), T.l1, 'waiting for a pooled connection', { size: 18 });
-    if (now > 21) s += text(x(23.5), T.l1, 'connecting', { size: 18 });
-    if (now > 27.5) s += text(x(27), T.b1 - 24, 'command, reply, decode', { size: 18, anchor: 'start' });
-  }
+  s += legend([['--c1', '20 ms waiting for a pooled connection', 0], ['--c3', '7 ms connecting: handshake, AUTH', 20], ['--c2', '3 ms command, reply and decode', 27]], T.l1);
   if (now > 30) {
     s += bracket(27, 37, T.br1, '--ink');
-    s += small ? text(X0, T.n1, 'Command timeout covers only the bracket: 10 ms', { size: 17, anchor: 'start' }) + text(X0, T.n1 + 24, 'SLOWLOG: nothing; the GET ran for 2 µs', { size: 17, colour: '--muted', anchor: 'start' })
-      : text(X1, T.br1 + 26, '10 ms command timeout, counted from sending', { size: 18, anchor: 'end' }) + text(X0, T.n1, 'SLOWLOG: nothing. The GET executed for about 2 µs, the thin mark in the bar.', { size: 18, colour: '--muted', anchor: 'start' });
+    s += text(small ? X0 : X1, T.bl1, small ? '10 ms command timeout, from sending' : '10 ms command timeout, counted from sending', { size: 17, anchor: small ? 'start' : 'end' });
+    s += text(X0, T.n1, small ? 'Succeeds at 30 ms. SLOWLOG: nothing;' : 'Succeeds at 30 ms. SLOWLOG: nothing; the GET executed for about 1.6 µs,', { size: 17, colour: '--muted', anchor: 'start' })
+      + text(X0, T.n1 + 22, small ? 'the GET ran for 1.6 µs (the thin mark)' : 'the thin mark in the bar.', { size: 17, colour: '--muted', anchor: 'start' });
   }
   s += path(`M${X0} ${T.div}H${X1}`, { colour: '--line', width: 1 });
   // Incident 2: an administrative KEYS blocks the command thread.
   s += text(X0, T.t2, 'Incident 2 · blocked behind KEYS', { size: small ? 19 : 21, weight: 600, anchor: 'start' });
   s += grow(0, 20, T.b2, '--c1') + grow(20, 30, T.b2, '--miss');
   if (now >= 30) s += cross(x(30) + 12, T.b2, 8);
-  if (small) {
-    const rows = [['--c1', '20 ms waiting for a connection', 0], ['--miss', '10 ms queued behind KEYS, then timeout', 20]];
-    rows.forEach(([c, label, at], i) => { if (now > at) s += disc(X0 + 7, T.l2 + i * 26 - 6, c, 7) + text(X0 + 22, T.l2 + i * 26, label, { size: 17, anchor: 'start' }); });
-  } else {
-    if (now > 2) s += text(x(10), T.l2, 'waiting for a connection', { size: 18 }) + text(x(10), T.l2 + 22, 'replacing timed-out ones', { size: 17, colour: '--muted' });
-    if (now > 21) s += text(x(25), T.l2, 'queued behind KEYS', { size: 18 });
-    if (now >= 30) s += text(x(30) + 26, T.b2 + 6, 'timeout: cache error', { size: 18, anchor: 'start' });
-  }
+  s += legend([['--c1', '20 ms waiting for a replaced connection', 0], ['--miss', '10 ms behind KEYS, then timeout: cache error', 20]], T.l2);
   if (now > 30) {
     s += bracket(20, 30, T.br2, '--ink');
-    s += small ? text(X0, T.n2, 'Timeout covers the bracket, then fires', { size: 17, anchor: 'start' }) : text(x(30) + 10, T.br2 + 4, '10 ms timeout', { size: 18, anchor: 'start' });
+    s += text(small ? X0 : x(30) + 10, small ? T.bl2 : T.br2 + 4, '10 ms command timeout', { size: 17, anchor: 'start' });
   }
   s += text(X0, T.lane, 'Redis command thread', { size: 18, colour: '--muted', anchor: 'start' });
-  s += grow(15, 40, T.kb, '--c3', 18);
-  if (now > 17) s += text(small ? X0 : X1, T.kl, small ? 'KEYS product:* · 35 ms, to 50 ms · in SLOWLOG' : 'KEYS product:* from 10.0.4.17 · 35 ms, ends at 50 ms · in SLOWLOG', { size: 17, anchor: small ? 'start' : 'end' });
-  s += axis(X0, X1, T.ax, [0, 10, 20, 30, 40], x, v => `${v} ms`, { size: 16 });
+  s += grow(15, 50, T.kb, '--c3', 18);
+  if (now > 17) s += text(small ? X0 : X1, T.kl, small ? 'KEYS product:* · 15 to 50 ms · in SLOWLOG' : 'KEYS product:* from 10.0.4.17 · 35 ms, from 15 to 50 ms · in SLOWLOG', { size: 17, anchor: small ? 'start' : 'end' });
+  s += axis(X0, X1, T.ax, [0, 10, 20, 30, 40, 50], x, v => `${v} ms`, { size: 16 });
   return svg(s, small, W, H);
 }
 const lookup = makeScene({
   title: 'Where a 30 ms lookup waits', duration: 7000, draw: lookupDraw,
-  alt: 'Two 30 millisecond lookups. In the first, 20 ms pass waiting for a pooled connection and 7 ms connecting; the command, reply and decode take 3 ms, and the GET executes for about 2 microseconds, so the slow log records nothing. The 10 ms command timeout covers only the time after sending. In the second, 20 ms pass waiting for a connection while timed-out ones are replaced, then the GET waits 10 ms in Redis behind a 35 ms KEYS command from an administrative script, and the timeout turns it into a cache error. Only the KEYS command appears in the slow log.',
+  alt: 'Two 30 millisecond lookups. In the first, 20 ms pass waiting for a pooled connection and 7 ms connecting; the command, reply and decode take 3 ms, and the GET executes for about 1.6 microseconds, so the slow log records nothing; the lookup succeeds at 30 ms. The 10 ms command timeout covers only the time after sending. In the second, 20 ms pass waiting for a connection while timed-out ones are replaced, then the GET waits 10 ms in Redis behind a 35 ms KEYS command from an administrative script, running from 15 to 50 ms, and the timeout turns it into a cache error. Only the KEYS command appears in the slow log.',
   caption: 'Two incidents with the same 30 ms lookup span at the 99th percentile (invented timings). The slow log times execution only, and the 10 ms command timeout starts only when the command is sent.',
 });
 
@@ -252,17 +243,23 @@ const sale = makeScene({
 
 // ---------------------------------------------------------------- Figure 5: validity samples
 // Times from the article's scenario: commit 12:00:00.000, delete .020, a late fill of a
-// revision 1 read made at 11:59:59.990 lands at .030; served cards at .010 and 12:00:05.
+// revision 1 read made at 11:59:59.990 lands at .030; served cards at .010 (read at
+// 11:59:41.010) and 12:00:05. The late copy lives to 12:00:30.030; its read turns 30 s old
+// at 12:00:29.990.
 function validityDraw(t, v, small) {
-  const W = small ? 440 : 760, H = small ? 820 : 500;
-  const lanes = ['Source', 'Cache key', 'Served card', 'Sampler', 'List < £21'];
+  const W = small ? 440 : 760, H = small ? 960 : 560;
+  const lanes = ['Source', 'Late fill', 'Cache key', 'Served card', 'Sampler', 'List under £21'];
   const panels = small
-    ? [{ x0: 30, x1: 410, lo: -5, hi: 45, top: 40, title: '12:00:00.000 to .040', lane0: 84, gap: 56 },
-       { x0: 30, x1: 410, lo: 4900, hi: 5400, top: 440, title: '12:00:04.9 to 05.4', lane0: 484, gap: 56 }]
-    : [{ x0: 170, x1: 440, lo: -5, hi: 45, top: 34, title: '12:00:00.000 to .040', lane0: 80, gap: 58 },
-       { x0: 480, x1: 740, lo: 4900, hi: 5400, top: 34, title: '12:00:04.9 to 05.4', lane0: 80, gap: 58 }];
+    ? [{ x0: 30, x1: 410, lo: -25, hi: 45, top: 40, title: '12:00:00.000 to .040', lane0: 84, gap: 56 },
+       { x0: 30, x1: 410, lo: 4900, hi: 5400, top: 510, title: '12:00:04.9 to 05.4', lane0: 554, gap: 56 }]
+    : [{ x0: 170, x1: 440, lo: -15, hi: 45, top: 34, title: '12:00:00.000 to .040', lane0: 80, gap: 56 },
+       { x0: 480, x1: 740, lo: 4900, hi: 5400, top: 34, title: '12:00:04.9 to 05.4', lane0: 80, gap: 56 }];
   let s = '';
-  const show = (i, at) => t >= at;
+  const show = at => t >= at;
+  const verdict = (p, ly, lines, colour) => {
+    const vy = small ? ly(5) + 46 : 438;
+    lines.forEach((l, i) => { s += text(small ? p.x0 : (p.x0 + p.x1) / 2, vy + i * 22, l, { size: 16, anchor: small ? 'start' : 'middle', colour: i ? '--muted' : colour, weight: i ? 400 : 600 }); });
+  };
   panels.forEach((p, k) => {
     const x = ms => p.x0 + (p.x1 - p.x0) * (ms - p.lo) / (p.hi - p.lo);
     const ly = i => p.lane0 + i * p.gap;
@@ -276,35 +273,37 @@ function validityDraw(t, v, small) {
       // Source: revision 2 commits at .000.
       s += path(`M${x(0)} ${ly(0) - 12}V${ly(0) + 12}`, { colour: '--db', width: 2 });
       s += chip(x(0) + 8, ly(0), 'r2 £22.00 commits', '--db', { anchor: 'start', size: 15 });
-      // Cache key: r1 until the delete at .020, then the late fill at .030.
-      s += bar(p.x0, x(20), ly(1), '--c0', 8) + chip(p.x0 + 4, ly(1) - 0, 'r1', '--c0', { anchor: 'start', size: 15 });
-      if (show(1, .25)) s += cross(x(20), ly(1), 7) + text(x(20), ly(1) + 30, 'DEL .020', { size: 14, colour: '--muted' });
-      if (show(1, .4)) s += bar(x(30), p.x1, ly(1), '--miss', 8) + chip(p.x1, ly(1) - 24, 'r1 again at .030', '--miss', { anchor: 'end', size: 15 });
-      if (show(2, .15)) s += disc(x(10), ly(2), '--c0', 7) + chip(x(10) + 10, ly(2), 'r1, age 19 s', '--c0', { anchor: 'start', size: 15 });
-      if (show(3, .55)) s += text(p.x1, ly(3) + 6, '.300: source r2 →', { size: 15, anchor: 'end' });
-      if (show(4, .6)) s += chip(p.x0 + 4, ly(4), 'P7 listed at £20.00', '--c2', { anchor: 'start', size: 15 });
-      if (show(0, .65)) {
-        const vy = small ? ly(4) + 46 : 404;
-        ['Mismatch, but within the promise:', 'read 19 s before serving;', 'the change came after the read'].forEach((l, i) => { s += text(small ? p.x0 : (p.x0 + p.x1) / 2, vy + i * 22, l, { size: 16, anchor: small ? 'start' : 'middle', colour: i ? '--muted' : '--cache', weight: i ? 400 : 600 }); });
+      // Late fill: reads revision 1 before the commit, saves it after the delete.
+      if (show(.3)) {
+        const f = ease(phase(t, .3, .42));
+        s += disc(x(-10), ly(0), '--c0', 5) + path(`M${x(-10)} ${ly(0)}V${ly(1)}`, { colour: '--c0', width: 1.4, dash: '3 4' });
+        s += bar(x(-10), x(-10 + 40 * f), ly(1), '--c0', 6);
+        s += text(x(-10) + (small ? 8 : 6), small ? ly(1) - 18 : ly(1) - 12, 'read r1 at 11:59:59.990, saved .030', { size: 14, anchor: 'start' });
+        if (f >= 1) s += path(`M${x(30)} ${ly(1)}V${ly(2)}`, { colour: '--miss', width: 1.6 });
       }
+      // Cache key: r1 until the delete at .020, then the late copy from .030.
+      s += bar(p.x0, x(20), ly(2), '--c0', 8) + chip(p.x0 + 4, ly(2), 'r1', '--c0', { anchor: 'start', size: 15 });
+      if (show(.25)) s += cross(x(20), ly(2), 7) + text(x(20) - 4, ly(2) + 30, 'DEL .020', { size: 14, colour: '--muted', anchor: 'end' });
+      if (show(.42)) s += bar(x(30), p.x1, ly(2), '--miss', 8) + (small ? chip(p.x1, ly(2) + 28, 'r1 again', '--miss', { anchor: 'end', size: 15 }) : chip(x(30) + 8, ly(2) - 24, 'r1 again', '--miss', { anchor: 'start', size: 15 }));
+      if (show(.15)) s += disc(x(10), ly(3), '--c0', 7) + chip(x(10) + 10, ly(3), 'r1, read 19 s ago', '--c0', { anchor: 'start', size: 15 });
+      if (show(.55)) s += text(p.x1, ly(4) + 6, '.300: source r2 →', { size: 15, anchor: 'end' });
+      if (show(.6)) s += chip(p.x0 + 4, ly(5), 'P7 listed at £20.00', '--c2', { anchor: 'start', size: 15 });
+      if (show(.65)) verdict(p, ly, ['Mismatch, but within the promise:', 'read 19 s before serving;', 'the change came after the read'], '--cache');
     } else {
       s += chip((p.x0 + p.x1) / 2, ly(0), 'r2 £22.00', '--db', { size: 15 });
-      if (show(1, .7)) s += bar(p.x0, p.x1, ly(1), '--miss', 8) + chip(p.x1, ly(1) - 24, 'r1 until 12:00:30', '--miss', { anchor: 'end', size: 15 });
-      if (show(2, .78)) s += disc(x(5000), ly(2), '--c0', 7) + (small ? chip(x(5000) + 10, ly(2), 'r1, age 5 s, read 11:59:59.990', '--c0', { anchor: 'start', size: 15 }) : chip(x(5000) + 10, ly(2), 'r1, age 5 s', '--c0', { anchor: 'start', size: 15 }) + text(x(5000) + 10, ly(2) + 34, 'read at 11:59:59.990', { size: 14, colour: '--muted', anchor: 'start' }));
-      if (show(3, .84)) s += disc(x(5200), ly(3), '--muted', 6) + text(x(5200) + 10, ly(3) + 5, 'source r2', { size: 15, anchor: 'start' });
-      if (show(4, .88)) s += chip(p.x0 + 4, ly(4), 'P7 must leave the list', '--c2', { anchor: 'start', size: 15 });
-      if (t >= .94) {
-        const vy = small ? ly(4) + 46 : 404;
-        ['Within 30 s, but r1 after a delete:', 'the invalidation path is broken,', 'and the late copy will outlive 30 s'].forEach((l, i) => { s += text(small ? p.x0 : (p.x0 + p.x1) / 2, vy + i * 22, l, { size: 16, anchor: small ? 'start' : 'middle', colour: i ? '--muted' : '--miss', weight: i ? 400 : 600 }); });
-      }
+      if (show(.7)) s += bar(p.x0, p.x1, ly(2), '--miss', 8) + chip(p.x1, ly(2) - 24, 'r1 until 12:00:30.030', '--miss', { anchor: 'end', size: 15 });
+      if (show(.78)) s += disc(x(5000), ly(3), '--c0', 7) + (small ? chip(x(5000) + 10, ly(3), 'r1, read 5 s ago, at 11:59:59.990', '--c0', { anchor: 'start', size: 14 }) : chip(x(5000) + 10, ly(3), 'r1, read 5 s ago', '--c0', { anchor: 'start', size: 15 }) + text(x(5000) + 10, ly(3) + 34, 'at 11:59:59.990', { size: 14, colour: '--muted', anchor: 'start' }));
+      if (show(.84)) s += disc(x(5200), ly(4), '--muted', 6) + text(x(5200) + 10, ly(4) + 5, 'source r2', { size: 15, anchor: 'start' });
+      if (show(.88)) s += chip(p.x0 + 4, ly(5), 'P7 must leave the list', '--c2', { anchor: 'start', size: 15 });
+      if (show(.94)) verdict(p, ly, ['Within the promise when served,', 'but r1 after a delete: invalidation', 'is broken. Saved at .030, it outlives', 'its read’s 30 s by 40 ms'], '--miss');
     }
   });
   return svg(s, small, W, H);
 }
 const validity = makeScene({
   title: 'Two samples after a price change', duration: 9000, draw: validityDraw,
-  alt: 'P7 revision 2 commits at 12:00:00.000 and its card key is deleted at .020. A revision 1 card served at .010 had been read 19 seconds earlier; the sampler finds revision 2 at .300, a mismatch within the 30-second promise. A late fill writes revision 1 at .030. At 12:00:05 that card, read at 11:59:59.990, is served at age 5 seconds: within the promise, but a revision 1 card after a successful delete shows a broken invalidation path. The list of products under £21 must also drop P7.',
-  caption: 'The sampler flags both cards. The served time, revision and observation time decide whether either broke the 30-second promise; a revision 1 card after a successful deletion is a warning even when it did not.',
+  alt: 'P7 revision 2 commits at 12:00:00.000 and its card key is deleted at .020. A revision 1 card served at .010 had been read 19 seconds earlier; the sampler finds revision 2 at .300, a mismatch within the 30-second promise. Meanwhile a late fill that read revision 1 at 11:59:59.990, before the commit, saves it at .030, after the delete. At 12:00:05 that card is served, read 5 seconds earlier: within the promise, but a revision 1 card after a successful delete shows a broken invalidation path, and since it lives until 12:00:30.030 it outlives its read’s 30 seconds by 40 ms. The list of products under £21 must also drop P7.',
+  caption: 'The sampler flags both cards; the observation time recorded in each decides. The first was read well within 30 seconds. The second is within the promise when served, but a revision 1 copy saved after a successful deletion shows broken invalidation, and it lives 30 seconds from its late save.',
 });
 
 // ---------------------------------------------------------------- Figure 6: deployments
@@ -312,8 +311,10 @@ const validity = makeScene({
 // from Handling cache misses' simulation (served = hit share + 10% admitted). Outage times:
 // 10 s invented restart; 31.2 s and 6.4 s observed Sentinel failovers on Redis 7.0.15.
 const REBUILD = [[0, .1], [0.125, .443], [0.375, .606], [0.625, .679], [0.875, .703], [1.125, .711], [1.625, .774], [2.125, .798], [2.875, .842], [3.5, .85], [4.5, .884], [5.5, .89], [6.5, .926], [7.5, .941], [8.5, .951], [9.5, .967], [10.5, .977], [11.5, .995], [12.5, 1]];
-function deployLine(kind) {
+// Machine failure: the single instance waits minutes for a replacement host, beyond the axis.
+function deployLine(kind, machine) {
   const pts = [[-5, 1], [0, 1], [0, .1]];
+  if (kind === 'single' && machine) return [...pts, [45, .1]];
   if (kind === 'tuned') return [...pts, [6.4, .1], [6.4, .84], [7, .93], [8, .99], [9, 1], [45, 1]];
   const down = kind === 'single' ? 10 : 31.2;
   pts.push([down, .1]);
@@ -331,31 +332,38 @@ function deploymentsDraw(t, v, small) {
   s += text(X0 - 10, Y0 + 6, '0', { size: 16, colour: '--muted', anchor: 'end' });
   s += text(small ? 20 : X0 - 70, small ? 40 : 40, 'Requests getting a full card', { size: 18, colour: '--muted', anchor: 'start' });
   s += axis(X0, X1, Y0, small ? [0, 10, 20, 30, 40] : [0, 10, 20, 30, 40], x, v => `${v} s`, { size: 16 });
+  const machine = v === 'machine';
   const lines = [['single', '--c1'], ['default', '--c3'], ['tuned', '--cache']];
   for (const [kind, c] of lines) {
     let d = '';
-    for (const [sec, f] of deployLine(kind)) { if (sec > now) break; d += `${d ? 'L' : 'M'}${r1(x(sec))} ${r1(y(f))}`; }
+    for (const [sec, f] of deployLine(kind, machine)) { if (sec > now) break; d += `${d ? 'L' : 'M'}${r1(x(sec))} ${r1(y(f))}`; }
     s += path(d, { colour: c, width: kind === 'tuned' ? 3 : 2.6 });
   }
   if (now > 0) s += path(`M${x(0)} ${Y1}V${Y0}`, { colour: '--muted', width: 1.2, dash: '3 5' }) + text(x(0), Y0 + 54, 'cache lost', { size: 16, colour: '--muted' });
   const label = (sec, f, lines2, c, anchor = 'start') => lines2.forEach((l, i) => { s += text(x(sec), y(f) + i * 22, l, { size: small ? 16 : 17, weight: i ? 400 : 600, colour: i ? '--muted' : c, anchor }); });
   const lines2At = (sec, yy, lines2, c) => lines2.forEach((l, i) => { s += text(x(sec), yy + i * 22, l, { size: small ? 16 : 17, weight: i ? 400 : 600, colour: i ? '--muted' : c, anchor: 'start' }); });
   if (now > 7) lines2At(6.9, y(1) - 40, ['replica, 5 s detection', 'warm · ≈120,000 fallbacks'], '--cache');
-  if (now > 12) label(11.6, .56, ['one instance, 10 s restart', 'empty · ≈210,000'], '--c1');
-  if (now > 33) label(small ? 10.6 : 11.4, .3, small ? ['replica, default', 'expired: ≈590,000'] : ['replica, 30 s detection', 'entries expired · ≈590,000'], '--c3');
+  if (machine) { if (now > 12) label(small ? 8 : 11.6, .74, ['one instance: no host', 'new machine takes minutes', '≈1,000,000 fallbacks a minute'], '--c1'); }
+  else if (now > 12) label(11.6, .56, ['one instance, 10 s restart', 'empty · ≈210,000 fallbacks'], '--c1');
+  if (now > 33) label(small ? 10.6 : 11.4, .3, ['replica, default 30 s detection', 'expired · ≈590,000 fallbacks'], '--c3');
   return svg(s, small, W, H);
 }
+const deploymentAlt = {
+  process: 'Share of requests getting a full card after the Redis process fails at time zero. About 10% get one during any outage. One instance restarts empty after 10 seconds and refills over about 12 seconds: about 210,000 fallbacks. A replica under Sentinel with 5-second detection is promoted at 6.4 seconds with most entries still live: about 120,000. With the default 30-second detection, promotion comes at 31.2 seconds, after every 30-second entry has expired, so it also refills from empty: about 590,000.',
+  machine: 'The same deployments when the machine fails. The single instance has no host to restart on and stays at about 10% of requests served for the minutes a replacement machine takes, about a million fallbacks a minute. The replicas, on other machines, recover as before: about 120,000 fallbacks with 5-second detection and about 590,000 with the default 30 seconds.',
+};
 const deployments = makeScene({
-  title: 'What each deployment costs when the cache is lost', duration: 8000, draw: deploymentsDraw,
-  alt: 'Share of requests getting a full card after the cache is lost at time zero. About 10% get one during any outage. One instance restarts empty after 10 seconds and refills in a few seconds: about 210,000 fallbacks. A replica under Sentinel with 5-second detection is promoted at 6.4 seconds with most entries still live: about 120,000. With the default 30-second detection, promotion comes at 31.2 seconds, after every 30-second entry has expired, so it also refills from empty: about 590,000.',
-  caption: 'Full cards served after losing the cache, with admission passing about a tenth of requests during the outage. A replica helps only if it is promoted while its 30-second entries are still alive.',
+  title: 'What each deployment costs when the cache is lost', duration: 8000, defaultVariant: 'process', draw: deploymentsDraw,
+  actions: [{ value: 'process', label: 'Process fails' }, { value: 'machine', label: 'Machine fails' }],
+  alt: deploymentAlt.process, altFor: v => deploymentAlt[v],
+  caption: 'Full cards served after losing the cache, with admission passing about a tenth of requests during the outage. A replica helps a process failure only if it is promoted while its 30-second entries are still alive; when the machine fails, any replica beats waiting for a new host.',
 });
 
 // ---------------------------------------------------------------- Figure 7: lost deletion at failover
 function failoverDraw(t, v, small) {
   const tuned = v !== 'default';
   const W = small ? 440 : 760, H = small ? 600 : 500;
-  const Src = small ? [70, 120] : [110, 120], P = small ? [220, 120] : [390, 120], R = small ? [370, 120] : [650, 120];
+  const Src = small ? [70, 120] : [110, 120], P = small ? [220, 120] : [390, 120], R = small ? [386, 120] : [650, 120];
   const A = small ? [90, 340] : [110, 340], S = small ? [270, 340] : [390, 340];
   const failed = t >= .4, promoted = t >= .56, expired = !tuned && t >= .52;
   let s = path(curve(A, S, -14)) + path(curve(S, Src, 0)) + path(curve(S, P, 0)) + path(curve(S, R, 0));
@@ -365,33 +373,38 @@ function failoverDraw(t, v, small) {
   s += ring(...R, promoted ? 'Promoted' : 'Replica', '--cache', { size: small ? 18 : 21 });
   if (failed) s += cross(...P, 14);
   s += app(...A) + server(...S);
-  const cy = small ? 186 : 186, sz = small ? 14 : 16;
+  // The primary's copy sits beside the server-to-primary path, so the DEL token never covers it.
+  const cy = 186, sz = small ? 14 : 16, pcx = P[0] + (small ? 76 : 80);
   s += chip(Src[0], cy + 20, t >= .16 ? 'r2 £22.00' : 'r1 £20.00', '--db', { size: sz });
-  if (t < .26) s += chip(P[0], cy, 'r1 £20.00', '--c0', { size: sz });
-  else if (!failed) s += text(P[0], cy + 6, 'deleted', { size: sz, colour: '--muted' });
+  if (t < .26) s += chip(pcx, cy, 'r1 £20.00', '--c0', { size: sz });
+  else if (!failed) s += text(pcx, cy + 6, 'deleted', { size: sz, colour: '--muted' });
   if (!expired) s += chip(R[0], cy, 'r1 £20.00', '--c0', { size: sz }) + text(R[0], cy + 28, 'expires 12:00:20', { size: sz - 1, colour: '--muted' });
   else s += text(R[0], cy + 6, 'r1 expired', { size: sz, colour: '--muted' });
   // Update: commit, then delete, acknowledged by the primary.
   s += travel(t, .00, .08, A, S, '--c2', { bend: -14 }) + travel(t, .08, .16, S, Src, '--c2', { bend: 0 }) + pulse(t, .16, ...Src, '--db', 30);
   s += travel(t, .18, .26, S, P, '--miss', { bend: 0, label: 'DEL' }) + travel(t, .26, .33, P, S, '--muted', { bend: 0, label: '1' });
-  // The deletion's replication never arrives.
-  if (t >= .27 && t < .4) { const p = ease(phase(t, .27, .36)); s += disc(P[0] + 40 + (R[0] - P[0] - 80) * 0.5 * p, P[1], '--miss', 6, 1 - phase(t, .34, .4)); }
+  // Replication sends the deletion only after the acknowledgement; the primary fails first.
+  if (t >= .27) {
+    const p = ease(phase(t, .27, .4)), lx = P[0] + 40 + (R[0] - P[0] - 80) * 0.45 * p;
+    if (!failed) s += disc(lx, P[1], '--miss', 7) + chip(lx, P[1] - 26, 'DEL', '--miss', { size: small ? 14 : 16 });
+    else if (t < .56) s += cross(lx, P[1], 8);
+  }
   // A later read of P7.
   s += travel(t, .60, .68, A, S, '--c0', { bend: -14 }) + travel(t, .68, .76, S, R, '--c0', { bend: 0 });
   if (tuned) s += travel(t, .76, .84, R, S, '--c0', { bend: 0, label: 'r1 £20.00' }) + travel(t, .86, .96, S, A, '--c0', { bend: -14, label: '£20.00' });
   else s += travel(t, .76, .82, R, S, '--muted', { bend: 0, label: 'nil' }) + travel(t, .82, .87, S, Src, '--c0', { bend: 0 }) + travel(t, .87, .92, Src, S, '--c0', { bend: 0, label: 'r2' }) + travel(t, .92, .98, S, A, '--c0', { bend: -14, label: '£22.00' });
   if (t >= (tuned ? .96 : .98)) s += chip(A[0], A[1] - 50, tuned ? '£20.00' : '£22.00', tuned ? '--miss' : '--cache', { size: 16 });
-  const clock = t < .4 ? '12:00:00.020' : t < .56 ? (tuned ? 'Sentinel waits 5 s' : 'Sentinel waits 30 s') : tuned ? '12:00:06.5' : '12:00:30.8';
+  const clock = t < .4 ? '12:00:00.020' : t < .56 ? (tuned ? 'Sentinel waits 5 s' : 'Sentinel waits 30 s') : tuned ? '12:00:06.4' : '12:00:31.2';
   s += text(W / 2, 36, clock, { size: 19, weight: 600 });
-  const status = t < .16 ? ['Commit revision 2 at the source'] : t < .34 ? ['The primary acknowledges the deletion'] : t < .4 ? ['The deletion has not reached the replica'] : t < .56 ? ['The primary fails'] : t < .98 ? ['The replica is promoted'] : tuned ? ['Source £22.00 · served £20.00', 'until the copy expires at 12:00:20'] : ['The old copy expired before promotion', 'the read misses and fills £22.00'];
+  const status = t < .16 ? ['Commit revision 2 at the source'] : t < .27 ? ['The primary acknowledges the deletion'] : t < .4 ? ['Only then does replication', 'send the deletion on'] : t < .56 ? ['The primary fails before', 'the deletion reaches the replica'] : t < .98 ? ['The replica is promoted'] : tuned ? ['Source £22.00 · served £20.00', 'until the copy expires at 12:00:20'] : ['The old copy expired before promotion', 'the read misses and fills £22.00'];
   status.forEach((l, i) => { s += text(W / 2, (small ? 520 : 452) + i * 26, l, { size: small ? 18 : 20 }); });
   return svg(s, small, W, H);
 }
 const failover = makeScene({
   title: 'A deletion lost at failover', duration: 15000, defaultVariant: 'tuned', draw: failoverDraw,
-  actions: [{ value: 'tuned', label: 'Promoted after 6.5 s' }, { value: 'default', label: 'Promoted after 31 s' }],
-  alt: 'P7 revision 2 at £22.00 commits in PostgreSQL. The primary acknowledges deletion of the revision 1 card, then fails before the deletion reaches the replica. Promoted 6.5 seconds later, the replica still holds the £20.00 card, which expires at 12:00:20, and a read returns £20.00.',
-  altFor: v => v === 'default' ? 'The same lost deletion, but with Sentinel’s default 30-second detection the replica is promoted at 12:00:30.8. The revision 1 card expired at 12:00:20, so the read misses, fills revision 2 and returns £22.00.' : 'P7 revision 2 at £22.00 commits in PostgreSQL. The primary acknowledges deletion of the revision 1 card, then fails before the deletion reaches the replica. Promoted 6.5 seconds later, the replica still holds the £20.00 card, which expires at 12:00:20, and a read returns £20.00.',
+  actions: [{ value: 'tuned', label: 'Promoted after 6.4 s' }, { value: 'default', label: 'Promoted after 31.2 s' }],
+  alt: 'P7 revision 2 at £22.00 commits in PostgreSQL. The primary acknowledges deletion of the revision 1 card, then fails before replication sends the deletion on to the replica. Promoted 6.4 seconds later, the replica still holds the £20.00 card, which expires at 12:00:20, and a read returns £20.00.',
+  altFor: v => v === 'default' ? 'The same lost deletion, but with Sentinel’s default 30-second detection the replica is promoted at 12:00:31.2. The revision 1 card expired at 12:00:20, so the read misses, fills revision 2 and returns £22.00.' : 'P7 revision 2 at £22.00 commits in PostgreSQL. The primary acknowledges deletion of the revision 1 card, then fails before replication sends the deletion on to the replica. Promoted 6.4 seconds later, the replica still holds the £20.00 card, which expires at 12:00:20, and a read returns £20.00.',
   caption: 'Asynchronous replication can lose a deletion the primary acknowledged. The old card returns only if promotion comes before it expires; its saved time, not the freshness promise, sets how long.',
 });
 
@@ -458,42 +471,49 @@ function rolloutDraw(t, v, small) {
     if (p >= 1) {
       const total = v1 + v2, over = total > 2000;
       const label = `${fmt(v1)} + ${fmt(v2)} ≈ ${fmt(Math.round(total / 10) * 10)}`;
-      s += text(total > 8000 ? x(total) : x(total) + 10, total > 8000 ? y - 22 : y + 6, label, { size: 17, weight: 600, colour: over ? '--miss' : '--cache', anchor: total > 8000 ? 'end' : 'start' });
+      // Sums under the allowance sit right of its line, so the label never crosses it.
+      s += text(total > 8000 ? x(total) : Math.max(x(total), x(2000)) + 10, total > 8000 ? y - 22 : y + 6, label, { size: 17, weight: 600, colour: over ? '--miss' : '--cache', anchor: total > 8000 ? 'end' : 'start' });
     }
   });
   const yTop = small ? 62 : 64, yBot = small ? 390 : 300;
   STEPS.forEach((_, i) => { s = path(`M${x(2000)} ${rowY(i) - 18}V${rowY(i) + 18}`, { colour: '--miss', width: 1.6, dash: '4 4' }) + s; });
   s += path(`M${x(2000)} ${yTop + 12}V${yTop + 22}M${x(2000)} ${yBot - 10}V${yBot}`, { colour: '--miss', width: 1.6 });
-  s += text(x(2000) + 6, yTop + 6, 'allowance 2,000', { size: 16, colour: '--muted', anchor: 'start' });
+  // On the phone the row titles sit above the bars, so the allowance label goes at the foot.
+  s += small ? text(x(2000) + 6, yBot - 4, 'allowance 2,000', { size: 16, colour: '--muted', anchor: 'start' })
+    : text(x(2000) + 6, yTop + 6, 'allowance 2,000', { size: 16, colour: '--muted', anchor: 'start' });
   s += axis(X0, X1, yBot + 20, [0, 2000, 5000, 10000], x, n => fmt(n), { size: 15 });
   return svg(s, small, W, H);
 }
 const rollout = makeScene({
   title: 'The first second of a cold namespace', duration: 6000, draw: rolloutDraw,
   alt: 'Worst-case fills in the first second of moving traffic to a cold v2 namespace. 1%: 1,188 v1 fills plus 200 v2 fills, about 1,390, under the 2,000 allowance. 10%: 1,080 plus 2,000, about 3,080. 50%: 600 plus 10,000, about 10,600.',
-  caption: 'Worst-case fills a second when a share of 20,000 requests moves to an empty namespace, assuming no fill is shared. Only the 1% step fits the 2,000 allowance.',
+  caption: 'A bound for sizing the first step: fills a second when a share of 20,000 requests moves to an empty namespace, if no fill is shared and every v2 request misses. Only the 1% step fits the 2,000 allowance.',
 });
 
 // ---------------------------------------------------------------- Figure 10: ramp
-// Fluid model in evidence/operating-caches/ramp.py: total card fills a second (v1 + v2) per second.
-const RAMP = [1308,1285,1277,1272,1268,1265,1263,1260,1259,1257,1256,1254,1253,1252,1251,1250,1249,1248,1247,1247,1246,1245,1245,1244,1243,1243,1242,1242,1241,1241,1256,1255,1254,1254,1253,1252,1252,1251,1251,1250,1250,1250,1249,1249,1249,1248,1248,1248,1247,1247,1247,1247,1246,1246,1246,1246,1245,1245,1245,1245,1507,1498,1489,1481,1475,1469,1463,1459,1454,1450,1446,1442,1439,1436,1433,1430,1427,1424,1422,1419,1417,1414,1412,1410,1408,1406,1404,1402,1400,1398,1411,1417,1421,1423,1424,1424,1425,1424,1424,1424,1423,1423,1422,1422,1421,1420,1420,1419,1418,1417,1417,1416,1415,1414,1414,1413,1412,1412,1411,1410,2940,2691,2534,2418,2326,1651,1612,1591,1576,1565,1556,1549,1543,1537,1533,1529,1525,1521,1518,1515,1512,1510,1507,1505,1503,1501,1499,1497,1495,1493,1505,1509,1509,1507,1505,1533,1558,1568,1572,1574,1575,1575,1574,1573,1572,1570,1569,1567,1565,1563,1562,1560,1558,1556,1554,1553,1551,1549,1547,1546,1548,1543,1538,1533,1528,1947,1921,1905,1891,1880,1869,1859,1850,1841,1833,1825,1817,1810,1803,1796,1790,1783,1777,1771,1765,1760,1754,1749,1744,1739,1740,1736,1730,1725,1720,1738,1756,1765,1770,1773,1775,1777,1777,1778,1777,1777,1776,1775,1774,1773,1771,1770,1768,1766,1764,1762,1760,1758,1756,1754,1759,1758,1756,1754,1753,1985,1972,1962,1953,1945,1938,1930,1924,1917,1911,1905,1899,1893,1888,1882,1877,1872,1867,1862,1857,1852,1848,1843,1839,1835,1836,1835,1831,1828,1825,1839,1854,1863,1869,1874,1877,1879,1880,1881,1881,1880,1880,1878,1877,1875,1874,1872,1869,1867,1865,1862,1860,1857,1855,1852,1855,1856,1854,1852,1850,1834,1710,1624,1556,1500,1452,1409,1372,1339,1308,1281,1255,1231,1209,1189,1170,1152,1135,1119,1103,1089,1075,1062,1049,1037,1031,1024,1015,1006,998,1069,1150,1194,1222,1239,1250,1256,1258,1258,1256,1252,1247,1241,1234,1226,1218,1209,1200,1190,1181,1171,1162,1152,1142,1132,1128,1123,1114,1106,1099];
-const RAMP_STEPS = [[0, '1%'], [60, '5%'], [120, '50%'], [125, '10%'], [185, '25%'], [245, '45%'], [305, '100%']];
+// Fluid model in evidence/operating-caches/ramp.py: total card fills demanded a second (v1 + v2),
+// before admission, one value per second. After the stop the rollout returns to its last good
+// step (5%), as the change record requires.
+const RAMP = [1308,1285,1277,1272,1268,1265,1263,1260,1259,1257,1256,1254,1253,1252,1251,1250,1249,1248,1247,1247,1246,1245,1245,1244,1243,1243,1242,1242,1241,1241,1256,1255,1254,1254,1253,1252,1252,1251,1251,1250,1250,1250,1249,1249,1249,1248,1248,1248,1247,1247,1247,1247,1246,1246,1246,1246,1245,1245,1245,1245,1507,1498,1489,1481,1475,1469,1463,1459,1454,1450,1446,1442,1439,1436,1433,1430,1427,1424,1422,1419,1417,1414,1412,1410,1408,1406,1404,1402,1400,1398,1411,1417,1421,1423,1424,1424,1425,1424,1424,1424,1423,1423,1422,1422,1421,1420,1420,1419,1418,1417,1417,1416,1415,1414,1414,1413,1412,1412,1411,1410,2940,2691,2534,2418,2326,1564,1514,1486,1467,1453,1443,1434,1427,1421,1416,1412,1408,1405,1402,1399,1397,1395,1393,1391,1390,1388,1387,1386,1385,1384,1374,1355,1342,1333,1326,1363,1400,1416,1425,1431,1435,1438,1439,1440,1440,1440,1440,1439,1438,1437,1436,1435,1434,1433,1432,1431,1429,1428,1427,1426,1426,1415,1404,1395,1387,1588,1588,1588,1588,1587,1585,1584,1582,1581,1579,1577,1576,1574,1572,1570,1568,1566,1564,1562,1560,1558,1556,1554,1552,1550,1552,1547,1541,1535,1530,1533,1539,1543,1546,1548,1549,1550,1551,1552,1552,1552,1553,1553,1553,1553,1553,1553,1553,1552,1552,1552,1551,1551,1551,1550,1555,1553,1549,1547,1544,1945,1920,1903,1890,1877,1866,1856,1847,1838,1830,1822,1815,1808,1802,1795,1789,1783,1778,1772,1767,1762,1757,1752,1748,1743,1744,1739,1734,1728,1723,1736,1750,1759,1765,1769,1771,1773,1774,1775,1775,1775,1775,1774,1773,1773,1772,1770,1769,1768,1767,1765,1764,1762,1760,1759,1762,1761,1758,1756,1754,1985,1968,1958,1949,1941,1934,1927,1921,1914,1908,1903,1897,1892,1887,1882,1877,1873,1868,1864,1859,1855,1851,1847,1843,1839,1840,1838,1833,1829,1825,1837,1851,1860,1866,1871,1874,1876,1878,1878,1879,1879,1878,1877,1876,1875,1874,1872,1871,1869,1867,1865,1863,1861,1858,1856,1858,1858,1855,1852,1850,1834,1707,1621,1553,1497,1449,1407,1370,1336,1306,1279,1254,1230,1209,1189,1170,1152,1136,1120,1105,1091,1078,1065,1053,1041,1034,1027,1016,1006,997,1068,1148,1192,1219,1237,1248,1254,1256,1256,1254,1251,1246,1240,1233,1226,1218,1209,1201,1192,1183,1174,1164,1155,1146,1136,1131,1125,1116,1107,1098,1106,1126,1143,1157,1169,1178,1185,1190,1194,1197,1199,1200,1200,1200,1198,1197,1194,1191,1188,1184,1180,1176,1171,1166,1161,1159,1158,1151,1145,1140];
+const RAMP_STEPS = [[0, '1%'], [60, '5%'], [120, '50%'], [125, '5%'], [185, '10%'], [245, '25%'], [305, '45%'], [365, '100%']];
+const RAMP_END = 455;
 function rampDraw(t, v, small) {
-  const W = small ? 440 : 760, H = small ? 440 : 420;
-  const X0 = small ? 56 : 80, X1 = small ? 420 : 730, Y0 = small ? 360 : 350, Y1 = small ? 104 : 96;
-  const x = sec => X0 + (X1 - X0) * sec / 365, y = n => Y0 - (Y0 - Y1) * n / 3000;
-  const now = t * 365;
+  const W = small ? 440 : 760, H = small ? 480 : 440;
+  const X0 = small ? 56 : 80, X1 = small ? 420 : 730, Y0 = small ? 380 : 350, Y1 = small ? 124 : 96;
+  const x = sec => X0 + (X1 - X0) * sec / RAMP_END, y = n => Y0 - (Y0 - Y1) * n / 3000;
+  const now = t * RAMP_END;
   let s = '';
   for (const n of [1000, 2000, 3000]) { s += path(`M${X0} ${y(n)}H${X1}`, { colour: '--line', width: 1 }); s += text(X0 - 8, y(n) + 6, fmt(n), { size: 15, colour: '--muted', anchor: 'end' }); }
   s += text(X0 - 8, Y0 + 6, '0', { size: 15, colour: '--muted', anchor: 'end' });
   s += path(`M${X0} ${y(2000)}H${X1}`, { colour: '--miss', width: 1.4, dash: '6 5' });
   s += text(X1, y(2000) - 8, 'allowance', { size: 15, colour: '--muted', anchor: 'end' });
-  s += text(small ? 16 : X0 - 60, small ? 28 : 26, 'Card fills a second, v1 and v2 together', { size: 17, colour: '--muted', anchor: 'start' });
+  s += text(small ? 16 : X0 - 60, 26, small ? 'Card fills demanded a second,' : 'Card fills demanded a second, v1 and v2 together, before admission', { size: 17, colour: '--muted', anchor: 'start' });
+  if (small) s += text(16, 48, 'v1 and v2 together, before admission', { size: 17, colour: '--muted', anchor: 'start' });
   RAMP_STEPS.forEach(([at, label], i) => {
     if (at > now) return;
-    const end = RAMP_STEPS[i + 1]?.[0] ?? 365;
+    const end = RAMP_STEPS[i + 1]?.[0] ?? RAMP_END, stop = at === 120;
     if (at > 0) s += path(`M${x(at)} ${Y1 - 4}V${Y0}`, { colour: '--muted', width: 1, dash: '2 5' });
-    s += text(label === '50%' ? x(at) - 2 : x((at + end) / 2), label === '50%' ? Y1 - 36 : Y1 - 14, label, { size: small ? 14 : 16, weight: 600, colour: label === '50%' ? '--miss' : '--ink', anchor: label === '50%' ? 'end' : 'middle' });
+    s += text(stop ? x(at) - 2 : x((at + end) / 2), stop ? Y1 - 36 : Y1 - 14, label, { size: small ? 13 : 16, weight: 600, colour: stop ? '--miss' : '--ink', anchor: stop ? 'end' : 'middle' });
   });
   const upto = Math.min(RAMP.length, Math.floor(now));
   let d = '';
@@ -505,14 +525,21 @@ function rampDraw(t, v, small) {
     s += `<path d="${over}" fill="var(--miss)" opacity=".3"/>`;
   }
   s += path(d, { colour: '--cache', width: 2.4 });
-  if (now > 128) s += text(x(130), y(2750), small ? 'too large: stop' : 'step too large: refused fills, stop, back to 10%', { size: 16, anchor: 'start' });
-  s += axis(X0, X1, Y0, [0, 60, 120, 180, 240, 300, 360], x, sec => `${sec / 60} min`, { size: 15 });
+  if (now > 128) s += text(x(130), y(2750), small ? 'too large: stop,' : 'step too large: refused fills, stop,', { size: small ? 14 : 16, anchor: 'start' })
+    + text(x(130), y(2750) + 20, small ? 'back to 5%' : 'back to the last good step, 5%', { size: small ? 14 : 16, anchor: 'start' });
+  // Why the middle costs most, and the echo 30 s after the last step.
+  if (now > 300) s += text(x(small ? 245 : 250), y(1300), small ? 'split: each card' : 'split traffic: each card', { size: small ? 13 : 15, colour: '--muted', anchor: 'start' })
+    + text(x(small ? 245 : 250), y(1300) + 18, small ? 'filled in both' : 'is filled in both namespaces', { size: small ? 13 : 15, colour: '--muted', anchor: 'start' });
+  if (now > 400) s += text(X1, y(650), small ? 'echo after 30 s' : 'copies saved together', { size: small ? 13 : 15, colour: '--muted', anchor: 'end' })
+    + (small ? '' : text(X1, y(650) + 18, 'expire together, 30 s on', { size: 15, colour: '--muted', anchor: 'end' }));
+  s += axis(X0, X1, Y0, [0, 60, 120, 180, 240, 300, 360, 420], x, sec => `${sec / 60}`, { size: 15 });
+  s += text(X1, Y0 + 52, 'minutes', { size: 15, colour: '--muted', anchor: 'end' });
   return svg(s, small, W, H);
 }
 const ramp = makeScene({
-  title: 'Ramping traffic to the new namespace', duration: 9000, draw: rampDraw,
-  alt: 'Modelled card fills a second during a rollout. At 1% and 5% on v2, fills stay near 1,250 to 1,500. A jump to 50% asks for about 2,940 in the first second, above the 2,000 allowance, so the rollout stops and returns to 10%. Steps to 25%, 45% and 100% each peak just under 2,000 and settle, and fills fall to about 1,100 once all traffic is on v2.',
-  caption: 'A modelled rollout, with one fill per missing card. A step is taken only after fills settle; the jump from 5% to 50% overshoots, trips the stop condition and is reversed.',
+  title: 'Ramping traffic to the new namespace', duration: 10000, draw: rampDraw,
+  alt: 'Modelled card fills demanded a second during a rollout, before admission. At 1% and 5% on v2, fills stay near 1,250 to 1,500. A jump to 50% asks for about 2,940 in the first second, above the 2,000 allowance, so the rollout stops and returns to its last good step, 5%. Steps to 10%, 25% and 45% follow a minute apart; with traffic split, fills settle near 1,750 to 1,850, because each card is filled in both namespaces. At 100% fills drop below 1,000, then echo 30 seconds later as copies saved together expire together, and settle near 1,150.',
+  caption: 'A modelled rollout, counting one fill per missing card before admission. A step is taken only after fills settle under 1,900; the jump from 5% to 50% overshoots, trips the stop condition and returns to 5%. Split traffic costs most, because each card needs a copy in both namespaces.',
 });
 
 export const scenes = { outcomes, lookup, sale, validity, deployments, failover, cluster, rollout, ramp };
