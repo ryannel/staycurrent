@@ -205,3 +205,175 @@ answers or sketches disagree with it, the tree wins.
 - Question 7: now ends or reads “(a card fill spends about 17 ms of database time, so the allowance is about 34 database-seconds a second)”
 - Question 8: its last sentence (a source timeout cached as `not-found`) is removed; Cache keys owns that prediction.
 - Question 9: now ends or reads “At 20,000 card requests a second and a 94% hit ratio with 20 ms fills (about 17 ms of database time each), compare”
+
+## Intended answers (30 November)
+
+Written against the final wording in the tree (`freshness` node), which wins over the
+question text above (questions 7, 8 and 9 differ). These notes are for the writer and
+the teach-back marker, not for publication. IDs are entries in
+[`dossier/freshness.md`](../dossier/freshness.md); D and F entries are in the shared
+dossier. "Computed here" marks arithmetic checked for these notes and not already in a
+dossier.
+
+1. **Choose and defend.** *Answer contains:* once the page is rendered, the source can
+   change while it travels and while the buyer looks at it. Even an uncached read has an
+   age at display, and only a decision made against the source at the moment of
+   decision can bind the price. Three promises: the public card shows a price observed
+   at the source no more than 30 s before it was served (bounded staleness: an
+   `observed_at` in the envelope checked at insertion, copy and return, with
+   commit-then-delete making the usual delay far shorter). The merchant, after a save
+   returns revision 2, sees revision 2 or later, or an explicit "not yet available"
+   (read-your-writes: a minimum-revision check with an authoritative fallback).
+   Checkout charges the price current when the order commits, read inside its own
+   transaction with the stock checks, and shows any difference before taking payment.
+   Sources: FD1, FD2, FD9, Terry et al. row, the example record's checkout rule.
+
+2. **Estimate.** *Answer contains:* 5 s lag + 0.06 s fill + 30 s in Redis + 10 s in a
+   local copy with its own TTL ≈ 45 s, against a 30 s limit. Inheriting Redis's remaining
+   lifetime cuts it to about 35 s. Unbounded extenders: a fill that stalls before
+   publishing, lag beyond 5 s (a disconnected standby still answers), `EXPIRE` renewal
+   or refresh without a new read, serving stale on error, clock steps. Carry
+   `observed_at` (or a source position) in the envelope. For a replica, take read start
+   minus an enforced lag bound, `pg_last_xact_replay_timestamp()`, or an LSN, never
+   `now()` on the replica. Check it at insertion (refuse over-age fills; Redis TTL =
+   min(30, 30 − age)), at the copy into the local layer (local TTL = min(10, 30 − age)),
+   and at return. Yes, GBP 22.00 then GBP 20.00 is possible: copies on different
+   `Server` instances (or replicas) were filled at different times, and the next request
+   can go to an older one. TTLs bound age, not order. Monotonic reads need a session
+   token (for example the highest revision seen) checked like a minimum revision, sticky
+   routing, or no local layer. Sources: FM2, FD2, FD3, FD13, Terry et al. row.
+
+3. **Predict.** *Answer contains:* in the 40 ms between delete and commit, about ten
+   requests arrive at 250 a second. The first misses, reads committed revision 1 (READ
+   COMMITTED cannot see the uncommitted change) and publishes it about 20 ms later with
+   a full 30 s TTL. After the commit everything hits. So the cache holds GBP 20.00,
+   revision 1, for about 30 s from that fill (observed 50 of 50 trials, about 29.7 s
+   left at 0.3 s). Commit then delete: the next miss reads revision 2 (0 of 50 stale).
+   What remains: the process can stop or the `DEL` can fail between commit and delete,
+   leaving the old entry for the rest of its TTL. And a fill that read revision 1 before
+   the commit can publish after the delete (the four-step interleaving), installing it
+   with a new 30 s TTL. Sources: FD6, FM1, FF1, FF2, FF3.
+
+4. **Write.** *Answer contains:* one transaction that updates the product (price 2200,
+   revision 2) and inserts an outbox row naming the shop, product, revision and every
+   affected key (the card and the dependent list keys), then commits. A consumer batch
+   selects undone rows (`FOR UPDATE SKIP LOCKED`, oldest first, bounded batch), sends
+   `DEL` for their keys with a bounded timeout, marks the rows done only after the
+   deletes succeed, commits, and leaves failures for a later retry with backoff. The
+   delete can run twice: a crash after `DEL` and before the mark redelivers the row.
+   That is harmless, because a delete only removes a copy. The worst outcome is one
+   extra miss that refills from the source, which already holds revision 2 or later. A
+   consumer that `SET`s cards needs per-key ordering and an atomic version comparison
+   in the store, or a repeated or reordered record installs an older card (and it still
+   races with late fills). A nightly import by plain SQL writes no outbox rows, so the
+   cache keeps old prices for each entry's remaining TTL (up to 30 s here, and
+   indefinitely for any entry without one). A consumer of the database's change log
+   (logical decoding, Debezium) sees every committed change, whoever wrote it, but must
+   map rows to cache keys itself. It holds WAL in a replication slot if it stops, and it
+   still delivers at least once. Alternatively, a trigger can write outbox rows for every
+   writer. Sources: FD5, FD8, FF2, FF8, FF10, FT6, AWS and Debezium rows.
+
+5. **Diagnose.** *Answer contains:* `TTL` rounds to the nearest second, so 18 at
+   10:00:20 means 17.5–18.5 s left on a 30 s entry. It was written about
+   10:00:07.5–10:00:08.5, some 7.5 s after the successful `DEL`. Sequence one: a late
+   fill that read revision 1 before the commit (from the primary or the replica),
+   stalled, and published about 8 s later. Sequence two: a miss after the delete read a
+   replica that had not replayed the commit, which needs lag of at least about 7.5 s.
+   At P7's 250 requests a second, sequence two also needs the key to have been empty
+   near 10:00:08 (a repeated delete or an eviction then). An earlier lagging refill
+   would show a lower `TTL`. To decide: the fill log (source host, read start and end,
+   revision and `observed_at` or replay LSN, publish time and result) and the
+   invalidation log (key, revision, attempt, reply), joined with `PTTL`. On the database
+   side, the standby's `pg_last_wal_replay_lsn()` against the commit LSN, if it was
+   recorded at fill time. `replay_lag` read now describes recent WAL already replayed. It
+   is not a history, it reverts to NULL when idle, and it read 2 ms while a standby was
+   5 s behind. Only evidence recorded at fill time settles it. Sources: FT1, FT2, FT5,
+   FM5, FM9, FF3, FF4.
+
+6. **Predict.** *Answer contains:* 1, the request reads revision 1 and pauses. 2,
+   revision 2 commits. 3, the script `SET`s the GBP 22.00 card (TTL 30 s). 4, the paused
+   request `SET`s GBP 20.00 with `EX 30`, replacing it. End state: revision 1 with a
+   fresh 30 s TTL from step 4. If either `SET` omitted the expiry, the entry would have
+   none. Lua made the script's own commands atomic inside Redis. The race is between a
+   source read in one process and an unconditional write in another, which no single
+   command joins, and the writer's `SET` is the less safe choice because a repeated or
+   reordered update can install an older value, where a delete is idempotent. Families
+   of fix: conditional publication (a fill token revoked by the delete, or a remembered
+   revision maximum), which assumes the store keeps that state through eviction,
+   restart and failover, that every invalidation reaches it, and that revisions follow
+   commit order. A match proves non-revocation, not currency. Or a revision selected from
+   the authoritative source on every read and placed in the key, which assumes a source
+   read per request and a payload read in the same snapshot as its revision. Sources:
+   FD5, FD7, FD12, FF5, FF6, the Lua and `MULTI` misconception.
+
+7. **Estimate, choose and defend.** *Answer contains:* card only: no extra list work,
+   but the list keeps showing P7 under GBP 21.00 until its own expiry. Known affected
+   keys: precise, and needs a dependency map every writer uses. If, say, 20 variants
+   depend on P7's price band, the cost is 2 × 20 × 0.15 s = 6 database-seconds a second,
+   about 18% of 34. Every north list on each change: 2 × 300 = 600 recomputations a
+   second, 600 × 0.15 s = 90 database-seconds a second. That is about 2.6 times the
+   34-second allowance and twice the roughly 42.5 at which the primary missed checkout's
+   objective (2,500 × 17 ms), before stampede duplicates. Every variant is recomputed
+   every half second, so its hit ratio approaches no cache. Expire under a declared 30 s
+   allowance: 300 × 0.15 / 30 = 1.5 database-seconds a second (4.4%), with membership
+   wrong for up to the allowance plus fill age. Choice: commit-then-delete of the card
+   through the outbox, and lists that expire under a declared membership allowance,
+   optionally plus deletion of the few known hot list keys such as the home-page one.
+   Never broad invalidation at this change rate. Sources: FM3 (its "2.25 times" used the
+   old 40-second allowance; the ratios against 34 are computed here), FD10, FF7.
+
+8. **Predict.** *Answer contains:* P99: the `not-found` was cached at t = 0 for 5 s.
+   If creation is treated as a change and deletes the key after commit, it ends at that
+   delete. A not-found fill that read before the creation can still publish afterwards,
+   for a fresh 5 s. If the create path deletes nothing ("there was nothing to
+   invalidate"), it lasts the remaining 4 s. Add: creation goes through the same outbox
+   for the card key and any lists P99 enters. P7 deleted with a fill in flight: the
+   post-commit delete removes the card, then the fill publishes the deleted product with
+   a fresh 30 s TTL (the late-fill race), and lists still include P7 until invalidated
+   or expired. Add: the deletion invalidates dependent lists too, and conditional
+   publication or an over-age refusal bounds the late fill; checkout reads the source
+   and refuses the sale whatever the card shows. Revocation: no product byte changed, so
+   no content invalidation fires, and a cached wholesale answer keeps being served for
+   up to 30 s if the hit path trusts it. Add: a current access check on every request,
+   hits included, or invalidation keyed by the principal or policy on revocation.
+   Sources: FD11, FM10, FF11, FF12, FF3.
+
+9. **Choose and defend.** *Answer contains:* plain cache-aside: 1,200 fills × 17 ms ≈
+   20.4 database-seconds a second. Revision lookup: 20,000 × 1 ms = 20 database-seconds
+   a second, plus fills. If entries keep the 30 s TTL, those fills stay near 1,200 a
+   second (about 40.4 in total). If revision-keyed entries can live longer, fills fall
+   to edits and evictions (about 20 in total). Per request, the lookup costs 1 ms
+   against 6% × 17 ms ≈ 1.02 ms of avoided fill: break-even at best. It also puts the
+   primary on every hit's path (20,000 queries a second against 3,600 for fills), adds a
+   round trip, and makes card reads fail when the primary does. It does not pay for the
+   card. For the list, 400 × 1 ms = 0.4 database-seconds a second guards 150 ms
+   recomputations, so the check is cheap relative to what it protects. It pays when the
+   list's revision changes rarely. That revision must cover everything that can change
+   membership, order or the displayed fields of listed products (entering, leaving,
+   reordering, creation, deletion). The simplest correct choice is a north-wide
+   catalogue counter, which changes about 2 times a second. The home-page variant then
+   keeps about 1 − 2/400 ≈ 99.5%, a variant requested 4 times a second about 50%, and
+   all 300 variants together recompute like broad invalidation (about 90
+   database-seconds a second). A narrower revision needs dependency tracking. The three
+   queries must read one snapshot (one statement, or a REPEATABLE READ transaction)
+   that includes the revision, and every row they read must bump that revision when it
+   changes. Under READ COMMITTED a fill can mix revision 1's price with revision 2's
+   name. Sources: FD12, FM4 (its 24 database-seconds used the old 20 ms reading; the
+   17 ms figures are computed here), FD4, FT4, FD10.
+
+10. **Write.** *Answer contains:* the handler takes the minimum revision from the save
+    response (carried in the session or redirect) and the request deadline. It does a
+    cache `GET` bounded by min(10 ms, remaining time), and accepts the card only if it
+    classifies as a product for this context with `revision >= 2`. Otherwise (miss,
+    unusable, lower revision or cache error) it reads the primary with the remaining
+    budget less a small reserve, and returns that row if its revision is at least 2.
+    Otherwise (timeout, error, or a lower revision) it returns an explicit "saved; not
+    yet visible, retry" error, never revision 1. The cache fill is optional. With a
+    replica fallback, the row's revision must still be checked, and the wait must be
+    bounded: compare `pg_last_wal_replay_lsn()` with the commit LSN captured after
+    commit, or use `WAIT FOR LSN … WITH (TIMEOUT …)` on PostgreSQL 19, within the
+    budget. Fall back to the primary or fail; a position captured inside the transaction
+    is too early. Checkout does not use it, because "at least revision 2" means no
+    older than the merchant's own write, not current. Checkout needs the authoritative
+    state inside its transaction with the stock checks, whoever wrote last. Sources:
+    FD9, FM5, FM6, FM7, FT2, the minimum-revision misconception.

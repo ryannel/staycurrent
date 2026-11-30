@@ -165,3 +165,175 @@ answers or sketches disagree with it, the tree wins.
 
 - Question 1: now ends or reads “returns about 25,180 ms”
 - Question 9: now ends or reads “Assume, as Freshness and invalidation does, that a single-row revision lookup costs about 1 ms of database time, against about 17 ms for a card fill.”
+
+## Intended answers (30 November)
+
+Written against the final wording in the tree (`versioned-fills` node), which wins over
+the question text above (questions 1 and 9 differ). These notes are for the writer and
+the teach-back marker, not for publication. IDs are entries in
+[`dossier/versioned-fills.md`](../dossier/versioned-fills.md); F entries are in
+`dossier/freshness.md`, and D and M entries in the shared dossier. "Computed here" marks
+arithmetic checked for these notes and not already in a dossier.
+
+1. **Diagnose.** *Answer contains:* a late fill (stale set). Server A read revision 1
+   before the 12:00:00.120 commit; fills read the primary, so its read began at least
+   60 ms before its write, a slow but possible fill. The worker's `DEL` at .140 removed
+   the entry then present and left no trace. A's unconditional `SET … EX 30` at .180
+   installed revision 1 with a new TTL: 30,000 − 4,820 = 25,180 ms left at 12:00:05,
+   which matches `PTTL`. The delete succeeded at its own moment. Each Redis command is
+   atomic, but A's source read and its later write are two operations in different
+   places, and nothing in the store recorded that the value had been invalidated. If
+   nothing else changes, GBP 20.00 is served until 12:00:30.180. By then its source
+   observation is more than 30 s old. Confirm with A's fill log (read start) and the
+   `MONITOR` order (a `SET` after the `DEL`). Sources: VF1, VT2, VD1, F: FF3.
+
+2. **Write.** *Answer contains:* reserve on the card key itself:
+   `SET product:v1:north:P7:en-GB:GBP loading:<token> NX PX <a few times the fill p99>`,
+   with a fresh random token of about 20 bytes. `OK` means read the source. `nil` means
+   someone else is loading or a card is present. Readers treat `loading:` as a miss.
+   Publish with a script:
+   `if redis.call('GET', KEYS[1]) == 'loading:' .. ARGV[1] then redis.call('SET',
+   KEYS[1], ARGV[2], 'PX', ARGV[3]) return 1 end return 0`, passing the key in `KEYS`,
+   the token, the card envelope and 30000. On Redis 8.4+ or Valkey 8.1+:
+   `SET key <card> IFEQ loading:<token> PX 30000`. The invalidation deletes the key
+   whatever state it holds. A timed-out publish has an unknown outcome. A may retry the
+   same conditional publish within its budget (after a success it finds the card and
+   returns 0), read the key and compare, or give up and let the next miss fill. It
+   answers its own caller from its result within the age allowance, and records
+   "publish outcome unknown". After `NOSCRIPT` it reloads the same script. Never a plain
+   `SET`: the timeout may hide a revocation, and an unconditional write after one is
+   exactly the stale set the protocol exists to stop. It could also overwrite a newer
+   card filled after a later invalidation. Sources: VD3, VD5, VD6, VM4, VT1, VT5, VT6.
+
+3. **Predict.** *Answer contains:* the invalidation for revision 2 sets the remembered
+   value to 2. The delayed one for revision 1 leaves it at 2, because the update must be
+   an atomic maximum, never an overwrite. After expiry it is missing. Under "missing
+   means revision 0", A's revision 1 fill is accepted (1 > 0), restoring GBP 20.00 for
+   30 s (observed: accepted). Under "missing means unknown" it is refused (observed:
+   −1), and A may still answer its own caller within the allowance. The design holds
+   only if the metadata outlives the longest gap between any fill's source read and its
+   publication (fill p99 plus timeouts plus pauses). It must not be an eviction
+   candidate in that window (under `allkeys-*` it is), and it is lost on an empty
+   restart, so "missing means unknown" must hold. The number must come from the
+   database's commit order (row revision, commit sequence or commit timestamp), because
+   the comparison means "newer source state" only on that order. A server clock can be
+   ahead of the commit order, in which case markers block current fills until they
+   expire (Uber's CacheFront saw more misses). Or it can be behind, in which case an old
+   fill wins. Clocks on different servers are not comparable either. Sources: VD2, VD4,
+   VD8, VF7, VF8, V-E4, V-E5.
+
+4. **Estimate.** *Answer contains:* no fill can publish, so the hit ratio stays at 0 for
+   as long as the metadata is missing, not just for the usual cold-start seconds. Every
+   one of the 20,000 card requests a second wants a source read: ten times the 2,000
+   allowance and eight times the 2,500 the primary sustained. Admission (Handling cache
+   misses) admits about 2,000 and refuses about 18,000 a second. Safe routes: restore
+   knowledge from the source. A fill whose read started after the loss (detected by a
+   changed `run_id`) may seed the metadata with an atomic maximum of its own revision,
+   because no invalidation it could have missed predates its read. Or switch to
+   reservation-based publication for attempts started after the loss. Attempts that
+   started before the loss stay refused. The delayed candidate's own revision cannot
+   seed it: the lost metadata may have held a newer revision this candidate never saw,
+   so seeding with it turns "missing means unknown" back into "missing means whatever
+   arrives first", which accepts exactly the stale fill. With fill tokens, the same
+   restart is safe and recovers like any cold cache (top 5,000 cards in about 2.5 s at
+   the allowance). Sources: VM3, VD4, VT4, M3, M13.
+
+5. **Predict.** *Answer contains:* the promoted replica holds `loading:<tokenA>`
+   (replicated) but never received the revoking `DEL`. A's publish matches and
+   installs revision 1 with a fresh 30 s TTL (observed: publish 1, revision 1 cached).
+   GBP 20.00 is served for 30 s or until a later invalidation. A longer reservation only
+   changes liveness, and widens the window in which old state can be restored. `WAIT`
+   reports how many replicas acknowledged; it cannot stop an acknowledged write from
+   being lost when an asynchronous replica is promoted (Redis's replication page says
+   so). The deployment must treat attempts and entries from before the failover as
+   void. Options: compare the server identity seen at reserve and at publish (`run_id`
+   or replication ID) and refuse on a change; flush or start a new generation on
+   promotion; or replay recent invalidations from the outbox after promotion. Operating a
+   cache owns the procedure. Sources: VF3, V-E7, VT3, VT4, VD6, the `WAIT`
+   misconception.
+
+6. **Predict.** *Answer contains:* `INCR` gave A token 1. The empty restart lost the
+   counter and the reservation, so B's `INCR` also returns 1, and B reserves
+   `loading:1`. A's late publish matches `loading:1` and installs revision 1, then B's
+   correct revision 2 publish is refused because the key now holds a card (observed).
+   GBP 20.00 is served for 30 s: an ABA failure, because the counter returned to a
+   familiar value. Distinctions: a token identifies one fill attempt, must never repeat
+   (random, about 160 bits) and is compared only for equality by the store that issued
+   it. A cache generation (epoch) counts cache-side history such as restarts, flushes or
+   failovers. A source revision numbers the product's state in the database's commit
+   order. `v1` names the value's byte format in the key. Sources: VF5, V-E8, VM4,
+   vocabulary (token, generation, ABA).
+
+7. **Choose and defend.** *Answer contains:* A takes the lease (`SET lease:… NX PX
+   200`) and reads revision 1. Revision 2 commits. The invalidation deletes only the card
+   key, so A's lease is untouched. A checks its lease (still its token, even inside a
+   script) and writes the card: revision 1 for 30 s. If the lease expires first, B can
+   take it and both read the source. The check must live in the record the invalidation
+   deletes, which is the card key's own `loading:<token>` state. Reservation uses `NX`
+   on that key, the publish is the atomic compare-and-replace, and the invalidation
+   deletes that key whatever it holds. Readers treat `loading:` as a miss. If a separate
+   record is kept, every invalidation must delete it in the same operation (and in Redis
+   Cluster, in the same slot). A lease decides who may do the source work. Losing it
+   costs duplicate reads, never a wrong answer, so it is an efficiency mechanism. The
+   publication check decides whether a value may enter the cache at all, and its
+   failure leaves an old price for a full TTL. It works because the store that issues
+   the token is the one that checks it; a random token is not a fencing token. Sources:
+   VD2, VD3, VM7, vocabulary (lease token, fencing token), D3, M2.
+
+8. **Diagnose.** *Answer contains:* split check: A reserves and reads revision 1, and
+   its `GET` sees `loading:A`. Then revision 2 commits, the key is deleted, and B
+   reserves (and may publish revision 2). A's `SET … XX` succeeds because the key
+   exists. Expected: source revision 2, cache revision 1 for 30 s, B's publish refused,
+   A's caller revision 1. Late reservation: A reads revision 1 without a reservation.
+   Revision 2 commits and the delete finds nothing (or the old card). A then reserves
+   (`NX` succeeds on the empty key) and publishes. Expected: cache revision 1 for 30 s.
+   `WATCH`: A watches the absent key and reads revision 1. Revision 2 commits and `DEL`
+   returns 0, because deleting a missing key modifies nothing. `EXEC` succeeds.
+   Expected: revision 1 with a fresh 30 s TTL (observed; with a `loading:` record
+   present, the same `DEL` returns 1 and `EXEC` returns nil). It also needs one
+   dedicated connection for the whole source read. The passing test runs one fill with
+   no invalidation between its read and its write, and in that schedule every
+   conditional write behaves like an unconditional one. The test must force the old fill
+   to arrive last, with hooks or barriers between steps. Correct protocols then show a
+   refused publish and an empty cache (or revision 2). Sources: VF2, V-E2, VD3, the
+   fill-and-read-back misconception.
+
+9. **Choose and defend.** *Answer contains:* fill tokens add no source reads in steady
+   state. They add one Redis command per miss, about 1,200 a second fleet-wide, at a
+   0.4 ms round trip, or none if a script combines "get or reserve" with the lookup.
+   Rejected publishes waste only the fills in flight when an invalidation lands. The
+   authoritative lookup adds 20,000 × 1 ms = 20 database-seconds a second. That is about
+   59% of the 34 database-seconds the 2,000-fill allowance represents (2,000 × 17 ms),
+   and 20,000 extra primary queries a second against 3,600 today. With fills still near
+   1,200 a second (30 s TTL kept), the total is about 40.4 database-seconds, close to the
+   2,500 × 17 ms ≈ 42.5 at which checkout missed its objective. Choose tokens for the
+   public card. A token establishes that the cache heard no invalidation for this key
+   between reservation and publication (non-revocation), not that the value is current:
+   a delayed invalidation or a replica read passes. The lookup establishes, per request,
+   that the served revision equals the primary's at lookup time, without depending on
+   invalidation delivery. But it costs a source read on every hit and needs revision and
+   payload from one snapshot. Checkout reads the source inside its transaction whatever
+   you choose. The merchant reading back an edit needs a minimum-revision check whose
+   fallback is an authoritative read (under tokens always). Sources: VM1, VM2 (its "tenth
+   of a fill" figures are superseded; the 1 ms and 17 ms figures are computed here),
+   VD7, F: FD9, FD12, FM4.
+
+10. **Predict.** *Answer contains:* A's reservation is not revoked, because the delete
+    is still two seconds away, so A's revision 1 publish is accepted. GBP 20.00 is
+    served from A's publish until the first delete, almost 2 s after the commit. Between
+    deliveries B reserves, reads revision 2 and publishes it. The second delete removes
+    that current card: one extra miss and one fill (about 17 ms of database time),
+    never an older value. Callers: the public card's caller (and other public readers
+    during the 2 s) gets revision 1, acceptable within its 30 s observation-age
+    allowance. The merchant needs revision 2 or later, so the minimum-revision check
+    rejects the cached revision 1 and reads the primary (revision 2), and later reads
+    B's card. A match proved non-revocation, not currency. Replica case: a reservation
+    made after the commit reads a lagging replica, gets revision 1 and publishes it. If
+    the deletes arrive after that publish, the timing is as above. If they were all
+    delivered before A reserved, nothing revokes it and GBP 20.00 lives a full 30 s,
+    with an observation age that can exceed the allowance. A B fill from the same
+    replica between deliveries would also be revision 1, and the second delete then
+    removes a stale card instead of costing a good one. The merchant is protected by the
+    same minimum-revision check. The public card needs the replica's lag bounded or
+    checked (`observed_at`, LSN). Sources: VF10, VD7, F: FD3, FD9, FF4, the
+    "accepted fill proves the card is current" misconception.

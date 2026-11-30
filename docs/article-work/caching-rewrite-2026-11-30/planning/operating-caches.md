@@ -188,3 +188,214 @@ answers or sketches disagree with it, the tree wins.
 
 - Question 1: now ends or reads “How would the same fields differ if the endpoint had failed over to the replica?”
 - Question 8: now ends or reads “Why does sharding not divide the work of one hot key, and what would you do if one key really were too hot for one instance?”
+
+## Intended answers (30 November)
+
+Written against the final wording in the tree (`operating-caches` node), which wins
+over the question text above (questions 1 and 8 differ). These notes are for the writer
+and the teach-back marker, not for publication. IDs are entries in
+[`dossier/operating-caches.md`](../dossier/operating-caches.md); K, V, F and EM entries
+are in the cache-keys, versioned-fills, freshness and cache-memory dossiers, and D, M
+and F2 in the shared dossier. "Computed here" marks arithmetic checked for these notes,
+and "checked here" a behaviour run on 30 November on a disposable Redis 7.0.15
+primary and replica; neither is in a dossier yet.
+
+**Finding for the coordinator (questions 5 and 6).** Every card and list entry has a
+30 s insertion TTL, and expiry is an absolute time that the replica honours:
+it reports a logically expired key as absent, and after promotion the key is gone
+(checked here: a 3 s key was absent on the replica 4 s after the primary was killed,
+and still absent after `REPLICAOF NO ONE`). With Sentinel's default 30 s detection
+(30.7 s observed in OM4), every entry written before the primary died has expired by
+promotion. The replica then buys no warm card entries at all. The README's "the replica
+buys a warm cache rather than shorter unavailability" and map F6 hold only with a
+detection time well under 30 s. OM4's warm read at 30.7 s cannot have used a 30 s TTL.
+The questions remain answerable; the answers below say so.
+
+1. **Diagnose (counters).** *Answer contains:* Redis found 94% of 20,000 = 18,800 keys a
+   second; 9,000 of those were unusable, so valid hits are 9,800 a second, a valid-hit
+   ratio of about 49%. Fill demand is about 20,000 − 9,800 = 10,200 a second. Strictly,
+   the source cannot be running that many if admission is refusing most: about 2,000 run
+   and the rest are refused. `keyspace_hits` counts successful lookups in the main
+   dictionary. Schema checks happen in the application, after Redis has counted the
+   hit. First: stop the release (halt or roll back the cohort whose readers and writers
+   disagree), so that readers can use what is stored again. Do not flush the cache (that
+   makes it cold) or widen admission. A 41 million fall is a counter reset, not falling
+   traffic: about the old process's whole total (some 36 minutes at 18,800 a second).
+   `run_id` has changed and `uptime_in_seconds` is below 60. Discard that interval, start
+   differences from the first post-restart sample, and expect an empty cache. After a
+   failover behind the endpoint, `run_id` also differs, but uptime stays long. `role` in
+   `INFO replication` now reads `master` with a new `master_replid`. `keyspace_hits` is
+   the promoted node's own history (small if it served no reads), so the difference is
+   again meaningless. With default detection its 30 s entries have also expired
+   (`expired_keys` jumps, `db0:keys` near empty). Sources: OD1, OD2, OT1, OF1, M3.
+
+2. **Diagnose (slow request).** *Answer contains:* first incident: the wait is before
+   the command is sent, in the client. Thousands of new connections a second is churn
+   (connections closed on timeout or cancellation, or a client per request), so lookups
+   wait for connect, handshake (about 1.5 ms per handshake in redis-py, more with TLS)
+   and a free pooled connection. `SLOWLOG` and `usec_per_call` measure execution only
+   ("not … talking with the client"), and `GET` executes in microseconds, so a quiet log
+   clears execution and nothing else. Second incident: the wait is inside Redis's single
+   command thread, queued behind `KEYS product:*` (25–41 ms observed over 50,000 keys).
+   The queued `GET`s are never logged. Fix: stop the script, use `SCAN`, and give
+   administrative tools their own name and ACL user. A 30 ms span despite the 10 ms
+   timeout: the timeout bounds a socket read after sending, not pool wait or connection
+   setup, and client retries (redis-py retries timeouts by default) multiply attempts,
+   unless the adapter bounds the whole lookup with its deadline. Raising it to 50 ms
+   removes neither cause. Each stuck call holds its connection longer, more requests
+   queue, and the 150 ms budget is spent waiting for an optional cache instead of
+   failing fast to the bounded source path. Sources: OD3, OM1, OM2, OM13, OT2, OT6, OF2,
+   OF3; the redis plan's question 6 for retry defaults.
+
+3. **Estimate and diagnose (source work).** *Answer contains:* 36,000 × 5% = 1,800 fills
+   a second against 1,200 before: 90% of the allowance, although the ratio improved. At
+   94% it would be 2,160, over the allowance. A fall to 85% at normal traffic means 3,000
+   fills a second demanded: 1,000 a second refused by admission, and beyond the 2,500
+   the primary sustained if admission were absent (computed here). (a) Eviction at
+   `maxmemory`: the useful 30 s set no longer fits. Raise `maxmemory` or the node size,
+   or find what displaced the cards (a big key, entries without TTL). (b) `noeviction`
+   (the built-in default) at the limit: `errorstat_OOM` and `cmdstat_set`
+   `rejected_calls` rise while reads succeed, and entries expire without replacement.
+   Set an eviction policy (Cache memory owns which) or free the memory. (c) Variant
+   growth: twice the distinct keys with the same traffic, so each key is requested half
+   as often within its TTL and reuse falls. Key only fields that change the bytes,
+   sharing variants whose representation is identical, or budget the extra fills. Show
+   it helped users: valid hits a second up (with source fills down), and requests
+   answered with a full card within the 150 ms budget up, with admission refusals down.
+   Source reads alone can fall because more requests are being refused. Sources: OD4,
+   OM9, OT3, OF10, OF12, K: KF8, EM6.
+
+4. **Diagnose (validity).** *Answer contains:* a later source difference alone is not a
+   violation; the test is serve time − observation time ≤ 30 s. The first sample was
+   served 10 ms after the commit and before the delete, from an entry observed at most
+   about 30 s earlier: almost certainly within the promise. Only its `observed_at`
+   decides an edge case. The second was served 5 s after the commit and about 4.98 s
+   after a successful delete, so it was written after the delete with an older revision:
+   a late fill (or a lost delete). If it was observed after 11:59:35 it is within the
+   promise, but it tells you the invalidation path or fill protocol is broken. Its new
+   TTL counts from the late write, so before it expires the observation will be more
+   than 30 s old (a violation then). Date it with `PTTL` and the fill log. The envelope
+   must carry the source revision and the source observation time. Without
+   `observed_at`, the sampler can only flag certain violations: revision 1 served after
+   12:00:30.000. Also check the north list of products under GBP 21.00, which P7 leaves
+   at revision 2. Sources: OD5, F: FD2, FT1, FF3, FF7, V: VT7.
+
+5. **Choose and defend (deployment).** *Answer contains:* either is defensible with the
+   numbers. Single instance: 10 s × 18,000 ≈ 180,000 requests without a full card, then
+   an empty cache rebuilt by demand under admission (top 1,000 cards in about 0.5 s, top
+   5,000 in about 2.5 s; roughly 10,000–20,000 more requests short of a full card,
+   computed here from the Zipf model). Primary with replica under default Sentinel:
+   about 30.7 s × 18,000 ≈ 550,000, and no warm card entries, because every 30 s entry
+   expires during detection (see the finding above). With defaults, the replica buys
+   nothing. With `down-after-milliseconds` tuned to about 5 s: about 5.5 s × 18,000 ≈
+   99,000, and about four fifths of entries still live ((30 − 5.5)/30, computed here).
+   Risks it adds: false failovers at short detection, promoted entries that missed
+   acknowledged deletions, split brain, a Sentinel-aware client, ACL users that must be
+   set on both nodes (checked here: ACL changes are not replicated), and an empty
+   restarted primary wiping its replica. At least three Sentinels with a quorum of 2,
+   on machines that fail independently. A primary without persistence must not restart
+   automatically (or must persist). Change the answer if the source cannot absorb even
+   10 s under admission, if entries lived much longer than detection (replica then
+   valuable), if the contract cannot accept promoted entries (single), or if a managed
+   service fails over in seconds. Sources: OD6, OD8, OM4, OF5, OF8, M13, Sentinel row.
+
+6. **Predict (failover).** *Answer contains:* the promoted node still holds P7's
+   revision 1 card, because the deletion never replicated. The next P7 request hits and
+   gets GBP 20.00 until that entry's original insertion + 30 s (its remaining TTL less
+   the failover time), or a later invalidation. With the default 30 s detection that
+   remainder is zero: the entry has expired by promotion and the request misses and
+   reads revision 2. The stale case needs promotion faster than the remaining TTL
+   (tuned Sentinel, a managed failover in seconds; OF6 observed 23 s left after an
+   immediate promotion). The bound counts from insertion, not from source observation,
+   and the merchant's read-your-writes is broken at once, so it is not the freshness
+   promise. Recovery rule, chosen in advance: on promotion, replay the outbox's
+   invalidations from a margin before the failure (deletes are idempotent), or flush or
+   start a new generation and rebuild under admission. Fill attempts from before the
+   failover are void. Client test against a real failover (killed host and network cut,
+   not only a stopped process): each lookup bounded to 10 ms including connection setup,
+   errors treated as misses through admission, every request answered within 150 ms, no
+   retry storm, the new primary re-resolved through Sentinel and checked with `ROLE`,
+   the pool reset on `+switch-master` or `CLIENT KILL`, and `READONLY` from a demoted
+   node treated as a cache error. Managed DNS endpoint: the client must re-resolve on
+   every reconnection and must not cache the old address (resolver and runtime DNS
+   caches add to the window). The old address may still answer as a replica, so verify
+   the role. Sources: OD7, OD9, OF6, OM4, OT8, V: VF3, F: FD8.
+
+7. **Predict (persistence and restart).** *Answer contains:* none of the cards survive.
+   Expiry is stored as absolute time, every entry in the snapshot expired at most 30 s
+   after it was taken, and the load came 2 minutes later. About 35,000 keys are counted
+   as expired on load, and `rdb_last_load_keys_loaded` shows what was kept (about 0;
+   `rdb_last_load_keys_expired` shows what was dropped). AOF `everysec` with a quick
+   restart keeps the entries written in the last 30 s less the downtime, so it is warmer.
+   But it restores cards whose `DEL` failed while Redis was down (observed: revision 1
+   back with 28 s left), and it can lose up to about a second of writes, including
+   acknowledged deletes just before the crash. With nobody configuring persistence, the
+   built-in save points (`3600 1 300 100 60 10000`) snapshot every minute at 1,200 fills
+   a second: a fork a minute for a file the cache does not want, on both nodes. And
+   because `stop-writes-on-bgsave-error` defaults to `yes` (checked here), a failed save
+   makes Redis refuse writes (fills). Set `save ""` explicitly and check with `CONFIG
+   GET save`. A primary without persistence that restarts automatically comes back
+   empty. The replica fully resyncs from it and flushes its data (observed: both empty
+   within about 6 s), and Sentinel never sees a failure shorter than its detection time.
+   Sources: OD8, OM5, OM6, OM12, OT11, OF5, OF7.
+
+8. **Choose (scale).** *Answer contains:* nothing for either hot key. P7 is one key in
+   one slot on one primary, so all 250 requests a second still go to one shard, and the
+   list's 400 a second (about 8 MB/s of 20 KiB replies, computed here) to one shard. The
+   rest of the traffic spreads unevenly (29%, 33% and 38% in the Zipf model), not in even
+   thirds. 50,000 cards (about 35,000 resident, about 39 MiB) and 20,000 lookups a second
+   fit one node many times over, so Cluster is not needed for size or rate. It would add
+   a cluster-aware client, single-slot multi-key operations and a key-format change.
+   Find hot keys from the application's per-key request counts first, then `redis-cli
+   --hotkeys` (needs an LFU policy), `OBJECT FREQ`, `HOTKEYS` on Redis 8.6+, or
+   `CLUSTER SLOT-STATS` on Valkey 8.0+, and per-node CPU and network. A key hashes to one
+   of 16,384 slots and each slot has one owner, so one key's commands cannot be divided
+   by adding shards. If one key really were too hot: a short in-process copy on each
+   `Server` (at most one lookup per `Server` per copy lifetime, counted in the age
+   chain), reads from replicas (which lag deletions), or splitting it into N copies
+   chosen at random, with every invalidation deleting all of them. Shrink a large value
+   first. Sources: OD10, OD11, OM7, OM8, OT9, OF9, EM6.
+
+9. **Write (access).** *Answer contains:* `ACL SETUSER card-service on resetpass
+   >secret-1 resetkeys ~product:v1:north:* resetchannels -@all +get +set +del +ping
+   +hello +client|setname`, plus exactly what the client uses: `+unlink`, `+mget`,
+   `+evalsha` or `+script|load` for a fill script, and `+client|setinfo` on 7.2+ only
+   (unknown on 7.0). On connecting over TLS the client sends `HELLO 3 AUTH card-service
+   <password> SETNAME <instance>` (or `AUTH` then `CLIENT SETNAME`) and stops on
+   `WRONGPASS`. Proof without risk: `ACL DRYRUN card-service GET
+   product:v1:north:P7:en-GB:GBP` returns `OK`, and `ACL DRYRUN card-service FLUSHALL`
+   returns "no permissions to run the 'flushall' command". Add the south key and
+   `ACL LOG` for refusals. Rotation: add `>secret-2` (both valid), roll the new secret
+   to the `Server`s, confirm that new connections authenticate and `ACL LOG` shows no
+   `WRONGPASS`, then remove `<secret-1`. Existing connections stay authenticated, so only
+   new connections prove it; recycle pools gradually. Apply the user on the replica too
+   and persist it (aclfile or config), or it vanishes at failover (checked here: ACL
+   changes are not replicated). `default` is `on nopass ~* &* +@all`, and a client whose
+   `AUTH` fails can fall back to it with full rights. Turn it off once replication,
+   Sentinel and administration have their own users. The ACL does not decide which
+   reader may see an answer, whether an answer is valid, or network reach and TLS. It
+   still lets the service overwrite or delete any north card, and its glob also matches
+   a shop called `north:outlet`. Sources: OD12, OT10, OF11, K: KT1, Security and ACL rows.
+
+10. **Estimate and write (rollout).** *Answer contains:* worst case with every v2
+    request missing in its first second: 1% gives 200 + 19,800 × 6% ≈ 1,390 fills; 10%
+    gives 2,000 + 1,080 = 3,080; 50% gives 10,000 + 600 = 10,600. Only 1% fits the 2,000
+    allowance, with about 600 to spare. Permit the next step only after several TTLs at
+    the current one (say 2 minutes), when: v2's valid-hit ratio is near v1's (90% or
+    more); total admitted fills are at most about 1,600 a second with no refusals; card
+    p99 is within baseline and inside 150 ms; there are no `unsupported schema`
+    rejections in either cohort; the validity sampler shows no age over 30 s; and memory
+    holds both namespaces (about 39 MiB each) with `evicted_keys` flat. Size each step
+    so that its worst-case cold demand plus measured fills stays below about 1,800.
+    Stop and return to the previous step on any refused fill, fills above 1,800 for
+    10 s, error or latency breaches, rejections, rising eviction or a sampler violation.
+    Rollback goes to v1 only while writers have kept deleting v1 keys on every change.
+    If v1 invalidation stopped, every edit leaves an old v1 price for a full TTL (and
+    any entry without one indefinitely), so v1 must be treated as untrusted: flush it or
+    use a new generation. Once v1 traffic has gone it is also cold, so rollback is
+    itself a ramp. `PING` proves only that a process answers. After a cold restart the
+    cache is empty, and full traffic would demand 20,000 fills a second, ten times the
+    allowance. Readiness means the full read path returns valid answers within deadline
+    while the source stays inside its allowance under the traffic about to be admitted,
+    ramped on measured valid hits (Slack, February 2022). Sources: OD13, OD14, OM10,
+    OF1, OF15, EM6, K: KD8, F2.

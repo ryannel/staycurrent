@@ -123,9 +123,11 @@ the replay’s byte costs, request order or policy assumptions.
 
 Proposed 6 November 2026 by the cache-misses pilot planner, agreed by the coordinator,
 and published with Handling cache misses on 6 November 2026. On 30 November 2026 the
-coordinator adopted them for the whole collection's rewrite, and confirmed the Redis
-deployment (one primary with a replica) for Operating a cache, which also explains when
-a single replaceable instance is enough. These are invented facts at a realistic scale, so that real magnitudes fit
+coordinator adopted them for the whole collection's rewrite. The Redis deployment stays
+one primary with a replica, but Operating a cache must show its condition: with 30-second
+entries, Sentinel's default 30-second detection lets every entry expire before
+promotion, so the replica keeps the cache warm only when detection and promotion are
+tuned well below the entry lifetime. These are invented facts at a realistic scale, so that real magnitudes fit
 the shop. They are still not measurements of a running service. Where a figure is
 derived, the derivation is in the
 [dossier](application-caching-2026-10-28-dossier.md) (M11, M13). Nothing above

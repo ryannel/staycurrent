@@ -70,9 +70,13 @@ questions, so these are written first, as the plan skill requires.
   observed claim. Operating a cache owns measuring staleness in production. Links name
   the PostgreSQL version where each feature exists (`WAIT FOR LSN` from version 19).
 - Operating a cache: with Sentinel's default 30-second detection, failover took 30.7 s
-  (observed), longer than the invented 10-second empty restart. The article says the
-  replica buys a warm cache rather than shorter unavailability, and shows what a tuned
-  detection time changes and risks (false failovers).
+  (observed), longer than the invented 10-second empty restart. Corrected after the
+  intended-answers check: with 30-second entries, every entry has expired by the time a
+  default failover promotes the replica (checked on Redis 7.0.15), so with defaults the
+  replica keeps nothing warm. The article recommends primary-with-replica only with
+  detection and promotion tuned well below the entry lifetime, shows the default case
+  and the false-failover risk of tuning, and says when a single replaceable instance is
+  the better choice. Operating question 1 now says fills are demanded, not run.
 - Lookup fan-out: Deciding what and where to cache states the cost of many lookups per
   page; Caching with Redis owns the batched command (`MGET`) in code.
 - Operating a cache recommends the record's primary-with-replica deployment for the
@@ -105,7 +109,7 @@ questions, so these are written first, as the plan skill requires.
 | Finding | Decision | Where fixed | Confirmed by |
 | --- | --- | --- | --- |
 | Plan C1: the 20 ms fill is both database time and mostly assembly | Accepted. One breakdown: about 17 ms database time, 3 ms assembly, counted as a whole fill; revision lookup about 1 ms everywhere | Example record; tree questions cache-benefits 8, freshness 7 and 9, versioned-fills 9, cache-memory 5 | Coordinator, against the record |
-| Plan M1: four articles lack intended answers | Accepted. A fresh agent writes them before teach-back marking | `planning/` for cache-keys, freshness, versioned-fills, operating-caches | Pending |
+| Plan M1: four articles lack intended answers | Accepted. A fresh agent wrote them | `planning/` for cache-keys, freshness, versioned-fills, operating-caches | Coordinator; the agent found the failover correction recorded above |
 | Plan M2: Operating question 8 teaches Cluster key design | Accepted. Keep the need-for-Cluster and hot-key judgement; drop hash-tag writing | Tree, operating-caches 8 | Coordinator |
 | Plan M3: the introduction's memory figure contradicts its brief | Accepted. A large one-off answer now displaces several useful cards | Example record (Figure 6); tree, index 7 | Coordinator; the visual review checks the figure |
 | Plan L1, L2, L5 | Accepted: PTTL 25,180 ms; duplicate timeout sentence removed from freshness 8; index 5 drops write-behind, operating 1 drops `CONFIG RESETSTAT` | Tree | Coordinator |
