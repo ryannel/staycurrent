@@ -36,7 +36,8 @@ Nine of ten are hard.
    and each `Server` adds a 10-second in-process copy with its own TTL. What is the
    oldest source observation a buyer can be shown, and what else could make it older
    still? What would you carry in the envelope, and check where, so the whole path
-   honours a 30-second age limit?
+   honours a 30-second age limit? Can a buyer who has just seen GBP 22.00 see
+   GBP 20.00 on the next request, and why does no TTL setting prevent it?
 
 3. **H (predict).** The merchant's update handler deletes
    `product:v1:north:P7:en-GB:GBP` and *then* commits revision 2; the commit lands 40 ms
@@ -49,14 +50,16 @@ Nine of ten are hard.
    the price change, and one batch of the consumer that deletes the affected keys and
    marks the work done (SQL plus pseudocode, about 15 lines). Which step can run twice
    after a crash, why is a repeated delete harmless to correctness, and what would a
-   consumer that `SET`s new cards from these records need in addition?
+   consumer that `SET`s new cards from these records need in addition? A nightly
+   import then updates prices with plain SQL: what does the cache show, and how would
+   a consumer of the database's change log differ from the outbox here?
 
 5. **H (diagnose).** The merchant's change to GBP 22.00 committed at 10:00:00.000 and
    the log shows `DEL` succeeding at 10:00:00.004. At 10:00:20 a buyer still sees
    GBP 20.00; `GET` returns an envelope with `"revision":1` and `TTL` returns `18`. When
    was this entry written relative to the deletion, what two sequences could have
    produced it if fills read a replica, and which log fields or database views tell you
-   which one happened?
+   which one happened? Why might the replica's `replay_lag`, read now, not settle it?
 
 6. **H (predict).** To avoid the miss after an edit, a teammate replaces the post-commit
    `DEL` with a `SET` of the new GBP 22.00 card and wraps it in a Lua script "to make it
@@ -88,7 +91,9 @@ Nine of ten are hard.
    invented 1 ms of database time per lookup. At 20,000 card requests a second and a
    94% hit ratio with 20 ms fills, compare the database time with plain cache-aside.
    Does the design pay for the card, and does it pay for the under-GBP 21.00 list? What
-   must the list's revision cover, and how does that choice affect its hit ratio?
+   must the list's revision cover, and how does that choice affect its hit ratio? The
+   card is built from three source queries: what must be true of them for the revision
+   in its envelope to describe the whole card?
 
 10. **H (write).** The merchant's save returns revision 2. Write the read-back handler
     (about 15 lines, any language) that accepts a cached card only at revision 2 or
@@ -102,6 +107,32 @@ protocol, metadata lifetime and counterexamples belong to Versioned cache fills.
 Question 7 counts the source work of broad invalidation; how to admit or shed it belongs
 to Handling cache misses. Key construction and the `not-found` representation in
 question 8 belong to Cache keys; this article owns when they stop being true.
+
+## Revisions after research
+
+30 November 2026, after the [freshness dossier](../dossier/freshness.md) (which answers
+coordinator question 1: the research now exists, with primary sources and observed
+runs). Four questions gained a clause. None was wrong, and the count stays at ten.
+
+- **Question 2** adds monotonic reads. With a local copy on each of 20 `Server`
+  instances, a buyer can see the new price and then the old one. The age chain
+  (dossier FM2) does not cover this, and an expert would name it beside the age limit.
+- **Question 4** adds writers that bypass the outbox (imports, administrative SQL).
+  The brief requires every writer to reach the repair path, and the choice between an
+  outbox and a change-log consumer (dossier FD8, FF8; Facebook's `mcsqueal`) had no
+  question.
+- **Question 5** asks why `replay_lag` read afterwards may not settle the diagnosis.
+  Observed on PostgreSQL 16.15 (dossier FM5), it read 2 ms while the standby was 5 s
+  behind, so the decisive evidence is the fill's own log (FT5).
+- **Question 9** adds snapshot agreement for the three-query card fill. Under READ
+  COMMITTED a fill can mix revisions (dossier FD4, FT4, observed). The brief requires
+  that "version selection and payload must agree" and no question tested the miss path.
+
+Research also confirmed question 3's prediction by execution (dossier FM1: 50 of 50
+delete-first trials cached revision 1 with about 29.7 s left; 0 of 50 commit-first), and
+question 7's and question 9's arithmetic is worked in FM3 and FM4. The figure map is
+unchanged. The writer may add the monotonic-reads case to the "second layer" variant of
+the age figure, since question 2 now depends on it.
 
 ## Visual coverage
 

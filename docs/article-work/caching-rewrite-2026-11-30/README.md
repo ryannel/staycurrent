@@ -64,6 +64,9 @@ questions, so these are written first, as the plan skill requires.
 - Redis client-side caching (server-assisted local copies): Deciding what and where to
   cache owns it as a placement option; Freshness covers how its invalidation works.
 - Write-behind and Redis as the primary database are named in the introduction only.
+- Freshness: the race program in `evidence/freshness-race/` stays as evidence for its
+  observed claim. Operating a cache owns measuring staleness in production. Links name
+  the PostgreSQL version where each feature exists (`WAIT FOR LSN` from version 19).
 - Lookup fan-out: Deciding what and where to cache states the cost of many lookups per
   page; Caching with Redis owns the batched command (`MGET`) in code.
 - Operating a cache recommends the record's primary-with-replica deployment for the
