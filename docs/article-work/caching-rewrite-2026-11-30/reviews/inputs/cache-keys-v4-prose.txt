@@ -1,0 +1,393 @@
+Application caching
+
+# Cache keys
+
+The shop keeps finished product cards in Redis. When a request arrives for the blue mug, the application has to say which card it wants before Redis can look for it. It does that with a name, the cache key, such as product:v1:north:P7:en-GB:GBP.
+
+Redis compares that name with the names it holds, byte for byte. It has no idea what the name means. If two requests produce the same name, they get the same stored card. If they produce different names, each needs its own.
+
+So the application decides, through the names it builds, which requests may share an answer. What has to go into a key so that requests share a card when they can, and never when they shouldn’t?
+
+## The key names an answer
+
+Start with a second shop. Alongside north, the same software runs a shop called south, and south has a product with the ID P7 too. It is a different product: south sells its P7 for GBP 18.00, while north’s blue mug costs GBP 20.00.
+
+A new mobile endpoint builds its card key from the product ID, locale and currency: card:P7:en-GB:GBP. A north reader asks for P7 first. The cache has no entry under that name, so the request misses, reads north’s product from the database and saves the card. Then a south reader asks for P7. The endpoint builds the same name, Redis finds the entry, and the south reader is shown a GBP 20.00 card that belongs to another shop.
+
+Nothing malfunctioned. Redis was asked for a name and returned what was stored under it. The log records a cache hit, and the hit counter looks healthy. A hit only means that the name matched. Whether the name described the right answer was the endpoint’s responsibility.
+
+Adding the shop fixes it. With card:north:P7:en-GB:GBP and card:south:P7:en-GB:GBP, the south reader misses, reads south’s product and saves a card of its own. Each shop now has a separate entry.
+
+Suppose instead that on some day both shops charge GBP 20.00. Sharing would still be wrong. The two cards describe different products, which can have different names and pictures and will change at different times. When north raises its price, south’s readers would see north’s new price. A key has to separate answers that can differ, whether or not they happen to differ today.
+
+The shop’s cache code, the adapter that Caching with Redis builds, has a second line of defence. It stores the request’s context inside the value. Each saved card sits in a wrapper, called an envelope, that records the shop, product, locale and currency the card answers. The full envelope appears in the section on changing the cached representation. A south reader that compares the stored "shop": "north" with its own request can refuse the card.
+
+That check is worth having, but it can’t replace the shop in the key. A refused card still holds the name, so every south request for P7 goes to the database for as long as north’s card stays. Saving south’s card in its place would be worse. North’s next reader would refuse that one and replace it in turn. The two shops would keep evicting each other, and nearly every read would go to the database.
+
+Either way the check turns wrong answers into wasted work. It also covers only the fields the envelope records. Giving each answer its own name is what lets both shops get hits.
+
+A key names the result of one operation in one context. It is more specific than a database row: the same row can produce a card, a stock record or part of a list, each in several languages and currencies. This is true of every cache the application uses. An in-process map, Redis, memcached and an HTTP cache all compare names, and none of them can recover a distinction the application left out.
+
+Security researchers have a name for the missing field. An input that changes the response but is left out of the key is an unkeyed input. Whatever difference it causes can be stored and served to other people.
+
+## Which inputs change the result
+
+A reliable way to find the key’s fields is to look at the work being saved. List the inputs the fill reads (the fill is the work a miss does to build the answer), not the inputs the request happens to carry. For north’s product card, the fill needs the shop, the product, the locale and the currency. The source supplies the name in the requested language and the price in the requested currency; the cache keeps the finished result.
+
+That gives the baseline key product:v1:north:P7:en-GB:GBP. Reading it left to right:
+
+- product names the operation. A stock record for P7, or a list containing P7, is a different answer and gets a different prefix.
+- v1 names the format of the stored value, which every reader of this key must understand. It is not the product’s revision.
+- north and P7 identify the product within its shop.
+- en-GB and GBP name the representation the reader asked for.
+
+The mobile endpoint’s corrected key, card:north:P7:en-GB:GBP, still lacks two of these. It serves the same card as the web pages, but under its own card: name, so the shop fills and stores every card twice. It also has no format field. When the card’s stored format changes, there is nothing in the name to change, and old and new code will read each other’s bytes; the section on changing the cached representation shows what that costs. Building the same product:v1: key as everything else closes both gaps.
+
+Plenty of things about a request leave the card unchanged. A reader using a different browser, a new request ID for tracing, or headers in a different order should all find the same entry. A price rise doesn’t change the name either. When P7 moves from revision 1 to revision 2, the key stays the same and the stored value changes. How long the old value may be served is the subject of Freshness and invalidation.
+
+Frameworks often build keys from what they can see. Spring’s default key generator uses only a method’s arguments, and identifies the operation only by the cache named in the method’s annotation. Two methods that share a cache and take the same arguments therefore share entries, and Spring’s guide recommends an explicit key because the default “rarely works for all methods”. Django stores your key as prefix:version:key, which with its defaults is :1: followed by your key. Check what the framework writes, and give each operation its own namespace.
+
+### The product list
+
+The card has a short list of inputs. A query result has more. North’s home page links to the list of products under GBP 21.00, sorted by ascending price, 24 to a page. Computing the first page costs about 150 milliseconds of database time, and it is requested about 400 times a second at peak. With a 30-second lifetime, one computation every 30 seconds serves all of those requests.
+
+Like the card, the list depends on its shop, locale and currency. It also depends on the price limit, the sort order, the page and the page size. Finally, it depends on which fields each entry includes, its projection. Leave one out and requests that need different answers share one.
+
+One release keyed the list as list:v1:north:max=2100. A request for page 2 builds that name, hits, and receives page 1. A request sorted by descending price also receives page 1 in ascending order. Both count as hits. The database load is one computation every 30 seconds, no more than the correct key would cause, so nothing in the load graphs points at the problem. Only the answers are wrong.
+
+A later release went the other way and keyed the list on its raw query string. The query string carries a trace parameter that is different on every request, so every request builds a new name and misses. That is 400 computations a second:
+
+400 computations/second × 0.15 seconds = 60 seconds of database time every second
+
+On average about 60 copies of the list query are running at any moment. To see what that means, compare it with what the database is meant to spend on cards. The shop allows its whole fleet about 2,000 card fills a second. A card fill takes about 20 milliseconds, so that allowance amounts to about 40 fills running at once (2,000 × 0.02 seconds). The one list now keeps more work running than all the cards together are allowed.
+
+Keyed correctly, page 1 costs one computation every 30 seconds, about 5 milliseconds of database time a second. The extra field gave no wrong answers; it simply prevented any sharing.
+
+Every one of those results is still stored. Each stays for its 30-second lifetime, so at any moment about 400 × 30 = 12,000 copies of the page sit in memory. At about 20 KiB a page, that is over 230 MiB that is never read again, pushing out cards that would have been.
+
+The two mistakes show up differently. A missing field merges answers and fails as a wrong result reported as a hit, often only for some readers. An extra field splits identical answers, which shows up only as a lower hit ratio and more work at the source. Both are errors in the key.
+
+### A personalised card
+
+Personalisation is the common way to add a field by accident. Suppose a designer wants each card to show a heart if the reader has saved the product as a favourite, and proposes caching each reader’s finished card under a key that includes the reader’s ID.
+
+P7 receives about 250 card requests a second at peak. Suppose, as an invented assumption for this estimate, that readers rarely view the same card twice within 30 seconds. Then almost every request builds a name nobody has used yet. The hit ratio falls to nearly zero, and P7 alone needs about 250 fills a second.
+
+That is one eighth of the fleet’s allowance of 2,000 fills a second, for a single product. At 20 milliseconds a fill, it keeps about five fills running constantly (250 × 0.02). About 17 milliseconds of each fill is database time, so P7 alone costs about 250 × 0.017 ≈ 4.25 seconds of database time every second. Each entry lives for 30 seconds and is read once, so about 250 × 30 = 7,500 entries for P7 sit in memory.
+
+Across the whole catalogue the shop receives about 20,000 card requests a second at peak. Under a per-reader key nearly every one of them misses, so the fleet would ask for close to 20,000 fills a second, ten times the allowance.
+
+With one shared card, P7 needs one fill every 30 seconds, and about 7,499 of every 7,500 requests hit. The heart is the only part that differs by reader. Cache the shared card, and add the reader’s favourite marker after the lookup from that reader’s own small set of favourites.
+
+The number of distinct keys a design can produce is its cardinality. It is the product of the number of values each field can take. North has 50,000 products and requests them in one locale and one currency, so it has 50,000 card keys. Each extra locale or currency multiplies that, and a reader ID multiplies it by the number of readers. Count the keys before adding a field.
+
+Count the values each field accepts, too. A field that rightly belongs in the key can still take as many values as a client cares to send. The list’s price limit can be any whole number of pence. A scraper that asks for max_price_pence 2100, then 2101, then 2102 builds a new, correct name every time. Each request misses, costs 150 milliseconds of database time and stores a 20 KiB page nobody will ask for again. It is the raw-query-string outcome, from a correct key.
+
+The remedy is in the contract: where the answer allows it, accept only a bounded set of values. Page sizes might be 24 or 48, price limits the ones the shop’s own links offer, and pages up to a limit. Reject the rest, or answer them without caching. Free search text can’t be bounded this way, so its long tail needs a decision: cache a search only once it repeats, or leave rare ones uncached. Spotting a key space that grows with traffic belongs to Operating a cache.
+
+### Normalising equivalent requests
+
+The opposite question also matters. Two requests can be spelt differently and still ask for the same answer, and the key should treat them as one. The list endpoint’s contract says:
+
+- page defaults to 1 and sort to price_asc;
+- tag may repeat, and the tags form an unordered set;
+- locale is a language tag, and language tags are case-insensitive, so en-gb and en-GB name the same locale;
+- an explicit empty search, ?q=, is rejected as an error.
+
+| Requests | Share a key? | Why |
+| ?max_price_pence=2100 and ?sort=price_asc&page=1&max_price_pence=2100 | Yes | Applying the defaults gives the same page and sort. |
+| ?tag=blue&tag=mug and ?tag=mug&tag=blue | Yes | The tags are a set; sort the parsed set before building the key. |
+| ?locale=en-gb and ?locale=en-GB | Yes | One locale; store it in its usual form, en-GB. |
+| No q and ?q= | No | The first asks for all products. The second is an error and never reaches the cache. |
+
+A tempting shortcut is to sort the raw query string by parameter name. Browsers and Node provide URLSearchParams.sort() for this, and the URL standard notes that it can increase cache hits. Run on these pairs, it merges none of the three that should share. The first pair stays two different strings, because sorting doesn’t apply defaults. The tag pair keeps its value order, because the sort only orders names. The locale pair keeps its case.
+
+Sorting by whole name-and-value pairs would merge the tag orders, but it would equally merge a repeated parameter whose order matters. If the contract let ?sort=price&sort=name mean “by price, then by name”, reordering it would change the answer. Only the contract knows which repetitions are sets.
+
+So canonicalise by meaning, after parsing. Validate the request, apply its defaults and sort what the contract treats as a set. Fold case where the field is case-insensitive, and bring free text to one Unicode form, since café can arrive as five bytes or six. Then build the key from the typed fields. The standard for comparing URLs puts the priority well: reduce false negatives while strictly avoiding false positives. For a cache, a false negative costs a fill, and a false positive serves someone the wrong answer.
+
+## Encoding the parts without collisions
+
+Choosing the right fields is half the job. The bytes of the key also have to keep those fields apart. The baseline key joins its fields with colons, which is safe because every field is checked against a restricted alphabet of letters, digits and hyphens. None can contain a colon, and the fields always come in the same number and order, so each colon marks a boundary.
+
+That safety lives in a validator, not in the key. Suppose the shop opens an outlet, and the team adding it relaxes the shop rule so that an outlet can be named after its parent: north:outlet. Nothing in the key constructor changes. The outlet’s P7 gets the key product:v1:north:outlet:P7:en-GB:GBP. A request for shop north and a product with the ID outlet:P7 gives exactly the same string. On a disposable Redis 7.0.15, a value saved under the first request’s name came straight back from a GET built for the second.
+
+This failure waits. A scheme can run for years before the first field containing the separator arrives, often after a rule changes somewhere else in the code. When it does, one product’s answer is served for another’s with a clean hit counter. It belongs to the key’s construction, so no store can detect it.
+
+For fields that can contain anything, such as search text, free-form tags or names chosen by tenants, use an encoding that marks each field’s boundary in its own bytes. A JSON array does this: each string is quoted and its quotes are escaped, and the array keeps its order. A length-prefixed encoding, which writes each field’s length before its bytes, is another choice; Django’s template-fragment keys use one.
+
+Here is a key constructor for the list. It takes fields that have already been parsed and validated, keeps a readable namespace and format version in front, and encodes the fields in a fixed order:
+
+```
+<code><span class="line"><span style="color:var(--astro-code-token-keyword)">const</span><span style="color:var(--astro-code-token-constant)"> LIST_FIELDS</span><span style="color:var(--astro-code-token-keyword)"> =</span><span style="color:var(--astro-code-foreground)"> [</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">  [</span><span style="color:var(--astro-code-token-string-expression)">'shop'</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-string-expression)"> 'string'</span><span style="color:var(--astro-code-foreground)">]</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> [</span><span style="color:var(--astro-code-token-string-expression)">'locale'</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-string-expression)"> 'string'</span><span style="color:var(--astro-code-foreground)">]</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> [</span><span style="color:var(--astro-code-token-string-expression)">'currency'</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-string-expression)"> 'string'</span><span style="color:var(--astro-code-foreground)">]</span><span style="color:var(--astro-code-token-punctuation)">,</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">  [</span><span style="color:var(--astro-code-token-string-expression)">'maxPricePence'</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-string-expression)"> 'integer'</span><span style="color:var(--astro-code-foreground)">]</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> [</span><span style="color:var(--astro-code-token-string-expression)">'sort'</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-string-expression)"> 'string'</span><span style="color:var(--astro-code-foreground)">]</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> [</span><span style="color:var(--astro-code-token-string-expression)">'page'</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-string-expression)"> 'integer'</span><span style="color:var(--astro-code-foreground)">]</span><span style="color:var(--astro-code-token-punctuation)">,</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">  [</span><span style="color:var(--astro-code-token-string-expression)">'pageSize'</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-string-expression)"> 'integer'</span><span style="color:var(--astro-code-foreground)">]</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> [</span><span style="color:var(--astro-code-token-string-expression)">'projection'</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-string-expression)"> 'string'</span><span style="color:var(--astro-code-foreground)">]</span><span style="color:var(--astro-code-token-punctuation)">,</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">];</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">function</span><span style="color:var(--astro-code-token-function)"> listKey</span><span style="color:var(--astro-code-foreground)">(query) {</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  const</span><span style="color:var(--astro-code-token-constant)"> parts</span><span style="color:var(--astro-code-token-keyword)"> =</span><span style="color:var(--astro-code-token-constant)"> LIST_FIELDS</span><span style="color:var(--astro-code-token-function)">.map</span><span style="color:var(--astro-code-foreground)">(([name</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> type]) </span><span style="color:var(--astro-code-token-keyword)">=></span><span style="color:var(--astro-code-foreground)"> {</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">    const</span><span style="color:var(--astro-code-token-constant)"> value</span><span style="color:var(--astro-code-token-keyword)"> =</span><span style="color:var(--astro-code-foreground)"> query[name];</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">    const</span><span style="color:var(--astro-code-token-constant)"> ok</span><span style="color:var(--astro-code-token-keyword)"> =</span><span style="color:var(--astro-code-foreground)"> type </span><span style="color:var(--astro-code-token-keyword)">===</span><span style="color:var(--astro-code-token-string-expression)"> 'integer'</span><span style="color:var(--astro-code-token-keyword)"> ?</span><span style="color:var(--astro-code-token-constant)"> Number</span><span style="color:var(--astro-code-token-function)">.isSafeInteger</span><span style="color:var(--astro-code-foreground)">(value) </span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-keyword)"> typeof</span><span style="color:var(--astro-code-foreground)"> value </span><span style="color:var(--astro-code-token-keyword)">===</span><span style="color:var(--astro-code-token-string-expression)"> 'string'</span><span style="color:var(--astro-code-foreground)">;</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">    if</span><span style="color:var(--astro-code-foreground)"> (</span><span style="color:var(--astro-code-token-keyword)">!</span><span style="color:var(--astro-code-foreground)">ok) </span><span style="color:var(--astro-code-token-keyword)">throw</span><span style="color:var(--astro-code-token-keyword)"> new</span><span style="color:var(--astro-code-token-function)"> TypeError</span><span style="color:var(--astro-code-foreground)">(</span><span style="color:var(--astro-code-token-string-expression)">`list key: </span><span style="color:var(--astro-code-token-keyword)">${</span><span style="color:var(--astro-code-foreground)">name</span><span style="color:var(--astro-code-token-keyword)">}</span><span style="color:var(--astro-code-token-string-expression)"> must be a </span><span style="color:var(--astro-code-token-keyword)">${</span><span style="color:var(--astro-code-foreground)">type</span><span style="color:var(--astro-code-token-keyword)">}</span><span style="color:var(--astro-code-token-string-expression)">`</span><span style="color:var(--astro-code-foreground)">);</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">    return</span><span style="color:var(--astro-code-foreground)"> value;</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">  });</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  return</span><span style="color:var(--astro-code-token-string-expression)"> 'list:v1:'</span><span style="color:var(--astro-code-token-keyword)"> +</span><span style="color:var(--astro-code-token-constant)"> JSON</span><span style="color:var(--astro-code-token-function)">.stringify</span><span style="color:var(--astro-code-foreground)">(parts);</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">}</span></span></code>
+```
+
+For north’s first page it produces:
+
+```
+<code>list:v1:["north","en-GB","GBP",2100,"price_asc",1,24,"card"]</code>
+```
+
+Its type check matters. A page number of "1" and a page number of 1 would otherwise produce two keys for one answer, and a price limit that arrived as a floating-point number could print as 2100.0 in one language and 2100 in another. Money in integer pence avoids that.
+
+The constructor’s tests should include the outlet case. The list key has no product ID, so in its test the colon moves into the locale instead: shop north:outlet against shop north with locale outlet:en-GB. Today’s request validator would reject that locale, which is the point. The constructor should be safe on its own, whatever its callers check, now or after their rules change:
+
+```
+<code><span class="line"><span style="color:var(--astro-code-token-keyword)">const</span><span style="color:var(--astro-code-token-constant)"> base</span><span style="color:var(--astro-code-token-keyword)"> =</span><span style="color:var(--astro-code-foreground)"> { locale</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-string-expression)"> 'en-GB'</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> currency</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-string-expression)"> 'GBP'</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> maxPricePence</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-constant)"> 2100</span><span style="color:var(--astro-code-token-punctuation)">,</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">  sort</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-string-expression)"> 'price_asc'</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> page</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-constant)"> 1</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> pageSize</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-constant)"> 24</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> projection</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-string-expression)"> 'card'</span><span style="color:var(--astro-code-foreground)"> };</span></span>
+<span class="line"><span style="color:var(--astro-code-token-constant)">assert</span><span style="color:var(--astro-code-token-function)">.notEqual</span><span style="color:var(--astro-code-foreground)">(</span></span>
+<span class="line"><span style="color:var(--astro-code-token-function)">  listKey</span><span style="color:var(--astro-code-foreground)">({ </span><span style="color:var(--astro-code-token-keyword)">...</span><span style="color:var(--astro-code-foreground)">base</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> shop</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-string-expression)"> 'north:outlet'</span><span style="color:var(--astro-code-foreground)"> })</span><span style="color:var(--astro-code-token-punctuation)">,</span></span>
+<span class="line"><span style="color:var(--astro-code-token-function)">  listKey</span><span style="color:var(--astro-code-foreground)">({ </span><span style="color:var(--astro-code-token-keyword)">...</span><span style="color:var(--astro-code-foreground)">base</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> shop</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-string-expression)"> 'north'</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> locale</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-string-expression)"> 'outlet:en-GB'</span><span style="color:var(--astro-code-foreground)"> })</span><span style="color:var(--astro-code-token-punctuation)">,</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">);</span></span></code>
+```
+
+A colon-joined constructor fails this test: both calls produce list:v1:north:outlet:en-GB:GBP:….
+
+### Every writer must build the same bytes
+
+Two programs that both “use a JSON array” can still disagree. Encoding one tuple with each language’s defaults gave:
+
+```
+<code>node   JSON.stringify  ["north","en-GB","GBP",2100,"price_asc",1,24,"card","café"]
+python json.dumps      ["north", "en-GB", "GBP", 2100, "price_asc", 1, 24, "card", "caf\u00e9"]</code>
+```
+
+Python’s default adds a space after each comma and escapes non-ASCII characters. Neither string is wrong, but they are different keys. Imagine a prewarm job, written in Python, that fills the popular lists before the morning peak. It runs, spends its share of the database, and writes keys the Node servers never ask for. The hit ratio doesn’t move, and the number of keys roughly doubles.
+
+The test that catches this is a shared fixture: a file of field tuples and the exact key each should produce, including non-ASCII text and every numeric field. Both codebases run it in their own tests.
+
+To make the outputs agree, pin the encoder’s settings in each language. In Python that means separators=(",", ":") and ensure_ascii=False. When the input is an object rather than a fixed array, a defined canonical form such as the JSON Canonicalization Scheme fixes the member order too. The same applies to every writer and every invalidator that deletes keys: if one of them builds names differently, it is working on entries nobody reads.
+
+### Long keys and digests
+
+A search endpoint’s canonical request can reach 2 KB once it includes the search text, filters and options. Suppose the team wants to reuse the same key scheme. Whether a 2 KB name fits depends on the store.
+
+The memcached text protocol limits keys to 250 characters, without spaces or control characters. Cloudflare Workers KV allows 512 bytes. Django warns about keys over 250 characters so that code stays portable. Redis accepts keys up to 512 MB, but its documentation calls very long keys a bad idea and suggests hashing them.
+
+The cost in Redis is easy to see. Storing the same 500-byte value under three keys on Redis 7.0.15 and asking MEMORY USAGE gave:
+
+```
+<code>key  29 bytes   MEMORY USAGE   584   product:v1:north:P7:en-GB:GBP
+key  81 bytes   MEMORY USAGE   648   search:v1:sha256:<64 hex digits>
+key 2048 bytes  MEMORY USAGE  3112   search:v1:<2,038-byte encoded request></code>
+```
+
+The long key roughly quintuples the entry. It is also sent with every command and printed in every log line that shows it.
+
+The usual fix keeps a readable prefix and replaces the long encoding with a fixed-length digest: search:v1:sha256: followed by the 64 hexadecimal digits of a SHA-256 hash of the canonical bytes. The key is 81 bytes, inside every limit above. The prefix still shows which operation and format a key belongs to, which is what operators need when they scan for keys or count memory by namespace. To diagnose a particular entry, log its canonical request separately, with the same care over sensitive fields as any other request log.
+
+A digest only shortens the bytes it is given. If a field was left out, the digest of the incomplete request is just as incomplete. If the encoding was ambiguous, the outlet and the product called outlet:P7 still produce the same bytes and so the same digest. And if two writers encode differently, they hash different bytes. Use the full SHA-256 where users choose the input; a short or non-cryptographic hash lets someone construct two requests that collide.
+
+A digest also hides less than it seems to. Key names are operational data that operators and their tools read. Redis prints them in SLOWLOG and MONITOR output and in SCAN results; on the test server, a slow GET appeared in SLOWLOG with its key name in full. They appear in the reports of redis-cli --bigkeys and --hotkeys, and some client libraries include them in error messages.
+
+A digest of a guessable value, such as an email address, can be reversed by hashing candidates until one matches. A single Python thread on a modest server computed about 2.1 million SHA-256 digests a second and recovered customer481516@example.com from its digest after 481,517 guesses, in under a quarter of a second. Keep credentials and sensitive request text out of key names altogether, and key on an internal ID instead.
+
+Hashing helps in one more case. Redis Cluster spreads keys across 16,384 hash slots by hashing each key name, with one exception. If the name contains a { with a } somewhere after it, Redis hashes only the text between the first { and the next }, provided that text isn’t empty. This hash tag lets an operator keep related keys in one slot. It also applies to braces that arrive inside a search term:
+
+```
+<code>> CLUSTER KEYSLOT search:v1:["north","{a}b"]
+(integer) 15495
+> CLUSTER KEYSLOT search:v1:["south","{a}c"]
+(integer) 15495
+> CLUSTER KEYSLOT a
+(integer) 15495</code>
+```
+
+Two unrelated searches from different shops landed in the same slot as the bare key a, and a user who controls the search text controls the slot. Enough of them can pile traffic onto one node. A hexadecimal digest contains no braces, so as long as the readable prefix has none either, the whole key is hashed. Deliberate hash tags are part of Operating a cache.
+
+The colons in a Redis key are a convention. Redis has no folders or namespaces; SCAN MATCH product:* is a pattern match over names. Redis access control lists can restrict a service account to names matching a pattern such as product:v1:north:*, which separates services from each other. With colon-joined names, that pattern also matches the outlet’s product:v1:north:outlet:P7:en-GB:GBP, so a separator collision crosses this boundary too. And an ACL limits what a service may touch; it knows nothing about the readers the service answers.
+
+## Sharing data without sharing permission
+
+The catalogue so far is public: any reader may see any card. For this section, take a labelled variation. Signed-in trade buyers may see a trade price on each card, and retail readers may not. A trade buyer asks for P7, and a moment later a retail reader asks for it too.
+
+There are two reasonable designs.
+
+(a) Cache the data and filter on every request. The cache holds P7’s product data with both prices, under a key with no audience in it. Every request, hit or miss, starts with the server deciding from the reader’s sign-in what they may see.
+
+Then it looks up the data and removes what the reader may not see. When the retail reader arrives just after the trade buyer’s fill, it hits the same entry. The server has already decided that this reader gets no trade price, and it removes the trade price before replying. The answer is correct, but the cached entry holds restricted data, and any code path that forgets the filter leaks it.
+
+(b) Cache each audience’s finished card. The key gains an audience field, so the trade buyer’s card is saved under a name ending :trade. The retail reader’s request builds a name ending :retail, misses, and fills a card without the trade price. The trade entry is never touched.
+
+Design (a) keeps one entry per product and re-checks permission on every request; it pays for the filtering each time. Design (b) saves that work, at the cost of one entry and one fill per audience, multiplying the card cardinality by the number of audiences. Both are sound if the check runs before any data is returned, on hits as well as misses. The guidance is the same as everywhere else in authorisation: validate permission on every request.
+
+In design (b), the audience field is only as trustworthy as its source. It must come from the server’s own decision about the authenticated reader. If it came from a request parameter or header, a retail reader could send ?audience=trade, build the trade entry’s name and receive its contents. Whatever code builds a name receives what is stored under it.
+
+That is why neither a trade: prefix nor a user ID in a key grants anything. A prefix separates names; it doesn’t authenticate anyone. A user ID records whose answer an entry was. It doesn’t say whether that user may still see it. If a buyer’s trade account is closed, a card cached under their ID keeps its trade price until it expires or is removed, which makes revocation a freshness problem.
+
+The worst case is a key that leaves out the reader entirely for an answer that belongs to one person. On 25 December 2015, while the Steam store was under a denial-of-service attack, a caching configuration was deployed that wrongly cached responses for signed-in users. For about 90 minutes, store pages generated for roughly 34,000 users may have been shown to other users; some included billing addresses and purchase histories.
+
+Valve’s account says the wrong responses ranged from the front page in the wrong language to another user’s account page: the same unkeyed-input failure, on a harmless field and on a private one. A page that belongs to one person is usually best kept out of a shared cache altogether. Putting the reader in the key is the fallback, at the cost the personalised card showed.
+
+## Changing the cached representation
+
+A cache entry can outlive the process that wrote it. During a rolling deploy, old and new releases of the Server, the shop’s backend process, run side by side and read the same keys. Each needs to understand what the stored bytes mean.
+
+The adapter stores an envelope: the product, wrapped in the information a reader needs to decide whether it can use it.
+
+```
+<code><span class="line"><span style="color:var(--astro-code-foreground)">{</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  "schema"</span><span style="color:var(--astro-code-token-punctuation)">:</span><span style="color:var(--astro-code-token-constant)"> 1</span><span style="color:var(--astro-code-token-punctuation)">,</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  "context"</span><span style="color:var(--astro-code-token-punctuation)">:</span><span style="color:var(--astro-code-foreground)"> { </span><span style="color:var(--astro-code-token-keyword)">"shop"</span><span style="color:var(--astro-code-token-punctuation)">:</span><span style="color:var(--astro-code-token-string-expression)"> "north"</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-keyword)"> "id"</span><span style="color:var(--astro-code-token-punctuation)">:</span><span style="color:var(--astro-code-token-string-expression)"> "P7"</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-keyword)"> "locale"</span><span style="color:var(--astro-code-token-punctuation)">:</span><span style="color:var(--astro-code-token-string-expression)"> "en-GB"</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-keyword)"> "currency"</span><span style="color:var(--astro-code-token-punctuation)">:</span><span style="color:var(--astro-code-token-string-expression)"> "GBP"</span><span style="color:var(--astro-code-foreground)"> }</span><span style="color:var(--astro-code-token-punctuation)">,</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  "kind"</span><span style="color:var(--astro-code-token-punctuation)">:</span><span style="color:var(--astro-code-token-string-expression)"> "product"</span><span style="color:var(--astro-code-token-punctuation)">,</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  "product"</span><span style="color:var(--astro-code-token-punctuation)">:</span><span style="color:var(--astro-code-foreground)"> { </span><span style="color:var(--astro-code-token-keyword)">"id"</span><span style="color:var(--astro-code-token-punctuation)">:</span><span style="color:var(--astro-code-token-string-expression)"> "P7"</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-keyword)"> "name"</span><span style="color:var(--astro-code-token-punctuation)">:</span><span style="color:var(--astro-code-token-string-expression)"> "Blue mug"</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-keyword)"> "price_pence"</span><span style="color:var(--astro-code-token-punctuation)">:</span><span style="color:var(--astro-code-token-constant)"> 2000</span><span style="color:var(--astro-code-token-punctuation)">,</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">               "currency"</span><span style="color:var(--astro-code-token-punctuation)">:</span><span style="color:var(--astro-code-token-string-expression)"> "GBP"</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-keyword)"> "revision"</span><span style="color:var(--astro-code-token-punctuation)">:</span><span style="color:var(--astro-code-token-constant)"> 1</span><span style="color:var(--astro-code-foreground)"> }</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">}</span></span></code>
+```
+
+schema names the format. context records the request the value answers. kind says whether this is a product or, as we will see, a recorded absence.
+
+Now a release changes the format. Midway through the deploy, new instances store P7’s price as the display string "£22.00" instead of price_pence: 2200, under the existing product:v1: keys and with schema still 1. The old instances validate what they read. They find no integer price_pence, reject the entry and read the source instead. Their count of rejected cache entries rises, and so do their card fills. A few pages that skipped validation read a missing price_pence and show a blank price.
+
+P7’s revision has nothing to do with it. The product was at revision 2, GBP 22.00, before the deploy and stayed there throughout. revision identifies the state of the product in the source; v1 identifies how the stored value is written. A price change moves the revision within one format, and a deploy can change the format with no change to the product. Raising the revision would have told the old readers nothing about the bytes they were reading.
+
+The old readers did the first part right. Validation is more than decoding: "£22.00" is valid JSON. A reader checks the schema, the context and the kind, then the fields its code relies on, with their types and units. The pages that showed a blank price are what skipping that check looks like.
+
+An entry that fails is unusable. It is not a product and not evidence that the product is missing. The reader counts it, by reason, so repeated rejections are visible, and answers from the source within the same limits as any miss, as described in Handling cache misses. Then it leaves the entry where it is, neither deleting it nor saving its own card over it.
+
+Consider what saving over it would do. An old reader rejects the new card, reads the source and writes its own price_pence card under the same name. A new instance, whose code now expects the display string, rejects that card in turn and writes the new format back. Each release keeps replacing the other’s cards, as the two shops would in the opening section, and fills climb on both sides of the deploy. Left alone, each card keeps serving the release that wrote it.
+
+The cost is still large. Until the deploy finishes, every request for a card stored in the other release’s format goes to the source. At peak the fleet answers about 18,800 card requests a second from the cache. With half the instances on each release and cards in both formats, roughly half of those hits can turn into source reads, several times the 2,000-a-second fill allowance.
+
+The admission control that limits any miss keeps that from reaching the database at full strength, but the requests it turns away get an error. Leaving the entry alone limits the damage; it doesn’t make the deploy safe.
+
+The deploy needed one of two things.
+
+A compatible format keeps the key and changes the value in a way old readers tolerate. The new release could write price_pence as before and add price_text as a new field, which old readers ignore. Removing or retyping a field takes two deploys: first teach every reader the new form, then change the writers once no old reader remains. Rails 7.0 documents this sequence for its own new cache format, which Rails 6.1 cannot read. A compatible format also keeps rollback safe.
+
+A new key version moves the changed format to product:v2:. Old and new releases then read different names and never see each other’s bytes. The cost comes while both run. The v2 names start empty, so each new instance’s first reads miss, and card fills rise just as they would after a restart. Both copies of each card occupy memory until the old ones expire, and an update must delete the card under both names. Operating a cache works through rolling that out.
+
+## Remembering that a result was absent
+
+North has no product P99. When a request asks for it, the application reads the source and learns that P99 doesn’t exist. If it saves nothing, the next request for P99 asks the source again, and so does the one after. A link from an old email can send a steady stream of such requests.
+
+Saving the established absence avoids that. This is negative caching, a term from DNS, where it means storing the knowledge that something does not exist. The key is the one a present product would use, product:v1:north:P99:en-GB:GBP, and the value records the absence explicitly:
+
+```
+<code><span class="line"><span style="color:var(--astro-code-foreground)">{</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  "schema"</span><span style="color:var(--astro-code-token-punctuation)">:</span><span style="color:var(--astro-code-token-constant)"> 1</span><span style="color:var(--astro-code-token-punctuation)">,</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  "context"</span><span style="color:var(--astro-code-token-punctuation)">:</span><span style="color:var(--astro-code-foreground)"> { </span><span style="color:var(--astro-code-token-keyword)">"shop"</span><span style="color:var(--astro-code-token-punctuation)">:</span><span style="color:var(--astro-code-token-string-expression)"> "north"</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-keyword)"> "id"</span><span style="color:var(--astro-code-token-punctuation)">:</span><span style="color:var(--astro-code-token-string-expression)"> "P99"</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-keyword)"> "locale"</span><span style="color:var(--astro-code-token-punctuation)">:</span><span style="color:var(--astro-code-token-string-expression)"> "en-GB"</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-keyword)"> "currency"</span><span style="color:var(--astro-code-token-punctuation)">:</span><span style="color:var(--astro-code-token-string-expression)"> "GBP"</span><span style="color:var(--astro-code-foreground)"> }</span><span style="color:var(--astro-code-token-punctuation)">,</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  "kind"</span><span style="color:var(--astro-code-token-punctuation)">:</span><span style="color:var(--astro-code-token-string-expression)"> "not-found"</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">}</span></span></code>
+```
+
+A lookup can now end three different ways. There may be no entry: a miss, which means the cache doesn’t know. There may be a not-found entry: a hit, whose answer is that the product doesn’t exist. Or the source may fail to answer at all.
+
+The third outcome is the dangerous one. A timeout tells us the source didn’t answer in time. It says nothing about whether P99 exists: the source may hold P99 and be too busy to return it. The adapter propagates source failures to the caller and doesn’t save them as results.
+
+The read path keeps these outcomes apart. Here is a classifier for what the lookup returned. It needs no Redis client: it takes the bytes, or null when there was no entry, and the request’s context. It returns one of four results. Two are the first two outcomes above, miss and not-found; product is the ordinary hit; and unusable is the rejected entry from the previous section. A source failure can’t appear here, because it happens later, when a miss asks the source.
+
+```
+<code><span class="line"><span style="color:var(--astro-code-token-comment)">// bytes: what the cache lookup returned, or null when there was no entry.</span></span>
+<span class="line"><span style="color:var(--astro-code-token-comment)">// want: the request's context { shop, id, locale, currency }.</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">function</span><span style="color:var(--astro-code-token-function)"> classify</span><span style="color:var(--astro-code-foreground)">(bytes</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> want) {</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  if</span><span style="color:var(--astro-code-foreground)"> (bytes </span><span style="color:var(--astro-code-token-keyword)">===</span><span style="color:var(--astro-code-token-constant)"> null</span><span style="color:var(--astro-code-foreground)">) </span><span style="color:var(--astro-code-token-keyword)">return</span><span style="color:var(--astro-code-foreground)"> { kind</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-string-expression)"> 'miss'</span><span style="color:var(--astro-code-foreground)"> };</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  let</span><span style="color:var(--astro-code-foreground)"> v;</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  try</span><span style="color:var(--astro-code-foreground)"> { v </span><span style="color:var(--astro-code-token-keyword)">=</span><span style="color:var(--astro-code-token-constant)"> JSON</span><span style="color:var(--astro-code-token-function)">.parse</span><span style="color:var(--astro-code-foreground)">(bytes); } </span><span style="color:var(--astro-code-token-keyword)">catch</span><span style="color:var(--astro-code-foreground)"> { </span><span style="color:var(--astro-code-token-keyword)">return</span><span style="color:var(--astro-code-foreground)"> { kind</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-string-expression)"> 'unusable'</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> why</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-string-expression)"> 'not JSON'</span><span style="color:var(--astro-code-foreground)"> }; }</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  if</span><span style="color:var(--astro-code-foreground)"> (</span><span style="color:var(--astro-code-token-constant)">v</span><span style="color:var(--astro-code-foreground)">?.schema </span><span style="color:var(--astro-code-token-keyword)">!==</span><span style="color:var(--astro-code-token-constant)"> 1</span><span style="color:var(--astro-code-foreground)">) </span><span style="color:var(--astro-code-token-keyword)">return</span><span style="color:var(--astro-code-foreground)"> { kind</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-string-expression)"> 'unusable'</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> why</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-string-expression)"> 'schema'</span><span style="color:var(--astro-code-foreground)"> };</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  const</span><span style="color:var(--astro-code-token-constant)"> c</span><span style="color:var(--astro-code-token-keyword)"> =</span><span style="color:var(--astro-code-token-constant)"> v</span><span style="color:var(--astro-code-foreground)">.context </span><span style="color:var(--astro-code-token-keyword)">??</span><span style="color:var(--astro-code-foreground)"> {};</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  if</span><span style="color:var(--astro-code-foreground)"> (</span><span style="color:var(--astro-code-token-constant)">c</span><span style="color:var(--astro-code-foreground)">.shop </span><span style="color:var(--astro-code-token-keyword)">!==</span><span style="color:var(--astro-code-token-constant)"> want</span><span style="color:var(--astro-code-foreground)">.shop </span><span style="color:var(--astro-code-token-keyword)">||</span><span style="color:var(--astro-code-token-constant)"> c</span><span style="color:var(--astro-code-foreground)">.id </span><span style="color:var(--astro-code-token-keyword)">!==</span><span style="color:var(--astro-code-token-constant)"> want</span><span style="color:var(--astro-code-foreground)">.id </span><span style="color:var(--astro-code-token-keyword)">||</span></span>
+<span class="line"><span style="color:var(--astro-code-token-constant)">      c</span><span style="color:var(--astro-code-foreground)">.locale </span><span style="color:var(--astro-code-token-keyword)">!==</span><span style="color:var(--astro-code-token-constant)"> want</span><span style="color:var(--astro-code-foreground)">.locale </span><span style="color:var(--astro-code-token-keyword)">||</span><span style="color:var(--astro-code-token-constant)"> c</span><span style="color:var(--astro-code-foreground)">.currency </span><span style="color:var(--astro-code-token-keyword)">!==</span><span style="color:var(--astro-code-token-constant)"> want</span><span style="color:var(--astro-code-foreground)">.currency) {</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">    return</span><span style="color:var(--astro-code-foreground)"> { kind</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-string-expression)"> 'unusable'</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> why</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-string-expression)"> 'context'</span><span style="color:var(--astro-code-foreground)"> };</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">  }</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  if</span><span style="color:var(--astro-code-foreground)"> (</span><span style="color:var(--astro-code-token-constant)">v</span><span style="color:var(--astro-code-foreground)">.kind </span><span style="color:var(--astro-code-token-keyword)">===</span><span style="color:var(--astro-code-token-string-expression)"> 'not-found'</span><span style="color:var(--astro-code-token-keyword)"> &&</span><span style="color:var(--astro-code-token-keyword)"> !</span><span style="color:var(--astro-code-foreground)">(</span><span style="color:var(--astro-code-token-string-expression)">'product'</span><span style="color:var(--astro-code-token-keyword)"> in</span><span style="color:var(--astro-code-foreground)"> v)) </span><span style="color:var(--astro-code-token-keyword)">return</span><span style="color:var(--astro-code-foreground)"> { kind</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-string-expression)"> 'not-found'</span><span style="color:var(--astro-code-foreground)"> };</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  const</span><span style="color:var(--astro-code-token-constant)"> p</span><span style="color:var(--astro-code-token-keyword)"> =</span><span style="color:var(--astro-code-token-constant)"> v</span><span style="color:var(--astro-code-foreground)">.product;</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  if</span><span style="color:var(--astro-code-foreground)"> (</span><span style="color:var(--astro-code-token-constant)">v</span><span style="color:var(--astro-code-foreground)">.kind </span><span style="color:var(--astro-code-token-keyword)">===</span><span style="color:var(--astro-code-token-string-expression)"> 'product'</span><span style="color:var(--astro-code-token-keyword)"> &&</span><span style="color:var(--astro-code-token-constant)"> p</span><span style="color:var(--astro-code-foreground)">?.id </span><span style="color:var(--astro-code-token-keyword)">===</span><span style="color:var(--astro-code-token-constant)"> want</span><span style="color:var(--astro-code-foreground)">.id </span><span style="color:var(--astro-code-token-keyword)">&&</span><span style="color:var(--astro-code-token-constant)"> p</span><span style="color:var(--astro-code-foreground)">.currency </span><span style="color:var(--astro-code-token-keyword)">===</span><span style="color:var(--astro-code-token-constant)"> want</span><span style="color:var(--astro-code-foreground)">.currency </span><span style="color:var(--astro-code-token-keyword)">&&</span></span>
+<span class="line"><span style="color:var(--astro-code-token-constant)">      Number</span><span style="color:var(--astro-code-token-function)">.isSafeInteger</span><span style="color:var(--astro-code-foreground)">(</span><span style="color:var(--astro-code-token-constant)">p</span><span style="color:var(--astro-code-foreground)">.price_pence) </span><span style="color:var(--astro-code-token-keyword)">&&</span><span style="color:var(--astro-code-token-keyword)"> typeof</span><span style="color:var(--astro-code-token-constant)"> p</span><span style="color:var(--astro-code-foreground)">.name </span><span style="color:var(--astro-code-token-keyword)">===</span><span style="color:var(--astro-code-token-string-expression)"> 'string'</span><span style="color:var(--astro-code-foreground)">) {</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">    return</span><span style="color:var(--astro-code-foreground)"> { kind</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-string-expression)"> 'product'</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> product</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-foreground)"> p };</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">  }</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  return</span><span style="color:var(--astro-code-foreground)"> { kind</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-string-expression)"> 'unusable'</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> why</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-string-expression)"> 'kind or fields'</span><span style="color:var(--astro-code-foreground)"> };</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">}</span></span></code>
+```
+
+And the path around it. A not-found entry is saved only after the source has answered successfully that there is no product; a timeout is thrown by findProduct and leaves the cache untouched. An unusable entry is counted and answered from the source, but only a miss saves anything, so a rejected entry stays where it is:
+
+```
+<code><span class="line"><span style="color:var(--astro-code-token-keyword)">async</span><span style="color:var(--astro-code-token-keyword)"> function</span><span style="color:var(--astro-code-token-function)"> readCard</span><span style="color:var(--astro-code-foreground)">(want) {</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  const</span><span style="color:var(--astro-code-token-constant)"> key</span><span style="color:var(--astro-code-token-keyword)"> =</span><span style="color:var(--astro-code-token-function)"> productKey</span><span style="color:var(--astro-code-foreground)">(want);          </span><span style="color:var(--astro-code-token-comment)">// product:v1:north:P99:en-GB:GBP</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  const</span><span style="color:var(--astro-code-token-constant)"> found</span><span style="color:var(--astro-code-token-keyword)"> =</span><span style="color:var(--astro-code-token-function)"> classify</span><span style="color:var(--astro-code-foreground)">(</span><span style="color:var(--astro-code-token-keyword)">await</span><span style="color:var(--astro-code-token-constant)"> cache</span><span style="color:var(--astro-code-token-function)">.get</span><span style="color:var(--astro-code-foreground)">(key)</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> want);</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  if</span><span style="color:var(--astro-code-foreground)"> (</span><span style="color:var(--astro-code-token-constant)">found</span><span style="color:var(--astro-code-foreground)">.kind </span><span style="color:var(--astro-code-token-keyword)">===</span><span style="color:var(--astro-code-token-string-expression)"> 'product'</span><span style="color:var(--astro-code-token-keyword)"> ||</span><span style="color:var(--astro-code-token-constant)"> found</span><span style="color:var(--astro-code-foreground)">.kind </span><span style="color:var(--astro-code-token-keyword)">===</span><span style="color:var(--astro-code-token-string-expression)"> 'not-found'</span><span style="color:var(--astro-code-foreground)">) </span><span style="color:var(--astro-code-token-keyword)">return</span><span style="color:var(--astro-code-foreground)"> found;</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  if</span><span style="color:var(--astro-code-foreground)"> (</span><span style="color:var(--astro-code-token-constant)">found</span><span style="color:var(--astro-code-foreground)">.kind </span><span style="color:var(--astro-code-token-keyword)">===</span><span style="color:var(--astro-code-token-string-expression)"> 'unusable'</span><span style="color:var(--astro-code-foreground)">) </span><span style="color:var(--astro-code-token-constant)">rejectedEntries</span><span style="color:var(--astro-code-token-function)">.inc</span><span style="color:var(--astro-code-foreground)">(</span><span style="color:var(--astro-code-token-constant)">found</span><span style="color:var(--astro-code-foreground)">.why);</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  const</span><span style="color:var(--astro-code-token-constant)"> product</span><span style="color:var(--astro-code-token-keyword)"> =</span><span style="color:var(--astro-code-token-keyword)"> await</span><span style="color:var(--astro-code-token-constant)"> source</span><span style="color:var(--astro-code-token-function)">.findProduct</span><span style="color:var(--astro-code-foreground)">(want); </span><span style="color:var(--astro-code-token-comment)">// throws on a timeout</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  if</span><span style="color:var(--astro-code-foreground)"> (</span><span style="color:var(--astro-code-token-constant)">found</span><span style="color:var(--astro-code-foreground)">.kind </span><span style="color:var(--astro-code-token-keyword)">===</span><span style="color:var(--astro-code-token-string-expression)"> 'miss'</span><span style="color:var(--astro-code-foreground)">) {           </span><span style="color:var(--astro-code-token-comment)">// never save over a rejected entry</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">    if</span><span style="color:var(--astro-code-foreground)"> (product </span><span style="color:var(--astro-code-token-keyword)">===</span><span style="color:var(--astro-code-token-constant)"> null</span><span style="color:var(--astro-code-foreground)">) {</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">      await</span><span style="color:var(--astro-code-token-constant)"> cache</span><span style="color:var(--astro-code-token-function)">.set</span><span style="color:var(--astro-code-foreground)">(key</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-function)"> envelopeFor</span><span style="color:var(--astro-code-foreground)">(want</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-string-expression)"> 'not-found'</span><span style="color:var(--astro-code-foreground)">)</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> { ttlSeconds</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-constant)"> 5</span><span style="color:var(--astro-code-foreground)"> });</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">    } </span><span style="color:var(--astro-code-token-keyword)">else</span><span style="color:var(--astro-code-foreground)"> {</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">      await</span><span style="color:var(--astro-code-token-constant)"> cache</span><span style="color:var(--astro-code-token-function)">.set</span><span style="color:var(--astro-code-foreground)">(key</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-function)"> envelopeFor</span><span style="color:var(--astro-code-foreground)">(want</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-string-expression)"> 'product'</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> product)</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> { ttlSeconds</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-constant)"> 30</span><span style="color:var(--astro-code-foreground)"> });</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">    }</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">  }</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">  return</span><span style="color:var(--astro-code-foreground)"> product </span><span style="color:var(--astro-code-token-keyword)">===</span><span style="color:var(--astro-code-token-constant)"> null</span><span style="color:var(--astro-code-token-keyword)"> ?</span><span style="color:var(--astro-code-foreground)"> { kind</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-string-expression)"> 'not-found'</span><span style="color:var(--astro-code-foreground)"> } </span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-foreground)"> { kind</span><span style="color:var(--astro-code-token-keyword)">:</span><span style="color:var(--astro-code-token-string-expression)"> 'product'</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-foreground)"> product };</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">}</span></span></code>
+```
+
+The Redis client, its own timeouts and what happens when the cache itself fails belong to Caching with Redis.
+
+Consider what happens if a timeout is saved as not-found instead. P99 exists, the source stalls for a moment, and the server writes kind: "not-found" with its five-second lifetime. For the next five seconds every reader of that key is told, from the cache, that P99 doesn’t exist. The source may have recovered within a second, but nobody asks it.
+
+If P99 were as popular as P7, that would be about 1,250 wrong answers, each recorded as a hit. If the source is still timing out when the entry expires, the next miss saves another one. Meanwhile the source failure disappears from the error metrics, and the hit ratio looks better during the incident than before it.
+
+Some systems do cache failures on purpose, briefly, to stop a struggling source being retried by everyone at once. DNS resolvers are required to. They store the failure as a failure, under its own identity, and never as an answer that the name doesn’t exist. Whether this shop does that is a decision for Handling cache misses.
+
+A not-found value must also be told apart from present values that look empty. A product priced at zero is a product. A list with no matching items is a list, and caching it is fine. Code that tests whether the cached value is “truthy” blurs these cases; check the kind instead.
+
+An absence belongs to its context, as a product does. P99 being absent from north says nothing about south, and a result filtered by access belongs to the audience that was checked, so the key keeps the shop and any audience field. The absence stops being true the moment someone creates P99. How quickly the cache should find out is a question for Freshness and invalidation.
+
+## Checking a key design
+
+A key design can be tested with pairs of requests. Hold the source fixed and change one input at a time. Where the answers can differ, the keys must differ. Where the same permitted answer is safe to reuse, the keys should match.
+
+| Pair | Expected |
+| North P7 / south P7 | Different keys: independent products. |
+| Same card in another locale or currency | Different keys: another representation. |
+| Same list, another price limit, sort, page, size or projection | Different keys: another result. |
+| A list request whose price limit, page or page size is outside the contract’s set | No key: rejected, or answered without caching. |
+| Implicit page 1 / explicit page 1; tags in either order; en-gb / en-GB | Same key under the contract. |
+| Same card, another request ID or trace | Same key. |
+| Shop north:outlet / product outlet:P7 | Different keys, even with separators inside fields. |
+| Node and Python encodings of one tuple | Byte-identical keys. |
+| Trade and retail audiences, if their filtered cards are cached | Different keys, with the audience taken from the server’s decision. |
+| Old and new release after an incompatible format change | Different key versions, or a format both can read. |
+
+Then test the reader: a valid product, a valid not-found entry, no entry, and entries that are malformed, of an unknown schema or for another context. Each should land in the right one of the four results, and an entry the reader rejected should still be in the store afterwards. Every path that reads, fills, prewarms or deletes should use the same constructor. And before debugging a miss, read the keys actually in the store, for example with redis-cli --scan --pattern 'product:v1:north:P7:*'.
+
+The result is one contract for the shop’s cards. The key names an operation, a format and every input that can change the answer, in bytes that keep those inputs apart. The value says what it is, which request it answers, and whether it is a product or a recorded absence. That settles which requests may share an answer. The next question is for how long: Freshness and invalidation.
+
+## Where the numbers come from
+
+The shop, its traffic and its capacity are an illustrative model shared by this collection, not measurements of a production service. That covers the request rates for P7, the list and the whole fleet, and the fleet’s hit ratio. It also covers the list’s cost and size, the card fill time, the fleet’s fill allowance and both lifetimes. The assumption that readers rarely revisit a card within 30 seconds is invented for the personalisation estimate.
+
+The Redis observations were made on 30 November 2026 with two disposable, local Redis 7.0.15 servers. One was standalone. The other was started in cluster mode so that CLUSTER KEYSLOT could report hash slots. They produced the separator collision, the memory figures, the hash slots and the SLOWLOG entry. The query-string sorting and the encoder outputs were run with Node 22.23.5 and Python 3.13.18. The digest-reversal timing is from a single Python thread on a 4-vCPU Linux host; it shows the order of magnitude, not a benchmark.
+
+The Steam figures come from Valve’s own statement about the incident.
+
+## Sources and further reading
+
+- Redis, Keys and values: binary-safe keys up to 512 MB, the advice to hash very long keys, the colon convention and the absence of namespaces.
+- Redis, Cluster specification: hash slots and hash tags; and ACL key patterns.
+- memcached, protocol.txt: the 250-character key limit of the text protocol. Cloudflare, Workers KV limits: 512-byte keys.
+- Django 5.2, the cache framework: key prefixes, versions, key transformation and the portability warning; its template-fragment key length-prefixes each argument before hashing.
+- Spring Framework, declarative caching annotations: default key generation and the advice to declare keys explicitly.
+- Rails, Upgrading Ruby on Rails (the 7.0 cache format) and Caching with Rails (stable keys with versions stored in entries).
+- WHATWG, URL Standard: URLSearchParams; IETF, RFC 3986 §6 on comparing URIs without false positives; RFC 5646 §2.1.1 on the case of language tags.
+- IETF, RFC 8259, JSON, and RFC 8785, the JSON Canonicalization Scheme.
+- James Kettle, Practical Web Cache Poisoning, PortSwigger, 2018: cache keys and unkeyed inputs. IETF, RFC 9111, HTTP caching, for the HTTP cache key and its handling of authorised requests.
+- OWASP, Authorization Cheat Sheet: validate the permissions on every request.
+- Valve, statement on the Steam store caching incident, December 2015.
+- US Federal Trade Commission, Office of Technology, No, hashing still doesn’t make your data anonymous, 2024.
+- Amazon Builders’ Library, Caching challenges and strategies: reading formats written by earlier versions, the load caused by discarding them, and negative caching.
+- IETF, RFC 2308 and RFC 9520: DNS negative caching, and caching resolution failures separately from absence.
