@@ -30,7 +30,7 @@ const ringIcon = (x, y, r = 34, colour = '--teal') => `<circle cx="${x}" cy="${y
 const svg = (body, small, W, H) => `<svg class="story-${small ? 'portrait' : 'landscape'}" viewBox="0 0 ${W} ${H}" aria-hidden="true">${body}</svg>`;
 const scene = def => ({
   replayResetsVariant: false, visibilityThreshold: .35, defaultVariant: 'story', ...def,
-  render: (t, v) => def.draw(clamp(t), v ?? def.defaultVariant ?? 'story', false) + def.draw(clamp(t), v ?? def.defaultVariant ?? 'story', true),
+  render: (t, v) => def.draw(clamp(t), false, v ?? def.defaultVariant ?? 'story') + def.draw(clamp(t), true, v ?? def.defaultVariant ?? 'story'),
 });
 
 // ---------------------------------------------------------------- 1. What a hit removes
@@ -44,7 +44,7 @@ export function workRows(variant) {
 }
 function work(t, small, v) {
   const W = small ? 440 : 760, L = small ? 22 : 40, R = small ? 330 : 600, scale = (R - L) / 20;
-  const rows = workRows(v), ys = small ? [70, 245, 395] : [70, 200, 330];
+  const rows = workRows(v), ys = small ? [70, 245, 395] : [70, 212, 342];
   let s = '';
   rows.forEach((row, i) => {
     const y = ys[i], p = ease(phase(t, i * .22, i * .22 + .45));
@@ -63,9 +63,9 @@ function work(t, small, v) {
     desc.forEach((line, j) => { s += T(L, y + 52 + j * 24, line, { size: small ? 17 : 18, colour: '--color-text-secondary', anchor: 'start' }); });
   });
   const saved = v === 'fixed' ? ['A card hit saves about 4.6 ms,', 'a row hit about 1.6 ms'] : ['A card hit saves about 19.6 ms,', 'a row hit about 16.6 ms'];
-  const oy = small ? 490 : 448;
+  const oy = small ? 490 : 458;
   if (t > .8) s += small ? T(W / 2, oy, saved[0], { size: 20 }) + T(W / 2, oy + 28, saved[1], { size: 20 }) : T(W / 2, oy, `${saved[0]} ${saved[1]}`, { size: 22 });
-  return svg(s, small, W, small ? 540 : 480);
+  return svg(s, small, W, small ? 540 : 490);
 }
 
 // ---------------------------------------------------------------- 2. Reuse follows the requests
@@ -79,13 +79,13 @@ export function reuseState(t) {
   return { completed, hits, misses: completed - hits, seen };
 }
 function reuse(t, small) {
-  const W = small ? 440 : 760, A = [small ? 50 : 75, 290], S = [small ? 170 : 280, 290], C = [small ? 340 : 540, 205], D = [small ? 340 : 660, 395];
+  const W = small ? 440 : 760, A = [small ? 50 : 75, 300], S = [small ? 170 : 280, 300], C = [small ? 340 : 540, 225], D = [small ? 340 : 660, 405];
   const state = reuseState(t);
   let s = T(W / 2, 40, 'Requests, in arrival order', { size: 19, colour: '--color-text-secondary' });
   trace.forEach((k, i) => {
     const x = 40 + i * (W - 80) / 7, done = i < state.completed;
     s += done ? disc(x, 85, productColours[k], small ? 15 : 18) : `<circle cx="${r1(x)}" cy="85" r="${small ? 15 : 18}" fill="var(--color-surface)" stroke="var(${productColours[k]})" stroke-width="1.8"/>`;
-    s += T(x, 91, ['M', 'S', 'B'][k], { size: 16, weight: 600 });
+    s += T(x, 128, productNames[k], { size: small ? 13 : 16, colour: '--color-text-secondary' });
   });
   s += P(`M${A[0] + 28} ${A[1]}L${S[0] - 31} ${S[1]}`) + P(`M${S[0]} ${S[1]}L${C[0]} ${C[1]}`) + P(`M${S[0]} ${S[1]}L${D[0]} ${D[1]}`);
   s += app(...A) + server(...S) + database(...D, 'Database');
@@ -100,8 +100,7 @@ function reuse(t, small) {
     s += disc(path[j][0] + (path[j + 1][0] - path[j][0]) * f, path[j][1] + (path[j + 1][1] - path[j][1]) * f, productColours[k], 11);
   }
   s += T(W / 2, 540, `${state.misses} misses · ${state.hits} hits${state.completed === 8 ? ' · hit ratio 5 ÷ 8' : ''}`, { size: small ? 21 : 24, weight: 600 });
-  productNames.forEach((name, i) => { const x = W / 2 + (i - 1) * (small ? 120 : 150); s += disc(x - 30, 581, productColours[i], 8) + T(x + 8, 588, name, { size: 18 }); });
-  return svg(s, small, W, 610);
+  return svg(s, small, W, 575);
 }
 
 // ---------------------------------------------------------------- 3. One page, 24 lookups
@@ -150,8 +149,9 @@ function saved(t, small) {
   let s = '';
   const p = ease(phase(t, .1, .8));
   if (!small) {
-    const L = 30, h0 = 300, h1 = 530, bw = 190, ys = [110, 210, 310];
-    s += T(h0, 45, 'Hits a second', { size: 19, weight: 600, anchor: 'start' }) + T(h1, 45, 'Database time saved each second', { size: 19, weight: 600, anchor: 'start' });
+    const L = 30, h0 = 285, h1 = 505, bw = 160, ys = [120, 220, 320];
+    s += T(h0, 38, 'Hits', { size: 19, weight: 600, anchor: 'start' }) + T(h0, 62, 'a second', { size: 19, weight: 600, anchor: 'start' });
+    s += T(h1, 38, 'Database time saved', { size: 19, weight: 600, anchor: 'start' }) + T(h1, 62, 'each second', { size: 19, weight: 600, anchor: 'start' });
     candidates.forEach((c, i) => {
       const y = ys[i];
       s += T(L, y, c.label, { size: 20, weight: 600, anchor: 'start' }) + T(L, y + 26, c.note, { size: 16, colour: '--color-text-secondary', anchor: 'start' });
@@ -159,8 +159,8 @@ function saved(t, small) {
       s += P(`M${h0} ${y - 22}V${y + 22}`, { colour: '--color-rule', width: 1 }) + rect(h0, y - 9, wh, 20, '--teal', 4) + T(h0 + Math.max(wh, 1) + 8, y + 7, c.hitText, { size: 18, anchor: 'start' });
       s += P(`M${h1} ${y - 22}V${y + 22}`, { colour: '--color-rule', width: 1 }) + rect(h1, y - 9, ws, 20, '--gold', 4) + T(h1 + Math.max(ws, 1) + 8, y + 7, c.savedText, { size: 18, anchor: 'start' });
     });
-    if (t > .85) s += T(W / 2, 385, 'Similar hit counts; one candidate saves twelve times the work', { size: 20 });
-    return svg(s, small, W, 410);
+    if (t > .85) s += T(W / 2, 395, 'Similar hit counts; one candidate saves twelve times the work', { size: 20 });
+    return svg(s, small, W, 420);
   }
   const L = 20, bw = 300;
   [['Hits a second', 'hits', 400, '--teal', 'hitText', 40], ['Database time saved each second', 'saved', 60, '--gold', 'savedText', 330]].forEach(([title, key, max, colour, label, top]) => {
@@ -197,7 +197,7 @@ export function tailState(v) {
   return { h, p50: p50 < 1 ? '0.4' : String(Math.round(p50)), p99: p99 < 1 ? '0.4' : String(Math.round(p99)), p99Hit: p99 < 1 };
 }
 function tail(t, small, v) {
-  const W = small ? 440 : 760, x0 = small ? 54 : 76, x1 = small ? 420 : 736, step = (x1 - x0) / 99, bw = step * .68, H = small ? 130 : 150, top = 65, max = 65;
+  const W = small ? 440 : 760, x0 = small ? 54 : 76, x1 = small ? 420 : 736, step = (x1 - x0) / 99, bw = step * .68, H = small ? 130 : 150, top = 30, max = 65;
   const h = tailRatio(v), state = tailState(v);
   const panels = [['No cache', null, '--gold'], [`With the cache: ${state.h * 100}% hits`, h, '--teal']];
   let s = '';
@@ -210,16 +210,16 @@ function tail(t, small, v) {
     for (let k = 1; k <= 99; k++) {
       if (k / 99 > p + 1e-9) break;
       const ms = tailAt(k / 100, hh), x = x0 + (k - 1) * step, c = hh === null ? colour : ms < 1 ? '--teal' : '--coral';
-      s += rect(x, y(ms) - (ms < 1 ? 2 : 0), bw, Math.max(2, base - y(ms)), c, 1);
+      s += rect(x, Math.min(y(ms), base - 4), bw, Math.max(4, base - y(ms)), c, 1);
     }
     if (p >= 1) {
       const ms = tailAt(.99, hh), x = x0 + 98 * step + bw / 2;
       const tag = `p99 ${ms < 1 ? '0.4' : Math.round(ms)} ms`;
       s += P(`M${x} ${y(ms) - 6}V${y(ms) - 18}`, { colour: '--color-text', width: 1.4 }) + T(x + 4, y(ms) - 24, tag, { size: small ? 16 : 18, weight: 600, anchor: 'end' });
-      s += T(x0 + (small ? 6 : 10), base - H + 6, `median ${hh === null ? 20 : state.p50} ms`, { size: small ? 15 : 17, colour: '--color-text-secondary', anchor: 'start' });
+      s += T(x0, base + 24, `median ${hh === null ? 20 : state.p50} ms`, { size: small ? 15 : 17, colour: '--color-text-secondary', anchor: 'start' });
     }
   });
-  const by = top + 40 + 2 * H + 95 + 30;
+  const by = top + 40 + 2 * H + 95 + 62;
   s += T(W / 2, by, small ? 'Requests from fastest to slowest' : 'Requests from fastest to slowest: 1st to 99th percentile', { size: small ? 16 : 18, colour: '--color-text-secondary' });
   const lx = W / 2 - (small ? 150 : 170);
   s += rect(lx, by + 22, 14, 14, '--teal', 2) + T(lx + 22, by + 34, 'hit', { size: 16, anchor: 'start' }) + rect(lx + 80, by + 22, 14, 14, '--coral', 2) + T(lx + 102, by + 34, 'miss', { size: 16, anchor: 'start' }) + rect(lx + 170, by + 22, 14, 14, '--gold', 2) + T(lx + 192, by + 34, 'source read', { size: 16, anchor: 'start' });
@@ -244,10 +244,11 @@ function fleet(t, small, v) {
     const [cx, oy] = columns[i], d = model[kind];
     s += T(cx, oy + 36, title, { size: small ? 20 : 21, weight: 600 });
     const rows = n / cols, gx = cx - (cols - 1) * sp / 2, gy = oy + 72;
-    const ring = [cx, gy + (rows - 1) * sp + 52];
+    const ring = [cx, gy + (rows - 1) * sp * (n === 40 ? .82 : .9) + 50];
+    const spot = k => [gx + (k % cols) * sp, gy + Math.floor(k / cols) * sp * (n === 40 ? .82 : .9)];
+    if (kind === 'shared') for (let k = 0; k < n; k++) s += P(`M${spot(k)[0]} ${spot(k)[1]}L${ring[0]} ${ring[1]}`, { colour: '--color-rule', width: .9 });
     for (let k = 0; k < n; k++) {
-      const x = gx + (k % cols) * sp, y = gy + Math.floor(k / cols) * sp * (n === 40 ? .82 : .9);
-      if (kind === 'shared') s += P(`M${x} ${y}L${ring[0]} ${ring[1]}`, { colour: '--color-rule', width: .9 });
+      const [x, y] = spot(k);
       if (kind === 'local') s += `<circle cx="${x}" cy="${y}" r="${r + 5}" fill="none" stroke="var(--teal)" stroke-width="1.5"/>`;
       s += `<circle cx="${x}" cy="${y}" r="${r}" fill="var(--color-surface)" stroke="var(--color-text-secondary)" stroke-width="1.4"/>`;
     }
@@ -275,15 +276,15 @@ function placement(t, small) {
   const node = (x, y, value, expiry, label, stale) => {
     let g = server(x - (small ? 38 : 48), y, label);
     g += value ? chip(x + (small ? 34 : 44), y, value, stale ? '--coral' : '--teal', { size: 20 }) : T(x + (small ? 34 : 44), y + 7, 'empty', { size: 17, colour: '--color-text-secondary' });
-    g += T(x + (small ? 34 : 44), y + 44, expiry, { size: small ? 15 : 17, colour: '--color-text-secondary' });
+    g += small ? T(x - 2, y + 86, expiry, { size: 15, colour: '--color-text-secondary' }) : T(x + 44, y + 44, expiry, { size: 17, colour: '--color-text-secondary' });
     return g;
   };
   s += T(W / 2, 100, 'A cache in each Server', { size: 20, colour: '--color-text-secondary' });
   s += node(W * .27, 170, a, now >= 31 ? 'until 61 s' : 'until 30 s', 'Server A', updated && a === '£20');
   s += node(W * .73, 170, b, now >= 10 ? 'until 40 s' : 'not filled yet', 'Server B', updated && b === '£20');
-  s += T(W / 2, 285, now >= 31 ? 'A refilled; B still holds £20' : now >= 20 ? 'The source changes; the copies stay' : 'Each Server fills its own copy', { size: small ? 19 : 21 });
-  s += P(`M20 320H${W - 20}`, { colour: '--color-rule' });
-  s += T(W / 2, 362, 'One shared cache', { size: 20, colour: '--color-text-secondary' });
+  s += T(W / 2, small ? 300 : 285, now >= 31 ? 'A refilled; B still holds £20' : now >= 20 ? 'The source changes; the copies stay' : 'Each Server fills its own copy', { size: small ? 19 : 21 });
+  s += P(`M20 ${small ? 330 : 320}H${W - 20}`, { colour: '--color-rule' });
+  s += T(W / 2, small ? 368 : 362, 'One shared cache', { size: 20, colour: '--color-text-secondary' });
   s += ringIcon(W / 2, 430, 36) + (shared ? T(W / 2, 438, shared, { size: 21, weight: 600 }) : T(W / 2, 436, 'empty', { size: 16, colour: '--color-text-secondary' }));
   s += T(W / 2, 498, now >= 31 ? 'until 61 s' : 'until 30 s', { size: 17, colour: '--color-text-secondary' });
   s += T(W / 2, 545, now >= 31 ? 'Both Servers now read £22' : now >= 20 ? 'Shared, and still behind the source' : 'One fill serves both Servers', { size: small ? 19 : 21 });
@@ -296,41 +297,41 @@ export const layerModel = { requests: 20000, local: 8872, redisLookups: 11128, r
 function layerCounts(t, small) {
   const W = small ? 440 : 760, m = layerModel, k = (small ? 90 : 110) / m.requests, p1 = phase(t, 0, .35), p2 = phase(t, .35, .7);
   const h0 = m.requests * k, hl = m.local * k, hr = m.redisLookups * k, hh = m.redisHits * k, hf = m.fills * k;
-  const band = (d, w, colour, p, opacity = .5) => p <= 0 ? '' : `<path d="${d}" fill="none" stroke="var(${colour})" stroke-width="${r1(Math.max(2, w))}" stroke-linecap="butt" opacity="${opacity}" pathLength="1" stroke-dasharray="${r1(p)} 1"/>`;
+  const band = (d, w, colour, p, opacity = 1) => p <= 0 ? '' : `<path d="${d}" fill="none" stroke="var(${colour})" stroke-width="${r1(Math.max(2, w))}" stroke-linecap="butt" opacity="${opacity}" pathLength="1" stroke-dasharray="${r1(p)} 1"/>`;
   let s = '';
   if (!small) {
-    const y = 150, Lx = 245, Rx = 480, Dx = 680, yL = y + h0 / 2 - hl / 2, yR = y - h0 / 2 + hr / 2, yH = yR + hr / 2 - hh / 2, yF = yR - hr / 2 + hf / 2;
-    s += band(`M30 ${y}H${Lx}`, h0, '--blue', 1, .35);
+    const y = 200, Lx = 245, Rx = 480, Dx = 680, yL = y + h0 / 2 - hl / 2, yR = y - h0 / 2 + hr / 2, yH = yR + hr / 2 - hh / 2, yF = yR - hr / 2 + hf / 2;
+    s += band(`M30 ${y}H${Lx}`, h0, '--blue', 1, .8);
     s += band(`M${Lx} ${yL}Q${Lx + 70} ${yL} ${Lx + 110} ${y + 175}`, hl, '--teal', p1);
-    s += band(`M${Lx} ${yR}H${Rx}`, hr, '--blue', p1, .35);
+    s += band(`M${Lx} ${yR}H${Rx}`, hr, '--blue', p1, .8);
     s += band(`M${Rx} ${yH}Q${Rx + 70} ${yH} ${Rx + 110} ${y + 175}`, hh, '--teal', p2);
-    s += band(`M${Rx} ${yF}H${Dx - 34}`, hf, '--gold', p2, .9);
-    s += T(30, y - 80, '20,000 card requests a second', { size: 19, weight: 600, anchor: 'start' });
-    s += ringIcon(Lx, y, 30) + T(Lx, y - 70, 'Local copies', { size: 18 }) + T(Lx, y - 48, '1 s, each Server', { size: 15, colour: '--color-text-secondary' });
-    s += ringIcon(Rx, yR, 30) + T(Rx, yR - 66, 'Redis', { size: 18 }) + T(Rx, yR - 44, '30 s', { size: 15, colour: '--color-text-secondary' });
+    s += band(`M${Rx} ${yF}H${Dx - 34}`, hf, '--gold', p2, 1);
+    s += T(30, y - 140, '20,000 card requests a second', { size: 19, weight: 600, anchor: 'start' });
+    s += ringIcon(Lx, y, 30) + T(Lx, y - 92, 'Local copies', { size: 18 }) + T(Lx, y - 70, '1 s, each Server', { size: 15, colour: '--color-text-secondary' });
+    s += ringIcon(Rx, yR, 30) + T(Rx, y - 92, 'Redis', { size: 18 }) + T(Rx, y - 70, '30 s', { size: 15, colour: '--color-text-secondary' });
     s += database(Dx, yF, 'Database');
-    if (p1 > .9) s += T(Lx + 110, y + 205, '8,900 answered locally', { size: 18, weight: 600 }) + T(Lx + 110, y + 229, '44% of requests', { size: 16, colour: '--color-text-secondary' }) + T((Lx + Rx) / 2, yR - 42, '11,100 lookups', { size: 17 });
-    if (p2 > .9) s += T(Rx + 115, y + 205, '9,900 answered by Redis', { size: 18, weight: 600 }) + T(Rx + 115, y + 229, '89% of the lookups it sees', { size: 16, colour: '--color-text-secondary' }) + T((Rx + Dx) / 2 - 12, yF - 18, '1,200 fills', { size: 17, weight: 600 });
-    if (t > .85) s += T(W / 2, 450, 'Overall 94% answered from a copy: 0.44 + 0.56 × 0.89', { size: 20 });
-    return svg(s, small, W, 480);
+    if (p1 > .9) s += T(Lx + 110, y + 205, '8,900 answered locally', { size: 18, weight: 600 }) + T(Lx + 110, y + 229, '44% of requests', { size: 16, colour: '--color-text-secondary' }) + T((Lx + Rx) / 2 + 30, y + 34, '11,100 lookups', { size: 17 });
+    if (p2 > .9) s += T(Rx + 115, y + 205, '9,900 answered by Redis', { size: 18, weight: 600 }) + T(Rx + 115, y + 229, '89% of the lookups it sees', { size: 16, colour: '--color-text-secondary' }) + T((Rx + Dx) / 2 + 10, yF - 16, '1,200 fills', { size: 17, weight: 600 });
+    if (t > .85) s += T(W / 2, 495, 'Overall 94% answered from a copy: 0.44 + 0.56 × 0.89', { size: 20 });
+    return svg(s, small, W, 520);
   }
   const x = 150, Ly = 170, Ry = 380, Dy = 600, xL = x + h0 / 2 - hl / 2, xR = x - h0 / 2 + hr / 2, xH = xR + hr / 2 - hh / 2, xF = xR - hr / 2 + hf / 2;
-  s += band(`M${x} 70V${Ly}`, h0, '--blue', 1, .35);
+  s += band(`M${x} 70V${Ly}`, h0, '--blue', 1, .8);
   s += band(`M${xL} ${Ly}Q${xL} ${Ly + 60} ${x + 190} ${Ly + 90}`, hl, '--teal', p1);
-  s += band(`M${xR} ${Ly}V${Ry}`, hr, '--blue', p1, .35);
+  s += band(`M${xR} ${Ly}V${Ry}`, hr, '--blue', p1, .8);
   s += band(`M${xH} ${Ry}Q${xH} ${Ry + 60} ${x + 190} ${Ry + 90}`, hh, '--teal', p2);
-  s += band(`M${xF} ${Ry}V${Dy - 36}`, hf, '--gold', p2, .9);
+  s += band(`M${xF} ${Ry}V${Dy - 36}`, hf, '--gold', p2, 1);
   s += T(20, 40, '20,000 card requests a second', { size: 18, weight: 600, anchor: 'start' });
   s += ringIcon(x, Ly, 28) + T(x - 64, Ly - 4, 'Local', { size: 16, anchor: 'end' }) + T(x - 64, Ly + 16, '1 s', { size: 14, colour: '--color-text-secondary', anchor: 'end' });
   s += ringIcon(xR, Ry, 28) + T(xR - 40, Ry - 4, 'Redis', { size: 16, anchor: 'end' }) + T(xR - 40, Ry + 16, '30 s', { size: 14, colour: '--color-text-secondary', anchor: 'end' });
   s += database(xF, Dy, 'Database');
-  if (p1 > .9) s += T(x + 200, Ly + 122, '8,900 answered', { size: 17, weight: 600 }) + T(x + 200, Ly + 144, 'locally: 44%', { size: 16, colour: '--color-text-secondary' }) + T(xR - 40, (Ly + Ry) / 2 + 6, '11,100 lookups', { size: 16, anchor: 'end' });
+  if (p1 > .9) s += T(x + 200, Ly + 122, '8,900 answered', { size: 17, weight: 600 }) + T(x + 200, Ly + 144, 'locally: 44%', { size: 16, colour: '--color-text-secondary' }) + T(xR - 46, (Ly + Ry) / 2, '11,100', { size: 15, anchor: 'end' }) + T(xR - 46, (Ly + Ry) / 2 + 20, 'lookups', { size: 15, anchor: 'end' });
   if (p2 > .9) s += T(x + 200, Ry + 122, '9,900 answered by', { size: 17, weight: 600 }) + T(x + 200, Ry + 144, 'Redis: 89% of', { size: 16, colour: '--color-text-secondary' }) + T(x + 200, Ry + 164, 'its lookups', { size: 16, colour: '--color-text-secondary' }) + T(xF - 20, Dy - 60, '1,200 fills', { size: 16, weight: 600, anchor: 'end' });
   if (t > .85) s += T(W / 2, 715, 'Overall 94%: 0.44 + 0.56 × 0.89', { size: 19 });
   return svg(s, small, W, 740);
 }
 function layerChange(t, small) {
-  const W = small ? 440 : 760, L = small ? 120 : 170, R = W - 30, x = sec => L + (R - L) * sec / 1.5, now = 1.5 * ease(phase(t, 0, .85));
+  const W = small ? 440 : 760, L = small ? 132 : 170, R = W - 24, x = sec => L + (R - L) * sec / 1.5, now = 1.5 * ease(phase(t, 0, .85));
   const rows = [
     ['Database', [[0, .3, '£20', '--gold'], [.3, 1.5, '£22', '--gold']]],
     ['Redis', [[0, .3, '£20', '--teal'], [1.0, 1.5, '£22', '--teal']]],
@@ -340,7 +341,7 @@ function layerChange(t, small) {
   let s = '';
   rows.forEach(([label, spans], i) => {
     const y = 90 + i * 80;
-    s += T(L - 14, y + 6, label, { size: small ? 16 : 19, anchor: 'end' }) + P(`M${L} ${y}H${R}`, { colour: '--color-rule', width: 1 });
+    s += T(L - 12, y + 6, label, { size: small ? 15 : 19, anchor: 'end' }) + P(`M${L} ${y}H${R}`, { colour: '--color-rule', width: 1 });
     for (const [a, b, value, colour, staleFrom] of spans) {
       if (now <= a) continue;
       const e = Math.min(b, now);
@@ -353,8 +354,8 @@ function layerChange(t, small) {
   s += P(`M${x(.3)} 55V${90 + 3 * 80 + 25}`, { colour: '--color-text', width: 1.3, dash: '5 5' });
   for (const sec of [0, .5, 1, 1.5]) s += T(x(sec), 90 + 3 * 80 + 48, `${sec} s`, { size: 15, colour: '--color-text-secondary' });
   s += T(x(.3) + 6, 50, 'price changes; Redis key deleted', { size: small ? 14 : 16, anchor: 'start' });
-  if (t > .9) s += T(W / 2, 470, small ? 'Local copies keep £20 until they expire' : 'The delete reaches Redis; local copies keep £20 until they expire', { size: small ? 18 : 20, weight: 600 });
-  return svg(s, small, W, 500);
+  if (t > .9) s += T(W / 2, 440, small ? 'Local copies keep £20 until they expire' : 'The delete reaches Redis; local copies keep £20 until they expire', { size: small ? 18 : 20, weight: 600 });
+  return svg(s, small, W, 465);
 }
 const layers = (t, small, v) => v === 'change' ? layerChange(t, small) : layerCounts(t, small);
 
@@ -365,8 +366,8 @@ const phaseInfo = [['empty', 'From empty', '9,800 at first'], ['steady', 'Warm a
 function phases(t, small) {
   const W = small ? 440 : 760, max = 21000;
   const layout = small
-    ? phaseInfo.map((_, i) => ({ x: 60 + (i % 2) * 195, y: 70 + Math.floor(i / 2) * 300, w: 165, h: 190 }))
-    : phaseInfo.map((_, i) => ({ x: 78 + i * 172, y: 80, w: 150, h: 260 }));
+    ? phaseInfo.map((_, i) => ({ x: 60 + (i % 2) * 195, y: 95 + Math.floor(i / 2) * 330, w: 165, h: 170 }))
+    : phaseInfo.map((_, i) => ({ x: 78 + i * 172, y: 100, w: 150, h: 250 }));
   let s = '';
   layout.forEach(({ x, y, w, h }, i) => {
     const [key, title, note] = phaseInfo[i], base = y + h, Y = n => base - h * n / max, X = k => x + w * (k + .5) / 40;
@@ -379,13 +380,14 @@ function phases(t, small) {
     const p = phase(t, i * .2, i * .2 + .2), series = phaseSeries[key], shown = Math.floor(p * 40);
     if (shown > 0) s += P(series.slice(0, shown).map((n, k) => `${k ? 'L' : 'M'}${r1(X(k))} ${r1(Y(n))}`).join(''), { colour: '--gold', width: 2.4 });
     if (key === 'shifted') s += P(`M${X(3.5)} ${base}V${base + 8}`, { colour: '--color-text', width: 1.4 }) + T(X(3.5), base + 40, 'shift', { size: 13, colour: '--color-text-secondary' });
-    if (p >= 1) s += T(x + w / 2, key === 'down' ? Y(20000) + 26 : Y(14000), note, { size: small ? 14 : 15 });
+    const at = { empty: [X(0) + 10, Y(9800) + 5, 'start'], steady: [x + w / 2, Y(4200), 'middle'], shifted: [X(5) + 6, Y(3712) + 5, 'start'], down: [x + w / 2, Y(20000) + 28, 'middle'] }[key];
+    if (p >= 1) s += T(at[0], at[1], note, { size: small ? 14 : 15, anchor: at[2] });
     if (key === 'steady' && t > .9) s += P(`M${x} ${base + 50}H${x + w}`, { colour: '--teal', width: 2 }) + T(x + w / 2, base + 74, 'a warmed-only test', { size: 15 }) + T(x + w / 2, base + 94, 'sees only this', { size: 15 });
   });
-  const ly = small ? 690 : 470;
+  const ly = small ? 705 : 470;
   s += P(`M${W / 2 - (small ? 170 : 200)} ${ly - 5}H${W / 2 - (small ? 140 : 170)}`, { colour: '--color-text', width: 1.3, dash: '5 4' }) + T(W / 2 - (small ? 132 : 162), ly, 'fill allowance, 2,000 a second', { size: 15, anchor: 'start' });
   s += T(small ? 20 : 20, small ? 30 : 30, 'Card fills offered to the database, per second', { size: small ? 16 : 18, colour: '--color-text-secondary', anchor: 'start' });
-  return svg(s, small, W, small ? 715 : 495);
+  return svg(s, small, W, small ? 730 : 495);
 }
 
 const workAlt = v => {
@@ -440,7 +442,7 @@ export const scenes = {
     actions: [{ value: 'counts', label: 'Where requests are answered' }, { value: 'change', label: 'After a price change' }],
     alt: 'Of 20,000 card requests a second, about 8,900 are answered by 1-second local copies. The remaining 11,100 reach Redis, which answers about 9,900, or 89% of what it sees. About 1,200 become database fills. Overall, 94% are answered from a copy.',
     altFor: v => v === 'change' ? 'P7’s price changes to £22 at 0.3 seconds and its Redis key is deleted. Server A’s local copy of £20 lasts until 1.0 second and Server B’s until 1.2 seconds; each then refills with £22.' : 'Of 20,000 card requests a second, about 8,900 are answered by 1-second local copies. The remaining 11,100 reach Redis, which answers about 9,900, or 89% of what it sees. About 1,200 become database fills. Overall, 94% are answered from a copy.',
-    caption: 'A 1-second local layer on each of the 20 Servers, ahead of Redis’s 30-second entries. Band widths are proportional to requests a second, computed from the invented model.',
+    caption: 'A 1-second local layer on each of the 20 Servers, ahead of Redis’s 30-second entries. In the counts, band widths are proportional to requests a second, computed from the invented model.',
   }),
   phases: scene({
     title: 'What a warmed test leaves out', duration: 9000, draw: phases,
