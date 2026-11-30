@@ -1,0 +1,66 @@
+# versioned-fills-lab.py output. Redis 7.0.15, loopback, Linux, Python 3.13 stdlib, 2026-11-30T15:53Z.
+# Run: mkdir -p run && LABDIR=$PWD/run python3 -I versioned-fills-lab.py e1_token_and_watch_and_ifeq e4_revision_max e5_eviction e6_snapshot e7_failover e8_counter e9_cluster
+E1/E2/E3: token protocol, WATCH without placeholder, IFEQ on 7.0
+  A: SET K loading:tokA NX PX 5000                           -> 'OK'
+  B: SET K loading:tokB NX PX 5000                           -> None
+  (A reads revision 1; revision 2 commits) worker: DEL K     -> 1
+  A: EVAL publish tokA rev1                                  -> 0
+  GET K                                                      -> None
+  A: SET K ready IFEQ loading:tokA PX 30000 (7.0.15)         -> 'ERR:ERR syntax error'
+  -- WATCH with no placeholder (key absent at miss)
+  A: WATCH K                                                 -> 'OK'
+  (A reads rev1; rev2 commits) worker: DEL K                 -> 0
+  A: MULTI                                                   -> 'OK'
+  A: EXEC                                                    -> ['OK']
+  GET K                                                      -> 'ready:{"id":"P7","price_pence":2000,"revision":1}'
+  PTTL K                                                     -> 30000
+  -- WATCH on a reservation record
+  A: WATCH K                                                 -> 'OK'
+  worker: DEL K                                              -> 1
+  A: EXEC                                                    -> None
+  GET K                                                      -> None
+E4: remembered maximum revision
+  invalidate rev2                                            -> 2
+  late invalidate rev1 (reordered)                           -> 2
+  publish candidate rev1                                     -> 0
+  DEL meta (models eviction/restart of metadata)             -> 1
+  publish rev1, missing=zero                                 -> 1
+  publish rev1, missing=unknown                              -> -1
+E5: metadata eviction under maxmemory
+  allkeys-lru: 20,000 card SETs, 2mb; meta still present?    -> 0
+  allkeys-lru: evicted_keys:16855, write errors              -> 0
+  volatile-lru: 20,000 card SETs, 2mb; meta still present?   -> 1
+  volatile-lru: evicted_keys:16854, write errors             -> 0
+E6: restart from a snapshot resurrects a revoked reservation
+  A: reserve tokA PX 60000                                   -> 'OK'
+  SAVE (snapshot while A is loading)                         -> 'OK'
+  worker: DEL K (revokes A)                                  -> 1
+  restart from that snapshot after 0s; GET K                 -> 'loading:tokA'
+  A: publish tokA rev1                                       -> 1
+  A: reserve tokA PX 1000                                    -> 'OK'
+  SAVE (snapshot while A is loading)                         -> 'OK'
+  worker: DEL K (revokes A)                                  -> 1
+  restart from that snapshot after 1.5s; GET K               -> None
+  A: publish tokA rev1                                       -> 0
+E7: failover to a replica that missed the DEL
+  primary: A reserves tokA PX 5000                           -> 'OK'
+  primary: WAIT 1 100                                        -> 1
+  replica: GET K                                             -> 'loading:tokA'
+  replica cut off: REPLICAOF NO ONE (models failover before DEL ships) -> 'OK'
+  old primary: DEL K                                         -> 1
+  old primary: WAIT 1 100                                    -> 0
+  new primary: GET K                                         -> 'loading:tokA'
+  A -> new primary: publish tokA rev1                        -> 1
+  new primary: GET K                                         -> 'ready:{"id":"P7","price_pence":2000,"revision":1}'
+E8: per-key counter reset (ABA)
+  A: INCR attempt counter                                    -> 1
+  A: reserve loading:1                                       -> 'OK'
+  restart empty; B: INCR                                     -> 1
+  B: reserve loading:1                                       -> 'OK'
+  A: publish token 1 with rev1                               -> 1
+  GET K                                                      -> 'ready:{"id":"P7","price_pence":2000,"revision":1}'
+  B: publish token 1 with rev2                               -> 0
+E9: two-key script in cluster mode
+  EVAL rev script, keys in different slots                   -> "ERR:CROSSSLOT Keys in request don't hash to the same slot"
+  CLUSTER KEYSLOT card / meta                                -> (1056, 13790)
+  EVAL with hash-tagged keys                                 -> -1

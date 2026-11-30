@@ -55,6 +55,9 @@ questions, so these are written first, as the plan skill requires.
 - Cache memory: the example record adds invented production value sizes (about 1 KiB
   per card, about 20 KiB for the under-GBP-21.00 list). The planner's Redis 7.0.15
   measurements go into the dossier as Observed through the research stage.
+- A timeout cached as "not found": Cache keys owns the concept (its question 8),
+  because it owns cached absence. Redis question 4 is refocused on how the adapter's code
+  tells a cache failure from a source failure, once the Redis researcher has finished.
 - Lookup fan-out: Deciding what and where to cache states the cost of many lookups per
   page; Caching with Redis owns the batched command (`MGET`) in code.
 - Operating a cache recommends the record's primary-with-replica deployment for the
