@@ -1,0 +1,252 @@
+Application caching
+
+# Application caching
+
+An online shop sells a blue mug, product P7, for GBP 20.00. Its page shows a small product card: the mug’s name and its price. Building that card takes the application about 20 milliseconds, mostly three queries to PostgreSQL and a little assembly. At the busiest time of day, about 250 people a second open the page.
+
+Every one of them receives the same card. So the application builds the same answer 250 times a second, and the database runs 750 queries a second to help it, three for every card. The obvious question is why it doesn’t build the card once and hand the result to everyone who asks.
+
+That is what an application cache does. The application saves an answer it has worked out and reuses it for later requests. The idea is simple, and it saves a lot of work. It also creates a second copy of the price, which can disagree with the first, run out of room or stop answering. This article follows the mug through each of those, far enough to make the decisions involved and to estimate what they cost. The articles linked from each section work through the full designs.
+
+The shop, north, is invented, and so are its numbers, though they are chosen at a realistic scale. Its cache is Redis, a widely used shared in-memory store. The same decisions arise with Valkey, Memcached or a cache inside the application’s own memory.
+
+## Reusing an answer
+
+Start with an empty cache and one request for the mug. The application server needs a way to find a saved card again, so it gives each answer a name, called its key. The saved answer is the value. For now, call the key P7.
+
+The server asks the cache for P7 and gets nothing back. Nothing has been saved yet. A lookup that finds nothing is a miss. The server does the work it would have done without a cache: it reads the mug from the database, builds the card, and then does one extra thing. It saves the card in the cache under P7 before returning it.
+
+The next request for the mug asks the cache for P7 and finds the card. This is a hit. The server returns the saved card and never talks to the database. Two people have their answer, and the database has done the work once.
+
+Notice who did each step. The cache stored a value under a key and handed it back. The application decided to look there first, read the database after the miss, and saved the result. This arrangement is called cache-aside, and also lazy loading or look-aside caching: the cache sits beside the application, and the application fills it on demand. It is the most common way to use a shared cache and the one this collection uses throughout.
+
+Libraries can move those steps behind one call. In a read-through cache, you give the library a loader function. On a miss, the library calls it and saves the result. The steps are the same; the library runs them. A good library also lets one load serve several callers waiting for the same key, which will matter later.
+
+What the library cannot know is what the key should contain, how old a card may be, or what to do when the database fails. Those decisions stay with you.
+
+The database still owns the price. If every cached card vanished, the shop would lose some speed and no data. Checkout never reads the cached card at all. It reads the price from the database inside its own transaction, alongside its stock checks, because charging a customer needs the current price, not a copy.
+
+You may have heard that PostgreSQL already caches. It does, but it caches something different. The database keeps recently used storage pages in memory, so a query can often avoid reading the disk. A cached page still has to be searched, joined with other pages, sorted and sent back over a connection. The card cache skips all of that. It holds the finished answer, so a hit costs one lookup, whatever the query behind it would have cost.
+
+## What a hit saves
+
+Now put numbers on it. A lookup in the shop’s Redis takes about 0.4 milliseconds, a network round trip within one data centre. Building a card takes about 20 milliseconds. Saving it costs another lookup-sized round trip.
+
+A hit costs 0.4 ms instead of 20. A miss costs the lookup, the 20 ms fill and the save: about 20.8 ms. So a miss is slightly slower than having no cache at all. The cache wins by making most requests hits, not by making any request faster than the database could serve it.
+
+The share of lookups that hit is the hit ratio. Across the shop’s whole catalogue at peak, 20,000 card requests a second, it is about 94%. The average card then costs:
+
+0.94 × 0.4 ms + 0.06 × 20.8 ms ≈ 0.4 + 1.2 = 1.6 ms
+
+That is against 20 ms for every request without a cache. The database feels the difference more strongly still. Only the 6% that miss need a fill, so it builds about 1,200 cards a second instead of 20,000.
+
+The same arithmetic tells us when a cache stops paying. Set the average with a cache equal to the cost without one, and solve for the hit ratio. For the card, a cache breaks even on latency at about 4% hits: the 0.8 ms of lookup and save is small beside a 20 ms fill. For a query that costs 3 ms, the cache needs about 24% hits before it is any faster at all. For a 0.5 ms query, it needs nearly 90%.
+
+So the answers worth caching are the ones that are expensive and asked for again. Compare three of the shop’s answers:
+
+- The home page links to a list of north’s products under GBP 21.00. It takes about 150 ms of database time to compute and is requested about 400 times a second. Uncached, that is 400 × 0.15 s = 60 s of database time every second, as if 60 processor cores did nothing else. A copy kept for 30 seconds and shared by every server is rebuilt once per 30 seconds: about 5 ms of database time a second.
+- The mug’s card is cheaper, 20 ms, but at 250 requests a second it still costs 5 seconds of work every second uncached, and almost nothing cached.
+- A search page whose query strings almost never repeat costs perhaps 3 ms. Nearly every request misses. Each one pays the lookup and the save on top of the query, and fills memory with answers nobody asks for again. This one is better left uncached.
+
+Before caching an expensive answer, ask why it is expensive. For this article, a version of the list query ran on a disposable PostgreSQL 16 database holding 50,000 products. With only primary keys, it took 16 to 30 ms per run. Every page it touched was already in memory. Adding one index on (shop, currency, price_pence, product_id) brought it to 0.5 to 0.8 ms. A cache would have hidden that problem, and the database would still have to run the slow query whenever the cache was empty.
+
+The same run makes PostgreSQL’s own caching concrete. Over the session, 99.85% of the blocks that queries asked for were already in memory, and the unindexed list was still slow. A high buffer hit ratio tells you the disk is not the problem. It says nothing about the cost of a query.
+
+When a query is genuinely cheap, a card cache may add little. On that host, the indexed card read took about 0.1 ms. A Redis lookup over the same machine’s loopback connection took about 0.04 ms, so the cache would save very little. The shop’s 20 ms card is expensive because it stands for a networked database, three queries and assembly, not one indexed read.
+
+### Where the copy lives
+
+The copy has to live somewhere. One option is the memory of the application process itself: a local or in-process cache. Reading it is a lookup in the process’s own memory, well under a microsecond, with no network and no other service to fail. The other option is a shared cache, a separate service such as Redis that every application server asks over the network.
+
+To see the difference, give the shop two more products, P8 and P9, and two servers, A and B, behind a load balancer. The balancer sends the first request for each product to A and the next to B. Each fill finishes before the same product is asked for again.
+
+With a local cache in each server, A’s copy of the mug is no help to B. Each server must fill each product itself: six misses for three products. With a shared cache, B finds the copy A saved: three misses. Once warm, both arrangements hit.
+
+The shop really runs 20 servers, and that multiplies everything. The mug’s card expires every 30 seconds. With local caches, each of the 20 servers refills it separately, up to 20 fills per expiry where the shared cache needs one. Each server also holds its own copy in memory. Keeping even the 1,000 most popular cards locally on all 20 servers means about 20 × 1,000 ÷ 30 ≈ 670 fills a second just to replace them as they expire.
+
+Price changes multiply too. When the mug goes up in price, one deletion clears the shared copy. Twenty local copies each need to hear about the change, or each keeps showing the old price until its own expiry. For up to 30 seconds, different servers can show GBP 20.00 and GBP 22.00 for the same mug.
+
+The shared cache pays for this with a 0.4 ms network hop on every lookup, and with one more service that can be slow or down. For the card at this scale, that is a good trade, and the shared Redis is the sensible starting point.
+
+A local cache suits data that is read very often, changes rarely and is affordable to hold on every server, or a service with only a few instances. Combining the two, a local layer in front of the shared one, has its own design; Redis supports one form of it, called client-side caching. Deciding what and where to cache works through measuring a real workload and choosing among these.
+
+## Which requests can share an answer
+
+So far the key has been P7, and that has worked, because only one shop sold the mug. Now the company opens a second shop, south. South has its own product P7, another blue mug, priced at GBP 18.00.
+
+A south customer opens the mug’s page. The server asks the cache for P7. North’s card is there, so the lookup hits, and the customer sees GBP 20.00. The logs show a fast, successful cache hit and no errors.
+
+Nothing failed. The cache did exactly what it was asked. The key was wrong: it named the product but not the shop, so two different questions shared one name and therefore one answer. A wrong answer served as a hit is one of the quieter cache failures, because every measurement says the cache is working.
+
+The fix is to put in the key everything that changes the answer. This collection’s full key is:
+
+product:v1:north:P7:en-GB:GBP
+
+It names the kind of value, its format version, the shop, the product, the language and the currency. South’s card lives under product:v1:south:P7:en-GB:GBP. The v1 is the format of the stored card, which changes when the code that reads it changes. It is not the product’s revision: raising the price does not change the key.
+
+It is tempting, after a bug like this, to make keys as specific as possible. Suppose someone adds the user ID or the request ID to be safe. The catalogue is public, so every customer is entitled to the same card.
+
+A per-user key stores one identical copy per customer and lets each be reused only by that customer. A per-request key is never reused at all: every lookup misses, and every request pays for a lookup and a save on top of the fill. The key should name exactly what changes the answer, no less and no more.
+
+The real-world version of this failure can be serious. On 25 December 2015, a caching configuration on Steam’s store cached pages for signed-in users, and about 34,000 users’ pages may have been shown to other people. That was an HTTP cache, but the lesson is the key’s: the cached page’s identity left out who it belonged to. Cache keys works through query options, permissions, value formats and caching a product that does not exist.
+
+## When the source changes
+
+Back in north, the mug’s price rises to GBP 22.00. The database commits the change as revision 2. The cache still holds the GBP 20.00 card from revision 1.
+
+That card was correct when it was saved. It now describes an earlier state of the database: it is stale. Whether that matters depends on who reads it. A browsing customer may not mind a price that is a few seconds old. Checkout must not charge it, which is why checkout reads the database.
+
+There are two ways to stop the cache handing out the old card. The first is expiry. Each entry gets a time to live, or TTL, when it is saved; the shop uses 30 seconds. After that, lookups miss and the next request fills a fresh card. The second is invalidation: when the application changes the price, it also deletes the cached card, so the next request misses straight away. The shop does both. Expiry is the backstop for any change the application does not know to invalidate.
+
+The order matters. The shop commits the new price first and deletes the card second. Suppose it did the reverse. Between the deletion and the commit, a request could miss, read the old price from the database and save it again, and the old card would be back before the change landed. Deleting after the commit means the next ordinary miss reads GBP 22.00.
+
+Commit-then-delete still leaves gaps, because the database and the cache are separate systems updated by separate operations. If the server crashes between the commit and the delete, the old card stays until it expires. And a read can overlap the update:
+
+1. A card read obtains revision 1, GBP 20.00, from the database and pauses before saving it.
+2. The update commits revision 2, GBP 22.00.
+3. The update deletes the cached card.
+4. The paused read saves its GBP 20.00 card.
+
+Now the cache holds GBP 20.00 under a fresh 30-second TTL, while the database says GBP 22.00. Browsing customers see GBP 20.00 until that entry expires, up to 30 seconds after the late save, not after the price change. A customer who goes to checkout is charged GBP 22.00. No data is lost, and checkout charges the price the database holds. But the page and the charge disagree, which is the kind of thing customers notice.
+
+This also shows what a TTL means. Thirty seconds limits how long one saved entry can be reused, counted from when it was saved. It does not promise that the data in it is at most 30 seconds old: the card saved in step 4 was already out of date when it went in.
+
+A common suggestion is to write the new card into the cache instead of deleting the old one, so that the next reader hits rather than misses. Updating the cache in the same operation that updates the database is called write-through. Some vendor guidance describes data cached this way as never stale. That holds while there is one writer, no failures and no reads in flight.
+
+Write-through saves the next miss, but it does not close the gaps. The paused read in step 4 can still overwrite the new card. Two updates can reach the database and the cache in different orders. A cache write can fail after the commit. No pattern makes the database and the cache one transaction.
+
+Two more names are worth recognising. Write-behind (or write-back) accepts a change in the cache and writes it to the database later, which makes the cache the only holder of that change until it is written. And some applications use Redis as their primary database. Both make the cache hold data that cannot be rebuilt, which needs durability and recovery planning this collection does not cover. Here the cache is always a disposable copy.
+
+Freshness and invalidation follows these races, chooses how stale an answer may be, and shows when a read should go to the database instead. Versioned cache fills builds a save that cannot undo a deletion the cache has already processed.
+
+## When requests arrive together
+
+Expiry has a cost of its own. Every 30 seconds the mug’s card disappears, and the next request misses. But requests do not wait politely for that fill to finish.
+
+The mug receives about 250 requests a second, one every 4 milliseconds. Its fill takes 20 milliseconds. So while the first caller’s fill is running, the next four callers arrive, find nothing, and each starts a fill of its own. About 250 × 0.02 = 5 callers miss before the first saved card lands. The database runs the same three queries five times for one answer.
+
+A crowd of callers rebuilding the same missing answer is a cache stampede, also called a thundering herd. The remedy for one key is to share the work. The first caller to miss starts the fill; the others see that a fill is already running and wait for its result. This is request coalescing. Five reads become one.
+
+Five callers still need an answer, and four of them now wait for someone else’s fill. So the wait needs a time limit. A fill that fails must give its waiters an error rather than hold them indefinitely.
+
+Five duplicate card reads are easy to absorb. The same arithmetic for the 150 ms list at 400 requests a second gives about 60 copies of an expensive query, and that hurts. Coalescing inside one server also cannot stop the other 19 servers starting their own fills.
+
+Now make it worse. Redis restarts at peak, empty. Every lookup misses, and the misses are spread across thousands of different cards. With 94% of requests normally served from the cache, the database usually sees 6% of them, about 1,200 fills a second. With an empty cache, it is asked for all 20,000: about 17 times the usual load.
+
+The database cannot do that. The shop’s load test found it could sustain about 2,500 card fills a second before checkout missed its own latency objective, so card fills have an allowance of 2,000 a second. Demand is about ten times that. Sharing fills barely helps, because the misses are for different cards and there is little to share.
+
+So the application has to decide which work to admit. It lets fills through up to the allowance. Requests beyond it get a fast, clear outcome instead: a timely error, or a reduced page showing the mug’s name with its price temporarily unavailable.
+
+That sounds harsh, but the alternative is worse. If every miss went to the database, fills would queue and slow down. Callers would time out and retry, adding more work. Checkout shares the same database, so it would fail too. Turning some requests away quickly keeps the rest working, including the fills that refill the cache.
+
+None of this shows in a steady 94% hit ratio. The cache spends most of its life warm, and the moments that decide whether the service survives are the ones when it is not. Handling cache misses builds this protection in detail: bounded waiting, refresh before expiry, limits on database work and refilling an empty cache.
+
+## When the cache fills
+
+A cache has a fixed amount of memory, and eventually it is full. To see what happens next, shrink it to an illustrative 8 KiB. It holds four of north’s cards, each requested often: the mug, a spoon, a bowl and a plate. Together they use 7 KiB, leaving 1 KiB free. Now a 5 KiB answer arrives, an export of a product’s price history that one person asked for once. The cache saves every result it is given.
+
+To make room, the cache removes entries it already holds. This is eviction, and here it follows a common rule: remove the least recently used entry first, the one that has gone longest without a request. The mug goes, then the spoon. That frees only 4 KiB, so the bowl goes too. The export moves in.
+
+The next requests for the mug, spoon and bowl all miss and go back to the database. The export is never requested again. The cache traded three useful cards for an answer nobody needed.
+
+None of those cards had expired. Expiry removes an entry because its time is up; eviction removes it because something else needs the space, however young it is. Both lead to a miss, but they have different causes and different fixes.
+
+This one is better fixed by not saving the export at all. Deciding whether a result deserves a place before saving it is called admission. A rule that refused large answers unlikely to be reused would have returned the export to its caller without saving it, and all four cards would still be hits.
+
+It also matters how the limit is counted. Suppose the cache were limited to five entries rather than 8 KiB. The export would be the fifth entry, within the limit, so nothing would be evicted, and the cache would be holding 12 KiB in a space planned for 8. A count treats a 5 KiB export and a 1 KiB spoon alike. Memory is the limited resource, so count bytes.
+
+Cache memory and eviction works out what entries really cost in memory and compares eviction and admission rules on the same request history. It then applies them to Redis, whose eviction approximates least-recently-used rather than tracking it exactly.
+
+## Using Redis for the worked cache
+
+In Redis, the shop’s cache needs three commands. GET reads a value by key and returns nothing on a miss. SET saves a value, and its EX option sets the expiry in seconds in the same command. DEL deletes a key.
+
+Here is the whole cache-aside read and the price update for the mug, in Python-like pseudocode:
+
+```
+<code><span class="line"><span style="color:var(--astro-code-foreground)">KEY </span><span style="color:var(--astro-code-token-keyword)">=</span><span style="color:var(--astro-code-token-string-expression)"> "product:v1:north:P7:en-GB:GBP"</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">def</span><span style="color:var(--astro-code-token-function)"> product_card</span><span style="color:var(--astro-code-foreground)">(</span><span style="color:var(--astro-code-token-parameter)">key</span><span style="color:var(--astro-code-foreground)">):</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">    try</span><span style="color:var(--astro-code-token-punctuation)">:</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">        saved </span><span style="color:var(--astro-code-token-keyword)">=</span><span style="color:var(--astro-code-foreground)"> redis</span><span style="color:var(--astro-code-token-punctuation)">.</span><span style="color:var(--astro-code-token-function)">get</span><span style="color:var(--astro-code-token-punctuation)">(key)</span><span style="color:var(--astro-code-token-comment)">                 # GET</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">    except</span><span style="color:var(--astro-code-foreground)"> CacheError</span><span style="color:var(--astro-code-token-punctuation)">:</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">        saved </span><span style="color:var(--astro-code-token-keyword)">=</span><span style="color:var(--astro-code-token-constant)"> None</span><span style="color:var(--astro-code-token-comment)">                           # cache failed: count it, then use the source</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">        metrics</span><span style="color:var(--astro-code-token-punctuation)">.</span><span style="color:var(--astro-code-foreground)">cache_errors </span><span style="color:var(--astro-code-token-keyword)">+=</span><span style="color:var(--astro-code-token-constant)"> 1</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">    if</span><span style="color:var(--astro-code-foreground)"> saved </span><span style="color:var(--astro-code-token-keyword)">is</span><span style="color:var(--astro-code-token-keyword)"> not</span><span style="color:var(--astro-code-token-constant)"> None</span><span style="color:var(--astro-code-token-punctuation)">:</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">        return</span><span style="color:var(--astro-code-token-function)"> decode</span><span style="color:var(--astro-code-token-punctuation)">(saved)</span><span style="color:var(--astro-code-token-comment)">                   # hit</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">    card </span><span style="color:var(--astro-code-token-keyword)">=</span><span style="color:var(--astro-code-token-function)"> build_card</span><span style="color:var(--astro-code-token-punctuation)">(db.</span><span style="color:var(--astro-code-token-function)">read_product</span><span style="color:var(--astro-code-token-punctuation)">(key))</span><span style="color:var(--astro-code-token-comment)">    # miss; a source error propagates, no card is invented</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">    try</span><span style="color:var(--astro-code-token-punctuation)">:</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">        redis</span><span style="color:var(--astro-code-token-punctuation)">.</span><span style="color:var(--astro-code-token-function)">set</span><span style="color:var(--astro-code-token-punctuation)">(key, </span><span style="color:var(--astro-code-token-function)">encode</span><span style="color:var(--astro-code-token-punctuation)">(card), ex</span><span style="color:var(--astro-code-token-keyword)">=</span><span style="color:var(--astro-code-token-constant)">30</span><span style="color:var(--astro-code-token-punctuation)">)</span><span style="color:var(--astro-code-token-comment)">    # SET ... EX 30: value and expiry in one command</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">    except</span><span style="color:var(--astro-code-foreground)"> CacheError</span><span style="color:var(--astro-code-token-punctuation)">:</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">        metrics</span><span style="color:var(--astro-code-token-punctuation)">.</span><span style="color:var(--astro-code-foreground)">save_failures </span><span style="color:var(--astro-code-token-keyword)">+=</span><span style="color:var(--astro-code-token-constant)"> 1</span><span style="color:var(--astro-code-token-comment)">             # the caller still gets its card</span></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">    return</span><span style="color:var(--astro-code-foreground)"> card</span></span>
+<span class="line"></span>
+<span class="line"><span style="color:var(--astro-code-token-keyword)">def</span><span style="color:var(--astro-code-token-function)"> change_price</span><span style="color:var(--astro-code-foreground)">(</span><span style="color:var(--astro-code-token-parameter)">product_id</span><span style="color:var(--astro-code-token-punctuation)">,</span><span style="color:var(--astro-code-token-parameter)"> price_pence</span><span style="color:var(--astro-code-foreground)">):</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">    db</span><span style="color:var(--astro-code-token-punctuation)">.</span><span style="color:var(--astro-code-token-function)">commit_price</span><span style="color:var(--astro-code-token-punctuation)">(product_id, price_pence)</span><span style="color:var(--astro-code-token-comment)">   # the source first</span></span>
+<span class="line"><span style="color:var(--astro-code-foreground)">    redis</span><span style="color:var(--astro-code-token-punctuation)">.</span><span style="color:var(--astro-code-token-function)">delete</span><span style="color:var(--astro-code-token-punctuation)">(KEY)</span><span style="color:var(--astro-code-token-comment)">                          # DEL after the commit</span></span></code>
+```
+
+Each branch reflects a decision from earlier. A miss and a cache failure are different things. A miss is an answer: the key is not there. A timeout or a refused connection tells you nothing about whether the card exists. In both cases the code goes to the database, but it counts failures separately, because a cache that is failing at peak is the empty-cache problem from the previous section.
+
+If the database read fails, the code returns an error. It does not invent a card or decide the product does not exist. If only the save fails, the caller still gets the card it just built; the next request will simply miss again.
+
+The expiry goes into the same SET as the value. Setting them in two commands leaves a moment in which the card has no expiry, and if the process stops between them, it never gets one. A later SET without EX also removes an existing expiry. On a disposable Redis 7.0.15:
+
+```
+<code>> SET product:v1:north:P7:en-GB:GBP '{"price_pence":2000}' EX 30   OK
+> TTL product:v1:north:P7:en-GB:GBP                                30
+> SET product:v1:north:P7:en-GB:GBP '{"price_pence":2200}'         OK
+> TTL product:v1:north:P7:en-GB:GBP                                -1
+> DEL product:v1:north:P7:en-GB:GBP                                1
+> GET product:v1:north:P7:en-GB:GBP                                (nil)</code>
+```
+
+TTL reports −1 for a key that exists with no expiry. That card would stay until something deleted or evicted it. The same fresh Redis reported no memory limit and the policy noeviction, under which a full Redis refuses new writes rather than evicting anything. A Redis used as a cache needs both settings chosen deliberately.
+
+Redis knows nothing about the product database. It stores bytes under keys and expires them on time. The application code above decides which key to use, how old a card may be, when to delete it and what to do when the database is overloaded.
+
+The same is true of Valkey, an open-source fork of Redis created in 2024 when Redis changed its licence, of Memcached, and of in-process libraries such as Caffeine for Java. Their features and limits differ. None of them chooses your freshness or failure policy.
+
+Caching with Redis turns this pseudocode into a runnable adapter against a pinned Redis and client version, with time limits, connection handling and checks on what comes back from the cache.
+
+## Keeping the cache useful
+
+Suppose the shop runs a promotion. Over an afternoon, card requests rise from 20,000 to 36,000 a second. The hit ratio stays at 94%. The cache reports no errors, and spot checks of cached cards against the database find them all correct. Yet card latency at the 95th percentile climbs from 25 ms to 90 ms, and checkout starts missing its own latency objective.
+
+Is the cache broken? Every cache measurement says no, and they are right. The cache is still answering 94% of lookups. But 6% of a larger number is a larger number. Fills have grown from about 1,200 a second to about 36,000 × 0.06 ≈ 2,160, past the database’s 2,000 allowance. The database is overloaded, and checkout shares it.
+
+The hit ratio hid this because it is a ratio. It tells you what share of lookups the cache answered, not how much work reached the database. Look next at the fill rate and the database’s latency against its allowance. Then find where the slow card requests spend their time: waiting for the cache, waiting for the database, or queued in the application.
+
+How did the shop get here? Its database was sized for the fill rate of a warm cache. Amazon’s engineers describe this trap. Once a cache works, the database behind it is scaled down to match, and the service now behaves very differently with and without the cache. A traffic surge, a restart or a cold deployment moves it into the mode it was never sized for.
+
+The defence is to test the service with a cold or unavailable cache before depending on its warm performance, and to know what the database can carry when that happens.
+
+Operating a cache joins application and cache measurements into diagnoses like this one, and rehearses restarts, rollouts and changes to cached values without losing control of database load.
+
+The mug’s card has now been through everything an application cache does. It was saved under a key that names the whole question, so only requests entitled to the same answer share it. It saves 20 ms of work on every hit and adds a little on every miss.
+
+Its copy can fall behind the database, and expiry and invalidation decide for how long. When many requests miss together, the database’s capacity, not the cache, sets the limit. And when memory runs short, something useful has to leave unless the cache is choosy about what it keeps.
+
+## Where the numbers come from
+
+The shop, its catalogue, its traffic and its database allowance are an invented model at a realistic scale. Every article in this collection shares it, and none of it is measured from a running service.
+
+At peak, 20,000 card requests a second reach 20 servers. A Redis lookup has a median of 0.4 ms. A card fill has a median of 20 ms, about 17 ms of it database time and 3 ms assembly. The steady hit ratio is near 94%. The calculations use those medians as constants. The list’s 150 ms and 400 requests a second, and the 2,000-a-second fill allowance from an invented load test, come from the same model.
+
+Some values are invented for one example only. They are the 3 ms search query and the two-server trace. They also include the 8 KiB cache with its entry sizes, and the promotion’s traffic, latencies and spot checks. The 8 KiB cache illustrates a least-recently-used policy; it is not a trace of Redis’s own eviction.
+
+The observed results come from a run on 30 November 2026 on a shared 4-vCPU host, using disposable PostgreSQL 16.15 with default settings and Redis 7.0.15 on loopback. The schema held 50,000 products across three tables. The list query read 961 blocks per run, all from memory, before the index was added. Those timings show orders of magnitude on one machine; a production network, schema and load would give different values. The script and its output are kept with this article’s working files.
+
+## Sources and further reading
+
+- Microsoft, Cache-Aside pattern: the read and update steps, updating the data store before removing the cached item, and when the pattern does not fit.
+- Amazon ElastiCache, Caching strategies: lazy loading, write-through and TTLs, including the claim that write-through data is never stale.
+- Amazon Builders’ Library, Caching challenges and strategies: local and external caches, modal behaviour, scaled-down dependencies and testing with caching disabled.
+- Nishtala et al., Scaling Memcache at Facebook, NSDI 2013: a demand-filled look-aside cache, and deleting rather than updating cached data because deletes are idempotent.
+- Ehcache, Cache usage patterns, and Oracle Coherence, Caching data sources: cache-aside, read-through, write-through and write-behind.
+- Caffeine, Population: manual and loading in-process caches, with one load per key.
+- Redis documentation: GET, SET, DEL, TTL, key eviction and client-side caching.
+- Valkey, and Redis, Redis 8 is now available under the AGPLv3, on the licence change and the fork.
+- PostgreSQL 16, shared_buffers and EXPLAIN with BUFFERS: the database’s own page cache and how queries report it.
+- Valve, statement on the Steam Store caching incident of 25 December 2015: pages for signed-in users cached and shown to others.
+- Hennessy and Patterson, Computer Architecture: A Quantitative Approach: average access time as hit time plus miss rate times miss penalty, the model behind the break-even calculation.
