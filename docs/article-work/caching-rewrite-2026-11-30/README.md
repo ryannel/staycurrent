@@ -102,7 +102,7 @@ questions, so these are written first, as the plan skill requires.
 | versioned-fills | repaired and confirmed; fresh visual check running |
 | cache-memory | repaired and confirmed; fresh visual check running |
 | redis | repaired and confirmed; Figure 2 repair running after the fresh visual check |
-| operating-caches | repaired; confirmation and fresh visual check running |
+| operating-caches | repaired and confirmed; fresh visual check running |
 
 Each article's accepted findings are consolidated in `reviews/<key>-findings.md`, with
 the evidence in the four lens files beside it; each repairer records what it changed in
@@ -127,6 +127,7 @@ at once, so later assignments wait for a free slot.
 | Plan L6: redis-py pin | Accepted. A pin change rechecks the quoted defaults | Redis writer brief | Redis writer |
 | Article reviews (all eight): every Critical and Medium finding accepted | Accepted as consolidated in `reviews/<key>-findings.md` | Repairs running | Pending confirmation |
 | Freshness repair: monotonic reads not drawn (finding 13) | Accepted as a gap: a two-request ordering rule, taught in prose; Figure 2 carries the age-enforcement lesson | `freshness.astro` | `reviews/freshness-confirmation.md` |
+| Operating confirmation, Low: the ACL block ran `ACL SAVE` before `default off`, so a restart would re-enable `default` | Accepted; reordered by the coordinator (save last) | `operating-caches.astro` | Collection review |
 | Writer note: the downloadable `cache_lab.py` (shared by Caching with Redis and Versioned cache fills) fails where `redis-server` is a symlink, as on Debian | Accepted as Low; repaired with the article repairs | Pending | Pending |
 | Plan L7: the introduction carries many figures | Accepted. Merge the planned extra burst figure into Figure 5 | Index writer brief | Visual review |
 
