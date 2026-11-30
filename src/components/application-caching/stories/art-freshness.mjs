@@ -76,8 +76,14 @@ function ageDraw(t, variant, small) {
   let s = '';
   // The age limit is measured from the source observation, whatever the layers do.
   s += line(`M${x(limit)} ${rows.age - 22}V${rows.axis - 8}`, { colour: '--color-text-secondary', width: 1.4, dash: '5 5' });
-  s += text(x(limit), rows.axis + 50, 'age limit', { size: 15, colour: '--color-text-secondary' });
-  s += text(X1, rows.axis + 50, small ? 's after the read' : 'seconds after the read', { size: 15, colour: '--color-text-secondary', anchor: 'end' });
+  // The axis measures time from the read; the answer's age runs ahead of it by the lag, so
+  // the limit line says what it limits and, on a replica, why it sits before the 30 s tick.
+  s += text(x(limit) + (small ? 4 : 0), rows.axis + 50, 'age limit: 30 s old', { size: 15, weight: 600, colour: '--color-text-secondary', anchor: small ? 'end' : 'middle' });
+  s += text(X1, rows.axis + 50, small ? 'time: s after the read' : 'time: seconds after the read', { size: 15, colour: '--color-text-secondary', anchor: 'end' });
+  if (v.lag) s += lines(small ? X0 : x(limit), rows.axis + 74, small
+    ? [`reached ${limit} s after the read: the heartbeat`, `dates the data ${v.lag} s before the read`]
+    : [`reached ${limit} s after the read: the heartbeat dates the data ${v.lag} s before it`], small,
+  { size: 15, colour: '--color-text-secondary', anchor: small ? 'start' : 'middle' });
   // Row 1: the answer's age, counted from the observation recorded as observed_at.
   s += label(rows.age, 'Answer age');
   s += line(`M${x(obs)} ${rows.age}H${x(Math.max(obs, now))}`, { colour: '--color-text', width: 2.2 });
@@ -132,7 +138,7 @@ function ageDraw(t, variant, small) {
   for (const v2 of [0, 10, 20, 30, 40, 50, 60, 70]) { if (small && v2 % 20) continue; s += line(`M${x(v2)} ${rows.axis}V${rows.axis + 6}`, { colour: '--color-text-secondary', width: 1.2 }) + text(x(v2), rows.axis + 26, v2 ? `${v2} s` : '0', { size: 15, colour: '--color-text-secondary' }); }
   const oldest = Math.round(end - obs);
   const done = now >= end;
-  const outY = rows.axis + (small ? 92 : 90);
+  const outY = rows.axis + (small ? 92 : 90) + (v.lag ? (small ? 52 : 26) : 0);
   const out = v.stall ? ['TTL only: a 70 s old answer is served', 'Checked at insertion: never cached']
     : v.lag ? [`TTL only: ${oldest} s · checked by clock: 35 s`, 'Checked by heartbeat: 30 s']
       : ['TTL only: 30 s', 'Checked against observed_at: 30 s'];
