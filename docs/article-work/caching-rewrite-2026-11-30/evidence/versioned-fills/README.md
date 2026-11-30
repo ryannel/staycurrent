@@ -75,3 +75,42 @@ of database time, replica case including deletes already delivered, caller outco
 - No new shared fact is needed. The article uses the record's figures and the 1 ms lookup and
   17 ms fill database time; Figure 1's times and the two-second delivery delay are local
   invented values, labelled in "Where the numbers come from".
+
+## Repair checks (30 November 2026, branch `repair/versioned-fills`)
+
+The repair of the consolidated findings (`../../reviews/versioned-fills-findings.md`;
+record in `../../reviews/versioned-fills-repairs.md`) supersedes the lab, prose, dense-prose
+and site-check files above. `render-check.cjs`, `render-check.json`, `shots/` and the
+figures-only files describe the pre-repair build and are kept as history.
+
+- **Lab.** `versioned_lab.py` is now standalone (it no longer imports `cache_lab.py`) and
+  starts its own servers by the path given (`Path.absolute()`, not `.resolve()`), so it
+  runs on Debian's `/usr/bin/redis-server → redis-check-rdb` link. It runs every
+  protection the article claims twice, without it (the old card gets in) and with it, on
+  26 disposable Redis 7.0.15 servers: single-node cases, two-server empty restarts, a
+  snapshot restore from `dump.rdb`, primary and replica over loopback TCP (failover
+  modelled by `REPLICAOF NO ONE` before the delete), `maxmemory` 2 MB eviction under both
+  policies, and a one-node cluster. Every server is stopped and its directory removed
+  (`cleanup` in the JSON). `python3 versioned_lab.py --json versioned-lab-7.0.15.json`,
+  default `--redis-server` (the Debian link): exit 0, 27 cases, about 8 s; run three times
+  in a row, all passing (`versioned-lab-7.0.15.txt`, `.json`; `script_sha256` matches the
+  committed download). The article cuts its Lua scripts from this file at build time.
+- **Build.** `pnpm build`: exit 0; site check all rules ok except the site-wide
+  `dense-prose` warning (`site-check.txt`).
+- **Dense prose.** `pnpm check -- --rule=dense-prose --page=/learn/databases/application-caching/versioned-fills/`:
+  no sentence flags; the remaining flags are paragraph lengths, each reread in place
+  (`dense-prose.txt`).
+- **Prose alone.** `prose.txt` (`tools/extract-prose.mjs dist versioned-fills`), reread in
+  order with figures omitted; all ten exit questions answered from it (Q4 from the
+  corrected design).
+- **Rendered.** `render-check-repair.cjs` against `astro preview` on port 4416, Chromium via
+  Playwright: all 7 figures and 21 variants, light and dark, 1280 and 375 px, settled
+  frames under reduced motion with no page overflow and no overlapping labels or chips in
+  the visible drawing; each figure watched to its settled frame (progress 1, Pause hidden);
+  every tab pressed from the keyboard (Enter and Space) with a visible focus ring and
+  `aria-pressed` updated; Replay, Pause and Resume by keyboard in both themes
+  (`render-check-repair.json`; a sample of the frames is committed in `shots-repair/`). Screens inspected by eye for
+  the new and densest layouts. First pass found a crowded five-column desktop header and
+  orphaned reply fragments ("→ 1" alone on a line); both fixed in the renderer and rechecked.
+- **Figures-only preview.** Regenerated with `figures-only-fixed.mjs dist versioned-fills`:
+  7 figures, captions and controls, no prose.
