@@ -81,7 +81,7 @@ const OUTCOME_ROWS = [
 const OUTCOMES = {
   valid: { counts: { hits: .28, valid: .44 }, reply: '£20.00 r1', status: ['Redis counted a hit', 'the application a valid hit', 'no source work'] },
   miss: { counts: { misses: .28, miss: .44, admitted: .46, queries: .6 }, reply: 'nil', status: ['Redis counted a miss', 'one admitted fill', 'card saved for later'] },
-  unusable: { counts: { hits: .28, unusable: .44, admitted: .46, queries: .6 }, reply: 'schema 2', status: ['Redis counted a hit', 'the application rejected it', 'one admitted fill'] },
+  unusable: { counts: { hits: .28, unusable: .44, admitted: .46, queries: .6 }, reply: 'schema 2', status: ['Redis counted a hit', 'the application rejected it', 'one fill; entry left in place'] },
   error: { counts: { error: .44, admitted: .46, queries: .6 }, reply: '', status: ['Redis counted nothing', 'the application a cache error', 'one admitted fill'] },
   refused: { counts: { misses: .28, miss: .44, refused: .46 }, reply: 'nil', status: ['Redis counted a miss', 'admission refused the fill', 'reduced card, no source read'] },
 };
@@ -109,7 +109,8 @@ function outcomesDraw(t, v, small) {
   else {
     s += travel(t, .48, .60, S, D, '--c0', { bend: 10 }) + pulse(t, .6, ...D, '--db', 30);
     s += travel(t, .62, .74, D, S, '--c0', { bend: 10, label: '£20.00 r1' });
-    if (v !== 'error') s += travel(t, .76, .86, S, C, '--cache', { bend: -10, r: 8 }) + pulse(t, .86, ...C, '--cache', 30);
+    // Only a miss saves: an unusable entry is left in place, as Cache keys requires.
+    if (v === 'miss') s += travel(t, .76, .86, S, C, '--cache', { bend: -10, r: 8 }) + pulse(t, .86, ...C, '--cache', 30);
     s += travel(t, .88, .98, S, A, '--c0', { bend: -18, label: '£20.00' });
   }
   const doneAt = v === 'valid' ? .6 : v === 'refused' ? .64 : .98;
@@ -133,7 +134,7 @@ function outcomesDraw(t, v, small) {
 const outcomeAlt = {
   valid: 'A P7 request reaches the server, which finds a usable £20.00 revision 1 card in Redis and returns it. Redis counts a keyspace hit; the application counts a valid hit. No source work.',
   miss: 'Redis has no P7 key and counts a miss. The application counts a miss, admission admits a fill, PostgreSQL runs a card query, the server saves the card and returns £20.00.',
-  unusable: 'Redis returns a value in an unsupported schema and counts a hit. The application rejects it, counts it as found but unusable, and fills from PostgreSQL through admission.',
+  unusable: 'Redis returns a value in an unsupported schema and counts a hit. The application rejects it, counts it as found but unusable, and fills from PostgreSQL through admission, leaving the stored value in place.',
   error: 'The Redis lookup gets no reply within 10 ms. Redis counts nothing; the application counts a cache error and fills from PostgreSQL through admission.',
   refused: 'Redis counts a miss. Admission refuses the fill, so no query runs, and the server returns a reduced card with the price unavailable.',
 };
@@ -192,13 +193,15 @@ const lookup = makeScene({
 });
 
 // ---------------------------------------------------------------- Figure 3: a sale
-// Invented sale: requests 20,000 → 36,000 a second between 10:30 and 11:00.
+// Invented sale: requests 20,000 → 36,000 a second between 10:30 and 11:00. The promotion
+// spreads demand, so the ratio holds at 94%; 'same' shows the popularity model's 96.3% with
+// popularity unchanged (the ramp model's Zipf-like popularity at 36,000 a second).
 function saleDraw(t, v, small) {
-  const steady = v === 'steady';
+  const steady = v !== 'same';
   const W = small ? 440 : 760, H = small ? 560 : 520;
   const X0 = small ? 24 : 160, X1 = small ? 416 : 720, x = m => X0 + (X1 - X0) * m / 120;
   const ramp = m => Math.max(0, Math.min(1, (m - 30) / 30));
-  const req = m => 20000 + 16000 * ramp(m), ratio = m => steady ? 0.94 : 0.94 + 0.01 * ramp(m), fills = m => req(m) * (1 - ratio(m));
+  const req = m => 20000 + 16000 * ramp(m), ratio = m => steady ? 0.94 : 0.94 + 0.023 * ramp(m), fills = m => req(m) * (1 - ratio(m));
   const panels = small
     ? [{ top: 50, h: 90, title: 'Card requests a second', lo: 0, hi: 40000, f: req, fmt: n => fmt(n) },
        { top: 200, h: 90, title: 'Hit ratio', lo: 0.9, hi: 1, f: ratio, fmt: n => `${(n * 100).toFixed(0)}%` },
@@ -234,11 +237,11 @@ function saleDraw(t, v, small) {
   return svg(s, small, W, H);
 }
 const sale = makeScene({
-  title: 'A sale with a better hit ratio', duration: 6000, defaultVariant: 'sale', draw: saleDraw,
-  actions: [{ value: 'sale', label: 'Ratio rises to 95%' }, { value: 'steady', label: 'Ratio stays at 94%' }],
-  alt: 'Over a sale, card requests rise from 20,000 to 36,000 a second. With the hit ratio improving from 94% to 95%, fills rise from 1,200 to 1,800 a second, close to the 2,000 allowance.',
-  altFor: v => v === 'steady' ? 'Requests rise from 20,000 to 36,000 a second while the hit ratio stays at 94%. Fills rise from 1,200 to 2,160 a second, above the 2,000 allowance.' : 'Over a sale, card requests rise from 20,000 to 36,000 a second. With the hit ratio improving from 94% to 95%, fills rise from 1,200 to 1,800 a second, close to the 2,000 allowance.',
-  caption: 'An invented sale. The hit ratio improves, yet the database is asked for half as many fills again; at an unchanged 94% the fills would pass the allowance. Fills follow requests times misses.',
+  title: 'A sale with a steady hit ratio', duration: 6000, defaultVariant: 'spread', draw: saleDraw,
+  actions: [{ value: 'spread', label: 'Demand spreads: 94%' }, { value: 'same', label: 'Popularity unchanged: 96%' }],
+  alt: 'Over a sale, card requests rise from 20,000 to 36,000 a second. The promotion spreads requests across many products, so the hit ratio stays at 94%, and fills rise from 1,200 to about 2,160 a second, above the 2,000 allowance.',
+  altFor: v => v === 'same' ? 'For comparison: card requests rise from 20,000 to 36,000 a second with popularity unchanged. In the popularity model the hit ratio rises to about 96%, and fills rise from 1,200 to about 1,330 a second, inside the 2,000 allowance.' : 'Over a sale, card requests rise from 20,000 to 36,000 a second. The promotion spreads requests across many products, so the hit ratio stays at 94%, and fills rise from 1,200 to about 2,160 a second, above the 2,000 allowance.',
+  caption: 'An invented sale. The promotion spreads requests across many products, so the hit ratio holds at 94% while requests nearly double, and fills pass the allowance. Fills follow requests times misses. With popularity unchanged, the model’s ratio would rise to about 96%.',
 });
 
 // ---------------------------------------------------------------- Figure 5: validity samples
@@ -282,19 +285,19 @@ function validityDraw(t, v, small) {
         if (f >= 1) s += path(`M${x(30)} ${ly(1)}V${ly(2)}`, { colour: '--miss', width: 1.6 });
       }
       // Cache key: r1 until the delete at .020, then the late copy from .030.
-      s += bar(p.x0, x(20), ly(2), '--c0', 8) + chip(p.x0 + 4, ly(2), 'r1', '--c0', { anchor: 'start', size: 15 });
-      if (show(.25)) s += cross(x(20), ly(2), 7) + text(x(20) - 4, ly(2) + 30, 'DEL .020', { size: 14, colour: '--muted', anchor: 'end' });
+      s += bar(p.x0, x(20), ly(2), '--cache', 8, .45) + chip(p.x0 + 4, ly(2), 'r1', '--cache', { anchor: 'start', size: 15 });
+      if (show(.25)) s += cross(x(20), ly(2), 7, '--c2') + text(x(20) - 4, ly(2) + 30, 'DEL .020', { size: 14, colour: '--c2', anchor: 'end' });
       if (show(.42)) s += bar(x(30), p.x1, ly(2), '--miss', 8) + (small ? chip(p.x1, ly(2) + 28, 'r1 again', '--miss', { anchor: 'end', size: 15 }) : chip(x(30) + 8, ly(2) - 24, 'r1 again', '--miss', { anchor: 'start', size: 15 }));
       if (show(.15)) s += disc(x(10), ly(3), '--c0', 7) + chip(x(10) + 10, ly(3), 'r1, read 19 s ago', '--c0', { anchor: 'start', size: 15 });
       if (show(.55)) s += text(p.x1, ly(4) + 6, '.300: source r2 →', { size: 15, anchor: 'end' });
-      if (show(.6)) s += chip(p.x0 + 4, ly(5), 'P7 listed at £20.00', '--c2', { anchor: 'start', size: 15 });
+      if (show(.6)) s += chip(p.x0 + 4, ly(5), 'P7 listed at £20.00', '--ink', { anchor: 'start', size: 15 });
       if (show(.65)) verdict(p, ly, ['Mismatch, but within the promise:', 'read 19 s before serving;', 'the change came after the read'], '--cache');
     } else {
       s += chip((p.x0 + p.x1) / 2, ly(0), 'r2 £22.00', '--db', { size: 15 });
       if (show(.7)) s += bar(p.x0, p.x1, ly(2), '--miss', 8) + chip(p.x1, ly(2) - 24, 'r1 until 12:00:30.030', '--miss', { anchor: 'end', size: 15 });
       if (show(.78)) s += disc(x(5000), ly(3), '--c0', 7) + (small ? chip(x(5000) + 10, ly(3), 'r1, read 5 s ago, at 11:59:59.990', '--c0', { anchor: 'start', size: 14 }) : chip(x(5000) + 10, ly(3), 'r1, read 5 s ago', '--c0', { anchor: 'start', size: 15 }) + text(x(5000) + 10, ly(3) + 34, 'at 11:59:59.990', { size: 14, colour: '--muted', anchor: 'start' }));
       if (show(.84)) s += disc(x(5200), ly(4), '--muted', 6) + text(x(5200) + 10, ly(4) + 5, 'source r2', { size: 15, anchor: 'start' });
-      if (show(.88)) s += chip(p.x0 + 4, ly(5), 'P7 must leave the list', '--c2', { anchor: 'start', size: 15 });
+      if (show(.88)) s += chip(p.x0 + 4, ly(5), 'P7 must leave the list', '--ink', { anchor: 'start', size: 15 });
       if (show(.94)) verdict(p, ly, ['Within the promise when served,', 'but r1 after a delete: invalidation', 'is broken. Saved at .030, it outlives', 'its read’s 30 s by 40 ms'], '--miss');
     }
   });
@@ -376,22 +379,22 @@ function failoverDraw(t, v, small) {
   // The primary's copy sits beside the server-to-primary path, so the DEL token never covers it.
   const cy = 186, sz = small ? 14 : 16, pcx = P[0] + (small ? 76 : 80);
   s += chip(Src[0], cy + 20, t >= .16 ? 'r2 £22.00' : 'r1 £20.00', '--db', { size: sz });
-  if (t < .26) s += chip(pcx, cy, 'r1 £20.00', '--c0', { size: sz });
+  if (t < .26) s += chip(pcx, cy, 'r1 £20.00', '--cache', { size: sz });
   else if (!failed) s += text(pcx, cy + 6, 'deleted', { size: sz, colour: '--muted' });
-  if (!expired) s += chip(R[0], cy, 'r1 £20.00', '--c0', { size: sz }) + text(R[0], cy + 28, 'expires 12:00:20', { size: sz - 1, colour: '--muted' });
+  if (!expired) s += chip(R[0], cy, 'r1 £20.00', failed ? '--miss' : '--cache', { size: sz }) + text(R[0], cy + 28, 'expires 12:00:20', { size: sz - 1, colour: '--muted' });
   else s += text(R[0], cy + 6, 'r1 expired', { size: sz, colour: '--muted' });
   // Update: commit, then delete, acknowledged by the primary.
   s += travel(t, .00, .08, A, S, '--c2', { bend: -14 }) + travel(t, .08, .16, S, Src, '--c2', { bend: 0 }) + pulse(t, .16, ...Src, '--db', 30);
-  s += travel(t, .18, .26, S, P, '--miss', { bend: 0, label: 'DEL' }) + travel(t, .26, .33, P, S, '--muted', { bend: 0, label: '1' });
+  s += travel(t, .18, .26, S, P, '--c2', { bend: 0, label: 'DEL' }) + travel(t, .26, .33, P, S, '--muted', { bend: 0, label: '1' });
   // Replication sends the deletion only after the acknowledgement; the primary fails first.
   if (t >= .27) {
     const p = ease(phase(t, .27, .4)), lx = P[0] + 40 + (R[0] - P[0] - 80) * 0.45 * p;
-    if (!failed) s += disc(lx, P[1], '--miss', 7) + chip(lx, P[1] - 26, 'DEL', '--miss', { size: small ? 14 : 16 });
+    if (!failed) s += disc(lx, P[1], '--c2', 7) + chip(lx, P[1] - 26, 'DEL', '--c2', { size: small ? 14 : 16 });
     else if (t < .56) s += cross(lx, P[1], 8);
   }
   // A later read of P7.
   s += travel(t, .60, .68, A, S, '--c0', { bend: -14 }) + travel(t, .68, .76, S, R, '--c0', { bend: 0 });
-  if (tuned) s += travel(t, .76, .84, R, S, '--c0', { bend: 0, label: 'r1 £20.00' }) + travel(t, .86, .96, S, A, '--c0', { bend: -14, label: '£20.00' });
+  if (tuned) s += travel(t, .76, .84, R, S, '--miss', { bend: 0, label: 'r1 £20.00' }) + travel(t, .86, .96, S, A, '--c0', { bend: -14, label: '£20.00' });
   else s += travel(t, .76, .82, R, S, '--muted', { bend: 0, label: 'nil' }) + travel(t, .82, .87, S, Src, '--c0', { bend: 0 }) + travel(t, .87, .92, Src, S, '--c0', { bend: 0, label: 'r2' }) + travel(t, .92, .98, S, A, '--c0', { bend: -14, label: '£22.00' });
   if (t >= (tuned ? .96 : .98)) s += chip(A[0], A[1] - 50, tuned ? '£20.00' : '£22.00', tuned ? '--miss' : '--cache', { size: 16 });
   const clock = t < .4 ? '12:00:00.020' : t < .56 ? (tuned ? 'Sentinel waits 5 s' : 'Sentinel waits 30 s') : tuned ? '12:00:06.4' : '12:00:31.2';
