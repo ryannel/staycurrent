@@ -100,9 +100,9 @@ questions, so these are written first, as the plan skill requires.
 | cache-keys | merged (v1b, port 4502); reviews running; reader informed stage running; marking queued |
 | freshness | merged (v1a, port 4501); reviews running; reader informed stage and marking running |
 | versioned-fills | merged (v1a, port 4501); reviews running; reader informed stage and marking running |
-| cache-memory | writing |
-| redis | merged; awaiting review snapshot |
-| operating-caches | writing |
+| cache-memory | merged (v1c, port 4503); reviews running |
+| redis | merged (v1c, port 4503); reviews running |
+| operating-caches | merged (v1d, port 4504); reviews running |
 
 Review builds are fixed snapshots in the session scratchpad (`builds/v1a`, `builds/v1b`),
 served locally; review inputs are in `reviews/inputs/`, and `reviews/stage-hashes.txt`

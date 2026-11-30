@@ -47,7 +47,9 @@ product object to keep its command trace small):
 ```
 
 An absent P99 uses the corresponding context and `kind: "not-found"`, with no
-`product`. Adapter examples use a labelled five-second negative TTL alongside
+`product`. Freshness and invalidation and Operating a cache add an optional `observed_at`
+field, the time the source state was read, so each layer can check an age limit; the
+downloadable adapter does not need it. (Added 30 November 2026.) Adapter examples use a labelled five-second negative TTL alongside
 the thirty-second positive TTL. Both are illustrative settings. Any per-process
 request limits, source limits, client pool size and time budgets are local
 example choices, not measurements of a production fleet's capacity.
