@@ -35,6 +35,7 @@ REQUEST_SLOTS = 64        # a local choice: calls admitted on one event loop
 POSITIVE_TTL, NEGATIVE_TTL = 30, 5
 MAX_VALUE_BYTES = 4096    # a card is about 1,000 bytes; refuse to parse anything larger
 MISS = object()           # not None: None is a cached "product not found"
+UNUSABLE = object()       # an entry this reader rejects: read the source, keep the entry
 
 
 class Busy(RuntimeError):
@@ -136,23 +137,25 @@ def encode(context, product):
 
 
 def decode(raw, context):
-    """Return a product, None for a cached absence, or MISS for anything else."""
-    if not isinstance(raw, bytes) or len(raw) > MAX_VALUE_BYTES:
+    """Return a product, None for a cached absence, MISS for no entry, or UNUSABLE."""
+    if raw is None:
         return MISS
+    if not isinstance(raw, bytes) or len(raw) > MAX_VALUE_BYTES:
+        return UNUSABLE
     try:
         value = json.loads(raw)
     except (ValueError, UnicodeError, RecursionError):
-        return MISS
+        return UNUSABLE
     if (not isinstance(value, dict) or type(value.get("schema")) is not int
             or value["schema"] != 1 or value.get("context") != asdict(context)):
-        return MISS
+        return UNUSABLE
     if value.get("kind") == "not-found" and set(value) == {"schema", "context", "kind"}:
         return None
     if (value.get("kind") == "product"
             and set(value) == {"schema", "context", "kind", "product"}
             and product_valid(value["product"], context)):
         return value["product"]
-    return MISS
+    return UNUSABLE
 
 
 def make_client(socket_path, pool_size=POOL_SIZE):
@@ -211,7 +214,7 @@ class ProductCache:
 
     def decoded(self, raw, context):
         value = decode(raw, context)
-        self.event("miss" if raw is None else "unusable" if value is MISS
+        self.event("miss" if value is MISS else "unusable" if value is UNUSABLE
                    else "absence-hit" if value is None else "hit")
         return value
 
@@ -261,13 +264,15 @@ class ProductCache:
         async with self.requests.slot():
             deadline = self.start(deadline)
             async with asyncio.timeout_at(deadline):
-                value = await self.lookup(context)
-                if value is not MISS:
-                    return value
+                cached = await self.lookup(context)
+                if cached is not MISS and cached is not UNUSABLE:
+                    return cached
                 async with self.sources.slot(deadline):
                     self.event("source-read")
                     value = await self.source.read(context)
                 raw = encode(context, value)  # validate before returning or saving
+            if cached is UNUSABLE:
+                return value                  # never save over a rejected entry
             ttl = self.ttl_for(value)
             await self.optional_write(lambda: self.redis.set(context.key, raw, ex=ttl),
                                       deadline, "fill")
@@ -286,7 +291,8 @@ class ProductCache:
                     values = [MISS] * len(contexts)    # one error event, no per-card misses
                 else:
                     values = [self.decoded(raw, c) for raw, c in zip(replies, contexts)]
-                missing = [i for i, value in enumerate(values) if value is MISS]
+                missing = [i for i, value in enumerate(values)
+                           if value is MISS or value is UNUSABLE]
                 if not missing:
                     return values
                 async with self.sources.slot(deadline):
@@ -294,9 +300,12 @@ class ProductCache:
                     found = await self.source.read_many([contexts[i] for i in missing])
                 fills = []
                 for i, value in zip(missing, found, strict=True):
+                    raw = encode(contexts[i], value)  # validate before returning or saving
+                    if values[i] is MISS:             # never save over a rejected entry
+                        fills.append((contexts[i].key, raw, self.ttl_for(value)))
                     values[i] = value
-                    fills.append((contexts[i].key, encode(contexts[i], value),
-                                  self.ttl_for(value)))
+                if not fills:
+                    return values
 
             async def fill():
                 # transaction=False: a plain pipeline, not MULTI/EXEC. Each SET keeps its EX.

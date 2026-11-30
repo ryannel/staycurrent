@@ -102,3 +102,37 @@ Limits added by the repair: the normal-load refusal shares are a model, not a me
 a shop. The "Connection reused" variant of the timeout figure illustrates the pre-4.4.4
 failure from the incident report and was not run. `prose.md` and `figures-only.json` were
 regenerated from the repaired build with the two review tools.
+
+## Rejected-entry repair runs (30 November 2026, collection review C1)
+
+The repair in `../../reviews/redis-repairs-v3.md` changed `cache_adapter.py`, `adapter_demo.py`
+and `adapter-README.md` so that an entry the decoder rejects (unknown schema or format, or
+another context) is answered from the source and left in place; only a true miss is filled.
+`cache_lab.py` and `versioned_lab.py` did not change. Every run used a scratch copy of the final
+practice files (SHA-256 recorded in each JSON report and checked against the branch), redis-py
+8.2.0 in a new scratch virtual environment, Python 3.13.18 and this host's `/usr/bin/redis-server`
+(Redis 7.0.15). Each Redis was started and removed by the script that used it; none was left
+running, and the scratch copy and virtual environment were deleted afterwards.
+
+| File | What | Result |
+| --- | --- | --- |
+| `adapter-v3.json`, `adapter-v3-run.txt` | Driver, default | 27 of 27 scenarios pass. `unusable-values`: each of the 7 rejected values causes one source read and is still in Redis byte for byte afterwards. New `rejected-entry-left-in-place`: a schema 2 card from a newer release, read 3 times: 3 GETs, 3 source reads, no `SET` in `INFO commandstats`, entry unchanged with its TTL; after its expiry (shortened with `PEXPIRE`) one miss saves a schema 1 card with `EX 30`. `page-mget`: 1 `MGET`, 1 source call for 23 cards, 22 `SET`s (was 23), the south P8 card left in place; reading the page again reads only P8 from the source. Other scenarios as before, stall 4/6/3/7 |
+| `adapter-v3.variation.json` | `--initial-price-pence 1800` | 27 of 27 pass |
+| (not kept) | Five further default runs | 5 of 5 pass, 27 scenarios each |
+| `monitor-trace-v3.txt` | `monitor-trace.py` against the repaired adapter | Unchanged: `CLIENT SETNAME`, `GET`, `SET … EX 30`, `GET`; TTL 30 |
+| `versioned-lab-v3.txt` | `versioned_lab.py`, which shares `cache_lab.py` | 27 PASS lines, exit 0 |
+
+```sh
+# from a scratch copy of the practice files; PY is the scratch venv's Python
+$PY adapter_demo.py --json adapter-v3.json > adapter-v3-run.txt
+$PY adapter_demo.py --initial-price-pence 1800 --json adapter-v3.variation.json
+for i in 1 2 3 4 5; do $PY adapter_demo.py; done
+$PY -I …/evidence/redis/monitor-trace.py <copy dir> /usr/bin/redis-server
+$PY versioned_lab.py --json <scratch>/versioned-lab.json > versioned-lab-v3.txt
+pnpm build    # site check ok; dense-prose ok on the Redis page
+```
+
+The article's code blocks were compared with the built page: every block cut from
+`cache_adapter.py` appears in it verbatim (methods at their four-space indent), and every
+file under `/learn/databases/application-caching/downloads/` in `dist` is identical (`cmp`)
+to its source in `practice/`.

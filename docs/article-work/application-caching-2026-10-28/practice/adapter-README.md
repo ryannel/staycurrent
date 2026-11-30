@@ -70,7 +70,8 @@ transaction semantics, cancellation cleanup and uncertain mutation outcomes. Onl
 a successful source read may return `None` for a confirmed absence.
 
 Real Redis and client checks cover GET and SET EX, actual expiry, bytes and
-envelope validation, negative hits, WRONGTYPE, a BUSY reply from a long-running
+envelope validation, rejected entries left in place (including a schema 2 entry
+from a newer release), negative hits, WRONGTYPE, a BUSY reply from a long-running
 script, OOM on SET, pool exhaustion, a stalled server, a fill that timed out on the client but ran on the server, MGET
 with a non-transactional pipeline, DEL and refill, and cancellation of a command
 observed blocked on Redis. The stall stops the owned server process with
@@ -106,6 +107,10 @@ second per Server, fills with a 20 ms median and 60 ms p99), it refuses about on
 ordinary miss in seven; with no waiting place, about one in four. `Busy` while Redis
 is healthy is therefore a sizing signal. Size your own gate from your own demand
 and allowance, and do not raise each Server's share past the allowance.
+
+An entry the decoder rejects (an unknown schema or format, or another context) is
+answered from the source and left in place, neither deleted nor saved over: only
+a miss is filled. Until it expires, every read of it reaches the source.
 
 A lookup error is either temporary, and becomes a miss, or needs repair, and raises
 `CacheFault`. Temporary: timeouts, lost connections, a full pool, a Redis still

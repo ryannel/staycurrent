@@ -186,9 +186,35 @@ async def scenarios(owned, report, initial_price):
             await client.set(key, raw, ex=30)
             assert (await cache.read())["price_pence"] == initial_price
             assert source.calls == before + 1
-            assert events[-3]["outcome"] == "unusable"
+            assert [e["outcome"] for e in events[-2:]] == ["unusable", "source-read"]
+            assert await client.get(key) == raw  # left in place, not saved over
         record("unusable-values", "real Redis stores each supplied byte sequence",
-               rejected_variants=len(bad_values), source_calls=source.calls)
+               rejected_variants=len(bad_values), source_calls=source.calls,
+               rejected_entries_left_in_place=len(bad_values))
+
+        # A rolling deploy: a newer release has saved a format this reader rejects.
+        newer = {**valid, "schema": 2,
+                 "product": {**first, "price_pence": None, "price": "£20.00"}}
+        newer_raw = json.dumps(newer, separators=(",", ":")).encode()
+        await client.set(key, newer_raw, ex=30)
+        cache, source, events = fresh()
+        await client.config_resetstat()
+        for _ in range(3):
+            assert (await cache.read())["price_pence"] == initial_price
+        stats = await client.info("commandstats")
+        assert stats["cmdstat_get"]["calls"] == 3 and "cmdstat_set" not in stats
+        assert source.calls == 3 and outcomes(events, "unusable") == [""] * 3
+        assert await client.get(key) == newer_raw and 0 < await client.ttl(key) <= 30
+        await client.pexpire(key, 100)  # its own TTL ends it; shortened only for the test
+        async with asyncio.timeout(2):
+            while await admin.exists(key):
+                await asyncio.sleep(0.020)
+        assert (await cache.read())["price_pence"] == initial_price and source.calls == 4
+        refilled = json.loads(await client.get(key))
+        assert refilled["schema"] == 1 and 0 < await client.ttl(key) <= 30
+        record("rejected-entry-left-in-place", "real Redis; schema 2 entry from a newer release",
+               reads=3, source_calls=3, set_calls=0, entry_unchanged=True,
+               after_expiry="miss, one source read, schema 1 saved with EX 30")
 
         zero = {**first, "price_pence": 0, "name": ""}
         before = source.calls
@@ -483,19 +509,21 @@ async def scenarios(owned, report, initial_price):
         calls = {name.removeprefix("cmdstat_"): stats[name]["calls"]
                  for name in ("cmdstat_mget", "cmdstat_get", "cmdstat_set",
                               "cmdstat_multi", "cmdstat_exec") if name in stats}
-        assert calls == {"mget": 1, "set": 23}
-        assert values[0] == p7 and values[-1] is None and source.calls == 1
-        assert source.cards == 23
+        assert calls == {"mget": 1, "set": 22}
+        assert values[0] == p7 and values[1]["id"] == "P8" and values[-1] is None
+        assert source.calls == 1 and source.cards == 23
+        assert json.loads(await client.get(keys[1]))["context"]["shop"] == "south"
         ttls = [await client.ttl(k) for k in keys]
         assert all(25 <= t <= 30 for t in ttls[:-1]) and 0 < ttls[-1] <= 5
         assert await client.type(keys[2]) == b"string"
         assert outcomes(events, "fill-ok") == [""]
         again = await cache.read_many(PAGE)
-        assert again == values and source.calls == 1
+        assert again == values and source.calls == 2 and source.cards == 24
         record("page-mget", "real Redis MGET and non-transactional pipeline; dictionary source",
                cards=24, mget_calls=1, get_calls=0, source_calls=1, source_cards=23,
-               set_calls=23, multi_exec=0, product_ttl_max=max(ttls[:-1]), absence_ttl=ttls[-1],
-               wrong_type_reply="nil, then overwritten by SET")
+               set_calls=22, multi_exec=0, product_ttl_max=max(ttls[:-1]), absence_ttl=ttls[-1],
+               rejected_south_card="read from the source, left in place",
+               second_page_source_cards=1, wrong_type_reply="nil, then overwritten by SET")
 
         # A failed MGET: one error event and one source call, not 24 recorded misses.
         await client.delete(*keys)
