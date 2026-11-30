@@ -10,6 +10,8 @@ const base = 'learn/databases/application-caching';
 const file = path.join(dist, base, slug === 'index' ? '' : slug, 'index.html');
 const article = parse(fs.readFileSync(file, 'utf8')).querySelector('article');
 article.querySelectorAll('figure, script, style, details, nav.article-contents, [aria-hidden="true"]').forEach(n => n.remove());
+article.querySelectorAll('sup').forEach(n => n.replaceWith('^' + n.text));
+article.querySelectorAll('sub').forEach(n => n.replaceWith('_' + n.text));
 
 const out = [];
 const text = n => n.text.replace(/\s+/g, ' ').trim();
