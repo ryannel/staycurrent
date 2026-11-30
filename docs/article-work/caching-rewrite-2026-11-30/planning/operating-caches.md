@@ -399,3 +399,11 @@ The questions remain answerable; the answers below say so.
     while the source stays inside its allowance under the traffic about to be admitted,
     ramped on measured valid hits (Slack, February 2022). Sources: OD13, OD14, OM10,
     OF1, OF15, EM6, K: KD8, F2.
+
+## Coordinator correction to question 7 (30 November)
+
+In Redis 7.0.15, `rdb_last_load_keys_loaded` counts only the keys the load kept, and
+`rdb_last_load_keys_expired` the keys it discarded as already expired (confirmed in
+`rdb.c` and by a run recorded in `evidence/operating-caches/`). The question now asks for
+both fields; "kept = loaded − expired" is wrong for this version, and any intended answer
+above that says so is superseded.
