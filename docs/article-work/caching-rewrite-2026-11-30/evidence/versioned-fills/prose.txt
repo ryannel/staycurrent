@@ -52,9 +52,9 @@ Two scripts do the work. The invalidation raises the remembered revision and rem
 <code>-- Invalidate. KEYS[1] card key, KEYS[2] newest-revision key
 -- ARGV[1] the committed revision this invalidation carries
 local heard = tonumber(redis.call('GET', KEYS[2]))
-if heard == nil or tonumber(ARGV[1]) > heard then
+if heard ~= nil and tonumber(ARGV[1]) > heard then
   redis.call('SET', KEYS[2], ARGV[1])   -- never lower it
-end
+end                                     -- missing stays unknown
 redis.call('DEL', KEYS[1])</code>
 ```
 
@@ -83,11 +83,9 @@ The tempting reading is “nothing newer has happened”, which treats a missing
 
 The only safe reading is that missing means unknown. The script above returns −1 and refuses. That is correct, but look at what it costs. In the lab, metadata was evicted along with ordinary card keys once memory filled under allkeys-lru, because to Redis it is an ordinary candidate. Under a volatile-* policy, a key with no expiry is never evicted, but it still vanishes when Redis restarts empty.
 
-Take that restart at peak. Every key’s remembered revision is now missing, so every fill is refused. Nothing is saved, the hit ratio stays at zero, and all 20,000 card requests a second need the source, ten times the 2,000-fill allowance. That is also eight times the 2,500 fills a second the primary sustained in its load test. Admission control from Handling cache misses keeps the database alive by admitting about 2,000 and refusing about 18,000 a second. It does not bring hits back, because even admitted fills cannot publish.
+Take that restart at peak. Every key’s remembered revision is now missing, so every fill is refused. Nothing is saved, the hit ratio stays at zero, and all 20,000 card requests a second need the source, ten times the 2,000-fill allowance. That is also eight times the 2,500 fills a second the primary sustained in its load test. Admission control from Handling cache misses keeps the database alive by admitting about 2,000 and refusing about 18,000 a second. It does not bring hits back, because even admitted fills cannot publish. An ordinary empty restart recovers to about 80% hits in five seconds; this one stays at zero for as long as the knowledge is missing.
 
-An ordinary empty restart recovers to about 80% hits in five seconds; this one stays at zero for as long as the knowledge is missing.
-
-Something has to rebuild the knowledge, and it has to be trustworthy. One route reads the current revisions from the database’s primary after the restart and writes them with the same never-lower rule. Any commit before that read has a revision no higher than the one it returns, so the rebuilt numbers are at least as new as the lost ones.
+Something has to rebuild the knowledge, and it has to be trustworthy. One route reads the current revisions from the database’s primary after the restart and writes them with the same never-lower rule. Any commit before that read has a revision no higher than the one it returns, so the rebuilt numbers are at least as new as the lost ones. The same read is how the numbers are created in the first place; the invalidation script only ever raises a number that exists.
 
 Another route lets an attempt publish, and record its revision with the same never-lower rule, if its source read began after the loss. No invalidation that attempt could have missed predates its read. A server can tell that the cache lost its history because Redis’s run_id, reported by INFO server, changes on every restart. Attempts that began before the loss stay refused.
 
@@ -228,7 +226,7 @@ So far, every refused fill was refused because of a delete the cache had already
 
 The token check behaved correctly. It promises that a fill cannot undo an invalidation processed after the fill began, and no invalidation had been processed. When the delete arrives about two seconds later, it removes the card, and the next miss fills GBP 22.00. Buyers saw the old price for about the two seconds of delivery delay, which is the stale interval of any delete-based design; the parent article explains how to bound it.
 
-Now let the same delete be delivered twice, as an outbox worker that crashes after deleting but before marking its work done will do. Between the two deliveries, Server B fills GBP 22.00. The second delete removes that correct card. It cannot bring GBP 20.00 back; it costs one more miss and one more fill, about 20 milliseconds of work. Repeated deletes waste work, never correctness.
+Now let the same delete be delivered twice, as an outbox worker that crashes after deleting but before marking its work done will do. Between the two deliveries, Server B fills GBP 22.00. The second delete removes that correct card. It cannot bring GBP 20.00 back; it costs one more miss and one more fill, about 17 milliseconds of database time. Repeated deletes waste work, never correctness.
 
 A lagging source replica leads to the same result by another route. Suppose fills read a replica instead of the primary. Revision 2 commits on the primary and the delete runs, finding nothing. Then A reserves, which succeeds because nothing has happened since, and reads the replica, still at revision 1. The publish matches. If the delete had not yet been delivered, it would remove the card as before. Here it already has been, and nothing else is coming, so GBP 20.00 stays for its full 30 seconds. Reserving before reading orders the attempt against the cache’s own history; it does not make the source current.
 
