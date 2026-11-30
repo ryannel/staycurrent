@@ -7,7 +7,7 @@ import { axis, chip, ease, makeScene, path, phase, svg, text } from './ink.mjs';
 const MiB = 2 ** 20, LIMIT = 128;
 const runs = {
   before: { label: 'Replica keeping up', counted: 82967376 / MiB, buffer: 0, rss: 92610560 / MiB, note: 'The process sits a little above its data', short: 'Process a little above its data' },
-  stalled: { label: 'Replica stalled', counted: (190761168 - 106880320) / MiB, buffer: 106880320 / MiB, rss: 222633984 / MiB, note: 'Data at the limit, yet a 128 MiB container would kill the process', short: 'A 128 MiB container is killed' },
+  stalled: { label: 'Replica stalled', counted: (190761168 - 106880320) / MiB, buffer: 106880320 / MiB, rss: 222633984 / MiB, note: 'Data at the limit, yet a 128 MiB container would kill the process', short: 'A 128 MiB container would kill it' },
   after: { label: 'Replica caught up', counted: (83876648 - 33976) / MiB, buffer: 33976 / MiB, rss: 154734592 / MiB, note: 'Buffer gone; the allocator keeps 68 MiB, still over the container', short: 'Allocator keeps 68 MiB more' },
 };
 const from = { before: { counted: 0, buffer: 0, rss: 0 }, stalled: runs.before, after: runs.stalled };
@@ -43,7 +43,7 @@ function draw(t, variant, small) {
   // A container limit, for comparison: resident memory beyond it is what the kernel kills for.
   if (rss > LIMIT) s += `<rect x="${x(LIMIT).toFixed(1)}" y="${ry}" width="${(x(rss) - x(LIMIT)).toFixed(1)}" height="30" rx="4" fill="var(--color-surface)" stroke="var(--miss)" stroke-width="3"/>`;
   s += path(`M${x(LIMIT)} ${ry - 26}V${ry + 40}`, { colour: '--miss', width: 2 });
-  s += text(x(LIMIT) + 8, ry - 12, small ? 'container 128' : 'container limit 128 MiB', { size: 17, weight: 600, colour: '--miss', anchor: 'start' });
+  s += text(x(LIMIT) + 8, ry - 12, small ? 'container 128 MiB' : 'container limit 128 MiB', { size: 17, weight: 600, colour: '--miss', anchor: 'start' });
   const rl = `${Math.round(rss)} MiB`, inside = x(rss) + 80 > X1;
   s += text(inside ? x(rss) - 8 : x(rss) + 8, ry + 22, rl, { size: 19, weight: 600, anchor: inside ? 'end' : 'start' });
   s += axis(X0, X1, ry + 64, small ? [0, 100, 200] : [0, 50, 100, 150, 200], x, m => `${m} MiB`, { size: 17 });

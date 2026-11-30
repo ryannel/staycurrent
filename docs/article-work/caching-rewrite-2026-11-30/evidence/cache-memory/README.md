@@ -101,3 +101,19 @@ For the repairs recorded in `../../reviews/cache-memory-repairs.md`.
   for the playing frames).
 - Figures-only preview not regenerated: `tools/figures-only.mjs` still writes an empty page for
   this layout (see above).
+
+## Figure repairs v2 (30 November 2026, branch `repair2/cache-memory`)
+
+For `../../reviews/cache-memory-repairs-v2.md`.
+
+- `redis-sequence-run.sh` (output `redis-sequence-run.txt`, 18:04 UTC): run D2 with the 40,000
+  fills sent in batches of 1,000 and the counters read after each batch. Under `volatile-lru`,
+  `errorstat_OOM` stays 0 while v1 cards remain (646 left after 20,000 fills) and starts only
+  once the last has gone; `evicted_keys` then holds at 20,000. Totals differ slightly from D2
+  (19,072 refused here, against 19,250), as sampled runs do; the figure keeps D2's totals.
+- `figures-v2-check.cjs` against `pnpm preview --port 4425` (output `rendered-checks-repair-v2.json`):
+  Figures 2, 4 and 8, every tab chosen by focus and Enter, at 1280 and 375 px, light and dark,
+  sampled every 200 ms from first frame to settled: no text overlaps, no text outside the
+  drawing, no page overflow; `aria-pressed` set; Pause becomes Resume and holds the frame,
+  Replay restarts. Figure 8 `volatile-lru`: no frame with an EX cell and a non-zero OOM count,
+  and none with OOM rising before evictions reach 20,000.

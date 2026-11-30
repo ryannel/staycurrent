@@ -1,0 +1,11 @@
+# Cache memory and eviction: figure repairs (v2 visual findings)
+
+Branch `repair2/cache-memory`, 30 November 2026, against `cache-memory-visual-v2-informed.md`. Evidence and checks: `evidence/cache-memory/README.md`, section "Figure repairs v2".
+
+- **M1, Figure 8 order.** A batched rerun (`redis-sequence-run.txt`) confirms the grid and the prose: under volatile-lru no fill is refused until the last v1 card has been evicted. The counters had been interpolated linearly. They now follow the grid's steps, so evicted_keys reaches 20,000 while OOM stays 0, and OOM then rises to 19,250 while evictions hold (`policy.mjs`). The other tabs' counters follow their steps too.
+- **M2, Figure 4 at 375 px.** The phone badge now reads "A 128 MiB container would kill it", matching the desktop "would", and the phone limit label reads "container 128 MiB" (`headroom.mjs`).
+- **M3, Figure 2 miss causes.** The gap between all requests and requests served is shaded by cause. Paler shading marks kept cards whose copy expired; darker shading marks cards beyond the room line. The right-hand miss bar is split the same way, and a key gives each share: room for every card 0% no room and 6% expired; Expiry 10 s 0% and 12%; room for 20,000 8% and 3%; room for 5,000 20% and 1% (`scale.mjs`, text alternatives updated).
+- **Low 1, Figure 8 allkeys-lru survivors.** Added "Survivors: Redis samples its candidates, so its LRU is approximate" under the settled counters.
+- **Low 9, Figure 8 tint reversing in dark mode.** Cells written during the run are now outlined rather than given a translucent fill, so new against old reads the same way in both themes.
+- **Not changed.** Lows 2–8 concern Figures 5, 6 and 7 or coverage, so they are outside this repair.
+- **Checks.** `pnpm build` passes; the site check is unchanged, and its dense-prose warnings were already there. Playwright with Chromium at 1280 and 375 px, light and dark: every tab of Figures 2, 4 and 8 was chosen by keyboard and played through to its settled frame, with no overlaps, no overflow and no page scroll. Pause, Resume and Replay were operated by keyboard. Screenshots were inspected for Figure 2 (all tabs), Figure 4 on phone, and Figure 8 on desktop and on phone in dark mode.
