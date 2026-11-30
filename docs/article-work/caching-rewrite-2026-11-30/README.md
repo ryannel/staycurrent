@@ -95,14 +95,19 @@ questions, so these are written first, as the plan skill requires.
 
 | Article | Stage |
 | --- | --- |
-| index | merged (v1b, port 4502); reviews running; teach-back marking queued |
-| cache-benefits | merged (v1b, port 4502); reviews running; teach-back marking queued |
-| cache-keys | merged (v1b, port 4502); reviews running; reader informed stage running; marking queued |
-| freshness | merged (v1a, port 4501); reviews running; reader informed stage and marking running |
-| versioned-fills | merged (v1a, port 4501); reviews running; reader informed stage and marking running |
-| cache-memory | merged (v1c, port 4503); reviews running |
-| redis | merged (v1c, port 4503); reviews running |
-| operating-caches | merged (v1d, port 4504); reviews running |
+| index | four lenses done; repair running (`repair/index`) |
+| cache-benefits | four lenses done; repair running (`repair/cache-benefits`) |
+| cache-keys | four lenses done; repair running (`repair/cache-keys`) |
+| freshness | four lenses done; repair running (`repair/freshness`) |
+| versioned-fills | four lenses done; repair running (`repair/versioned-fills`) |
+| cache-memory | four lenses done; repair running (`repair/cache-memory`) |
+| redis | four lenses done; repair running (`repair/redis`) |
+| operating-caches | four lenses done; repair running (`repair/operating-caches`) |
+
+Each article's accepted findings are consolidated in `reviews/<key>-findings.md`, with
+the evidence in the four lens files beside it; each repairer records what it changed in
+`reviews/<key>-repairs.md`. After a repair: a fresh agent confirms each finding in context,
+and a fresh visual reader rereads any figure whose teaching changed.
 
 Review builds are fixed snapshots in the session scratchpad (`builds/v1a`, `builds/v1b`),
 served locally; review inputs are in `reviews/inputs/`, and `reviews/stage-hashes.txt`
@@ -120,6 +125,7 @@ at once, so later assignments wait for a free slot.
 | Plan L1, L2, L5 | Accepted: PTTL 25,180 ms; duplicate timeout sentence removed from freshness 8; index 5 drops write-behind, operating 1 drops `CONFIG RESETSTAT` | Tree | Coordinator |
 | Plan L4: client-side caching ownership stated three ways | Accepted. The README decision governs; writers are told | Writer briefs | Writers |
 | Plan L6: redis-py pin | Accepted. A pin change rechecks the quoted defaults | Redis writer brief | Redis writer |
+| Article reviews (all eight): every Critical and Medium finding accepted | Accepted as consolidated in `reviews/<key>-findings.md` | Repairs running | Pending confirmation |
 | Writer note: the downloadable `cache_lab.py` (shared by Caching with Redis and Versioned cache fills) fails where `redis-server` is a symlink, as on Debian | Accepted as Low; repaired with the article repairs | Pending | Pending |
 | Plan L7: the introduction carries many figures | Accepted. Merge the planned extra burst figure into Figure 5 | Index writer brief | Visual review |
 
