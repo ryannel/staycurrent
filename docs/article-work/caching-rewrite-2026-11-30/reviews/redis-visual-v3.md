@@ -133,4 +133,57 @@ counted or alerted on.
 
 (Written after reading M1 and the article prose around Figure 2.)
 
-PART2_PLACEHOLDER
+### Did my account match the intended lesson?
+
+Yes, on all three points the brief names.
+
+- **What Busy means to the caller.** The prose calls Busy "the adapter's refusal, and the
+  service answers with its fallback instead of a full card". My account had "Busy → fallback,
+  immediately, instead of the full card; not an error or a wait". The v2 reader guessed "an
+  error returned to the caller". The new "Caller gets" column, with **fallback** beside
+  **full card**, removed that guess.
+- **Busy with Redis healthy.** The prose says that, with Redis healthy, Busy refuses "about one
+  ordinary miss in seven" and "says the per-server shares are too tight". My account had "a
+  capacity signal: this server's share of the database is too small for the miss rate", with
+  the "about 1 miss in 7" figure taken from the settled summary.
+- **Busy during a stall.** The prose says it is "the gate protecting the database". My account
+  had "the gate protecting the database from a stampede; the cost is 7 of 10 get the
+  fallback". The 4 timeouts, 6 with no connection, 3 reads (at most 2 at once) and 7 Busy all
+  match the prose's run.
+
+### Is M1 resolved?
+
+**Yes.** Each part of M1 has been addressed:
+
+- "Figure 2 shows Busy without its meaning": the Outcome → Caller gets pairing labels every
+  Busy with "fallback", and the caption says so in words.
+- "Nothing shows Busy with Redis healthy": the new "Misses in normal service" variant shows a
+  third and fourth concurrent miss filling the gate, and a sixth refused, with Redis drawn
+  healthy. The "Modelled long run: about 1 miss in 7 Busy" line connects that single event to
+  the prose's rate.
+- "First ask when the Busy responses came": the two variants now give the two answers side by
+  side, and the caption's last clause names them.
+
+### Remaining issues (none Critical or Medium)
+
+- **Low. The verdict "too tight" invites the wrong remedy if read alone.** From the figure and
+  caption I concluded "raise the share or cut the misses". The prose warns that raising every
+  server's share past the allowance "fixes neither", and that this is the setting "most likely
+  to be changed in the wrong direction". It points instead to shared fills or a limit the whole
+  fleet shares. The figure does not need to teach the remedy, and the prose does so nearby.
+  Even so, a phrase such as "too tight *as a fixed per-server share*" in the caption would stop
+  a skimming reader taking away the remedy that is wrong.
+- **Low. Only one route to Busy is drawn.** The prose says Busy also follows waiting 50 ms
+  without a slot. Every Busy in the figure comes from a full waiting place, and the
+  "wait ≤ 50 ms" label is the only hint of the timeout route. This is acceptable for the
+  figure's purpose. Note it only if the timeout route matters later.
+- **Low. Stall timing differs slightly from the prose.** The prose says the lookups timed out
+  at about 10.7 ms and a slot freed at about 20 ms. In the figure the timeouts are staggered
+  across roughly 11–17 ms and #5 and #6 are still reading at 24 ms, finishing nearer 30 ms. The
+  article treats animation timing as illustrative, so this is the same class as v2's L6.
+- **Low. The "gate full → Busy" tag lingers** after the waiting place has emptied (misses
+  variant, about 69 ms). A paused frame then looks inconsistent.
+- **Low. Layout at 375 px.** The misses variant leaves a blank band where rows 7–10 would be,
+  and "Redis stalls" wraps onto the line with Pause/Replay.
+- **Cosmetic.** Moving tokens briefly overlap box labels.
+
