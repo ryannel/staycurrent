@@ -37,17 +37,18 @@ const scene = def => ({
 export function workRows(variant) {
   const db = variant === 'fixed' ? 2 : 17;
   return [
-    { label: 'No cache', parts: [['--gold', db, `3 queries ${db} ms`], ['--blue', 3, 'assemble 3 ms']], note: 'every page already in PostgreSQL’s memory' },
+    { label: 'No cache', parts: [['--gold', db, `3 queries ${db} ms`], ['--blue', 3, 'assemble 3 ms']], notes: ['Still sent, planned, run and returned', 'Disk reads 0 ms: every page in PostgreSQL’s memory'] },
     { label: 'Cache the product rows', parts: [['--teal', 0.4, 'lookup 0.4 ms'], ['--blue', 3, 'assemble 3 ms']] },
     { label: 'Cache the finished card', parts: [['--teal', 0.4, 'lookup 0.4 ms']] },
   ].map(row => ({ ...row, total: Math.round(row.parts.reduce((a, p) => a + p[1], 0) * 10) / 10 }));
 }
 function work(t, small, v) {
+  const fixed = v === 'fixed';
   const W = small ? 440 : 760, L = small ? 22 : 40, R = small ? 330 : 600, scale = (R - L) / 20;
-  const rows = workRows(v), ys = small ? [70, 245, 395] : [70, 212, 342];
+  const rows = workRows(v), ys = small ? [70, 270, 420] : [70, 236, 366];
   let s = '';
   rows.forEach((row, i) => {
-    const y = ys[i], p = ease(phase(t, i * .22, i * .22 + .45));
+    const y = ys[i], p = ease(phase(t, i * .18, i * .18 + .4));
     s += T(L, y - 22, row.label, { size: small ? 19 : 21, weight: 600, anchor: 'start' });
     s += P(`M${L} ${y + 13}H${R}`, { colour: '--color-rule', width: 1 });
     let at = 0, shown = row.total * p;
@@ -59,13 +60,30 @@ function work(t, small, v) {
     if (p > .98) s += T(L + row.total * scale + 12, y + 20, `${row.total} ms`, { size: small ? 19 : 21, weight: 600, anchor: 'start' });
     const lines = row.parts.map(part => part[2]);
     const desc = small ? lines : [lines.join(' · ')];
-    if (row.note) desc.push(row.note);
-    desc.forEach((line, j) => { s += T(L, y + 52 + j * 24, line, { size: small ? 17 : 18, colour: '--color-text-secondary', anchor: 'start' }); });
+    (row.notes ?? []).forEach(n => desc.push(n));
+    desc.forEach((line, j) => { s += T(L, y + 52 + j * 24, line, { size: small ? 16 : 18, colour: '--color-text-secondary', anchor: 'start' }); });
   });
-  const saved = v === 'fixed' ? ['A card hit saves about 4.6 ms,', 'a row hit about 1.6 ms'] : ['A card hit saves about 19.6 ms,', 'a row hit about 16.6 ms'];
-  const oy = small ? 490 : 458;
-  if (t > .8) s += small ? T(W / 2, oy, saved[0], { size: 20 }) + T(W / 2, oy + 28, saved[1], { size: 20 }) : T(W / 2, oy, `${saved[0]} ${saved[1]}`, { size: 22 });
-  return svg(s, small, W, small ? 540 : 490);
+  // What a hit saves on one request, and what the database faces at peak without a cache.
+  const saved = fixed ? 'A card hit now saves about 4.6 ms; a row hit about 1.6 ms' : 'A card hit saves about 19.6 ms; a row hit about 16.6 ms';
+  const savedSmall = fixed ? ['A card hit now saves about 4.6 ms,', 'a row hit about 1.6 ms'] : ['A card hit saves about 19.6 ms,', 'a row hit about 16.6 ms'];
+  const oy = small ? 500 : 448;
+  if (t > .62) s += small ? T(W / 2, oy, savedSmall[0], { size: 19 }) + T(W / 2, oy + 26, savedSmall[1], { size: 19 }) : T(W / 2, oy, saved, { size: 21 });
+  const cy = small ? 590 : 510, cR = small ? 418 : 720, cs = f => L + (cR - L) * f / 20000, q = ease(phase(t, .62, .9));
+  s += P(`M${L} ${cy - 40}H${W - L}`, { colour: '--color-rule', width: 1 });
+  s += T(L, cy - 8, small ? 'At peak, with no cache' : 'At peak, with no cache: card fills offered to the database', { size: small ? 19 : 20, weight: 600, anchor: 'start' });
+  const by = cy + 26;
+  s += P(`M${L} ${by + 10}H${cR}`, { colour: '--color-rule', width: 1 }) + rect(L, by, (cs(20000) - L) * q, 22, '--gold', 4);
+  if (q > .98) s += T(cR, by - 8, fixed ? '20,000 a second, still 60,000 queries' : '20,000 a second', { size: small ? 16 : 18, weight: 600, anchor: 'end' });
+  const mx = cs(2500);
+  s += P(`M${mx} ${by - 10}V${by + 32}`, { colour: '--color-text', width: 1.8, dash: fixed ? '3 3' : '' });
+  s += T(mx, by + 50, '2,500', { size: small ? 15 : 16, weight: 600 });
+  if (t > .9) {
+    const say = fixed
+      ? (small ? ['2,500 was measured with the', '17 ms queries: load-test again'] : ['2,500 sustained was measured with the 17 ms queries: load-test again'])
+      : (small ? ['The database sustains about 2,500', 'a second: one eighth of the demand'] : ['The database sustains about 2,500 a second: one eighth of the demand']);
+    say.forEach((line, j) => { s += T(L, by + 80 + j * 22, line, { size: small ? 16 : 17, anchor: 'start' }); });
+  }
+  return svg(s, small, W, small ? 730 : 620);
 }
 
 // ---------------------------------------------------------------- 2. Reuse follows the requests
@@ -141,7 +159,7 @@ function page(t, small, v) {
 // ---------------------------------------------------------------- 4. Saved work, not hits
 export const candidates = [
   { label: 'Products under £21', note: '400 a second, 150 ms a fill', hits: 400, saved: 60, hitText: '400', savedText: '60 s' },
-  { label: 'P7’s card', note: '250 a second, 20 ms a fill', hits: 251, saved: 5.0, hitText: '250', savedText: '5 s' },
+  { label: 'P7’s card (blue mug)', note: '250 a second, 20 ms a fill', hits: 251, saved: 5.0, hitText: '250', savedText: '5 s' },
   { label: 'Card ranked 40,000th', note: 'one request every 23 s', hits: 0.025, saved: 0.0005, hitText: '0.025', savedText: '0.0005 s' },
 ];
 function saved(t, small) {
@@ -173,6 +191,59 @@ function saved(t, small) {
   });
   if (t > .85) s += T(W / 2, 625, 'Similar hits; twelve times the work', { size: 19 });
   return svg(s, small, W, 645);
+}
+
+// ---------------------------------------------------------------- 5. Both paths, the mean and the source
+// C = 0.4 ms lookup, S = 20 ms fill, W = 0.4 ms store; mean = C + (1 − h)(S + W).
+export function pathsState(variant) {
+  const h = variant === '4' ? 0.04 : 0.94, mean = 0.4 + (1 - h) * 20.4;
+  return { h, mean: Math.round(mean * 10) / 10, fills: Math.round((1 - h) * 20000) };
+}
+function paths(t, small, v) {
+  const W = small ? 440 : 760, L = small ? 22 : 40, R = small ? 360 : 640, scale = (R - L) / 21;
+  const st = pathsState(v), even = v === '4';
+  const rows = [
+    ['No cache', [['--gold', 20]], 'fill 20 ms'],
+    ['A hit', [['--teal', 0.4]], 'lookup 0.4 ms'],
+    ['A miss', [['--teal', 0.4], ['--gold', 20], ['--teal', 0.4]], small ? 'lookup, fill, store: 20.8 ms' : 'lookup 0.4 + fill 20 + store 0.4 ms: slower than no cache'],
+  ];
+  const gap = small ? 92 : 94;
+  let s = T(L, 36, 'One request on each path', { size: small ? 18 : 19, colour: '--color-text-secondary', anchor: 'start' });
+  rows.forEach(([label, parts, note], i) => {
+    const y = 84 + i * gap, p = ease(phase(t, i * .12, i * .12 + .3)), total = parts.reduce((a, q) => a + q[1], 0);
+    s += T(L, y - 12, label, { size: small ? 18 : 20, weight: 600, anchor: 'start' });
+    let at = 0;
+    for (const [colour, ms] of parts) {
+      const w = Math.max(0, Math.min(ms, total * p - at));
+      s += rect(L + at * scale + (at ? 1 : 0), y, Math.max(0, w * scale - (at ? 1 : 0)), 20, colour, 4);
+      at += ms;
+    }
+    s += T(L, y + 42, note, { size: small ? 15 : 17, colour: '--color-text-secondary', anchor: 'start' });
+  });
+  // Mean per request: every request pays the lookup; the misses' share pays fill and store.
+  const my = 84 + 3 * gap + 30, q = ease(phase(t, .45, .75));
+  s += P(`M${L} ${my - 48}H${W - L}`, { colour: '--color-rule', width: 1 });
+  s += T(L, my - 12, `Mean per request at ${Math.round(st.h * 100)}% hits`, { size: small ? 18 : 20, weight: 600, anchor: 'start' });
+  s += rect(L, my, 0.4 * scale * q, 20, '--teal', 4) + rect(L + 0.4 * scale + 1, my, Math.max(0, ((st.mean - 0.4) * scale - 1) * q), 20, '--gold', 4);
+  s += P(`M${L + 20 * scale} ${my - 6}V${my + 26}`, { colour: '--color-text', width: 1.4, dash: '4 4' });
+  if (q > .98) {
+    s += T(even ? L + 20 * scale + 8 : L + st.mean * scale + 10, even ? my - 12 : my + 16, `${st.mean} ms`, { size: small ? 17 : 19, weight: 600, anchor: 'start' });
+    s += T(L + 20 * scale, my + 46, 'no cache, 20 ms', { size: small ? 15 : 16, colour: '--color-text-secondary', anchor: small ? 'end' : 'middle' });
+  }
+  // Fills offered to the database at peak.
+  const fy = my + 112, fR = small ? 418 : 720, fs = n => L + (fR - L) * n / 20000, r = ease(phase(t, .6, .9));
+  s += T(L, fy - 12, `${small ? 'Fills a second at peak' : 'Card fills offered to the database at peak'}${r > .98 ? `: ${fmt(st.fills)}` : ''}`, { size: small ? 18 : 20, weight: 600, anchor: 'start' });
+  s += P(`M${L} ${fy + 10}H${fR}`, { colour: '--color-rule', width: 1 }) + rect(L, fy, (fs(st.fills) - L) * r, 20, '--gold', 4);
+  s += P(`M${fs(2000)} ${fy - 6}V${fy + 28}`, { colour: '--color-text', width: 1.4, dash: '4 4' }) + T(fs(2000) + 6, fy + 48, 'fill allowance 2,000', { size: small ? 15 : 16, colour: '--color-text-secondary', anchor: 'start' });
+  s += P(`M${fR} ${fy - 6}V${fy + 28}`, { colour: '--color-text-secondary', width: 1.2 }) + T(fR, fy + 48, 'no cache 20,000', { size: small ? 15 : 16, colour: '--color-text-secondary', anchor: 'end' });
+  const oy = fy + 96;
+  if (t > .9) {
+    const lines = even
+      ? (small ? ['At 4% hits the mean equals no cache;', 'the database still gets 19,200 fills'] : ['At about 4% hits the mean equals no cache,', 'and the database still gets 19,200 fills a second'])
+      : (small ? ['Mean 1.6 ms instead of 20;', '1,200 fills instead of 20,000'] : ['The mean falls from 20 ms to 1.6 ms;', 'fills fall from 20,000 a second to 1,200']);
+    lines.forEach((line, i) => { s += T(W / 2, oy + i * 28, line, { size: small ? 18 : 20, weight: i ? 400 : 600 }); });
+  }
+  return svg(s, small, W, oy + 50);
 }
 
 // ---------------------------------------------------------------- 5. The tail lives in the misses
@@ -234,38 +305,70 @@ export const fleetModel = {
 };
 const round100 = n => fmt(Math.round(n / 100) * 100);
 const round1000 = n => fmt(Math.round(n / 1000) * 1000);
+// One card asked about once a second, followed for 100 s through one copy. Arrival times are
+// a hand-picked sample; the percentages are the model's 30r ÷ (1 + 30r).
+export const copyViews = {
+  shared: { title: 'The shared copy sees every request', arrivals: Array.from({ length: 100 }, (_, i) => i + .5), model: 'about 97%' },
+  local20: { title: 'Each local copy sees one in 20', arrivals: [3, 14, 29, 52, 80], model: 'about 60%' },
+  local40: { title: 'Each local copy sees one in 40', arrivals: [8, 30, 71], model: 'about 43%' },
+};
+export function copyTimeline(arrivals) {
+  let until = -1; const out = [];
+  for (const a of arrivals) { const hit = a < until; if (!hit) until = a + 30; out.push({ at: a, hit, until: hit ? null : until }); }
+  return out;
+}
+function copyStrip(x, y, w, view, small, p) {
+  const sx = sec => x + w * Math.min(sec, 100) / 100, events = copyTimeline(view.arrivals);
+  let s = T(x, y, view.title, { size: small ? 16 : 17, anchor: 'start' });
+  const base = y + 34;
+  s += P(`M${x} ${base}H${x + w}`, { colour: '--color-rule', width: 1 });
+  const shown = 100 * p;
+  for (const e of events) if (!e.hit && e.at <= shown) s += rect(sx(e.at), base - 13, sx(Math.min(e.until, shown)) - sx(e.at), 8, '--teal', 2);
+  for (const e of events) if (e.at <= shown) s += P(`M${r1(sx(e.at))} ${base - 2}V${base + 14}`, { colour: e.hit ? '--teal' : '--coral', width: view.arrivals.length > 20 ? 1.4 : 3, cap: 'butt' });
+  s += T(x, base + 34, '0 s', { size: 14, colour: '--color-text-secondary', anchor: 'start' }) + T(x + w, base + 34, '100 s', { size: 14, colour: '--color-text-secondary', anchor: 'end' });
+  if (p >= 1) {
+    const hits = events.filter(e => e.hit).length;
+    s += T(x + w / 2, base + 62, `${hits} of ${events.length} hit · ${view.model} over time`, { size: small ? 15 : 16, weight: 600 });
+  }
+  return s;
+}
 function fleet(t, small, v) {
   const n = v === '40' ? 40 : 20, W = small ? 440 : 760, model = fleetModel[n];
   const cols = n === 40 ? 8 : 5, sp = n === 40 ? (small ? 30 : 32) : (small ? 40 : 44), r = n === 40 ? 6 : 8;
-  const columns = small ? [[W / 2, 0], [W / 2, 450]] : [[195, 0], [565, 0]];
-  const p = ease(phase(t, .15, .75));
+  const colH = 590, columns = small ? [[W / 2, 0], [W / 2, colH]] : [[195, 0], [565, 0]];
+  const p = ease(phase(t, .15, .65)), q = phase(t, .55, .95);
   let s = '';
   [['A cache in each Server', 'local'], ['One shared cache', 'shared']].forEach(([title, kind], i) => {
     const [cx, oy] = columns[i], d = model[kind];
     s += T(cx, oy + 36, title, { size: small ? 20 : 21, weight: 600 });
     const rows = n / cols, gx = cx - (cols - 1) * sp / 2, gy = oy + 72;
-    const ring = [cx, gy + (rows - 1) * sp * (n === 40 ? .82 : .9) + 50];
-    const spot = k => [gx + (k % cols) * sp, gy + Math.floor(k / cols) * sp * (n === 40 ? .82 : .9)];
-    if (kind === 'shared') for (let k = 0; k < n; k++) s += P(`M${spot(k)[0]} ${spot(k)[1]}L${ring[0]} ${ring[1]}`, { colour: '--color-rule', width: .9 });
+    const squash = n === 40 ? .82 : .9;
+    const ring = [cx, gy + (rows - 1) * sp * squash + 50];
+    const spot = k => [gx + (k % cols) * sp, gy + Math.floor(k / cols) * sp * squash];
+    if (kind === 'shared') for (let k = 0; k < n; k++) s += P(`M${spot(k)[0]} ${spot(k)[1]}L${ring[0]} ${ring[1]}`, { colour: '--color-rule-strong', width: 1 });
     for (let k = 0; k < n; k++) {
-      const [x, y] = spot(k);
-      if (kind === 'local') s += `<circle cx="${x}" cy="${y}" r="${r + 5}" fill="none" stroke="var(--teal)" stroke-width="1.5"/>`;
+      const [x, y] = spot(k), restarted = kind === 'local' && k === 0;
+      if (kind === 'local') s += `<circle cx="${x}" cy="${y}" r="${r + 5}" fill="none" stroke="var(${restarted ? '--coral' : '--teal'})" stroke-width="1.5"${restarted ? ' stroke-dasharray="3 3"' : ''}/>`;
       s += `<circle cx="${x}" cy="${y}" r="${r}" fill="var(--color-surface)" stroke="var(--color-text-secondary)" stroke-width="1.4"/>`;
     }
-    const clusterBottom = gy + (rows - 1) * sp * (n === 40 ? .82 : .9);
-    if (kind === 'shared') s += ringIcon(cx, clusterBottom + 50, 22) + T(cx + 34, clusterBottom + 56, 'Redis', { size: 18, anchor: 'start' });
-    else s += T(cx, clusterBottom + 56, `${n} Servers, ${n} separate caches`, { size: small ? 16 : 17, colour: '--color-text-secondary' });
+    const clusterBottom = gy + (rows - 1) * sp * squash;
+    if (kind === 'local') {
+      const [x0, y0] = spot(0);
+      s += T(x0 - r - 12, y0 - 2, 'restarted:', { size: 14, colour: '--color-text-secondary', anchor: 'end' }) + T(x0 - r - 12, y0 + 15, 'empty', { size: 14, colour: '--color-text-secondary', anchor: 'end' });
+      s += T(cx, clusterBottom + 56, `${n} Servers, ${n} separate caches`, { size: small ? 16 : 17, colour: '--color-text-secondary' });
+    } else {
+      s += ringIcon(cx, clusterBottom + 50, 22) + T(cx + 34, clusterBottom + 56, 'Redis', { size: 18, anchor: 'start' });
+      s += chip(cx - 34, clusterBottom + 52, '0.4 ms a hit', '--teal', { size: 14, anchor: 'end' });
+    }
     const by = clusterBottom + 108, bl = cx - (small ? 170 : 160), bwid = small ? 340 : 320, sx = f => bl + bwid * f / 7000;
     s += T(bl, by, `${round100(d.fills * Math.max(p, .001))} fills a second`, { size: small ? 18 : 19, weight: 600, anchor: 'start' });
     s += P(`M${bl} ${by + 24}H${bl + bwid}`, { colour: '--color-rule', width: 1 }) + rect(bl, by + 14, sx(d.fills * p) - bl, 20, '--gold', 4);
-    s += P(`M${sx(2000)} ${by + 6}V${by + 42}`, { colour: '--color-text', width: 1.4, dash: '4 4' }) + T(sx(2000), by + 62, 'allowance 2,000', { size: 15, colour: '--color-text-secondary' });
-    if (t > .8) {
-      s += T(cx, by + 98, `${round1000(d.copies)} cards held · ${Math.round(d.ratio)}% hits`, { size: small ? 17 : 18 });
-      s += T(cx, by + 126, kind === 'local' ? 'A hit reads local memory' : 'A hit costs a 0.4 ms round trip', { size: small ? 16 : 17, colour: '--color-text-secondary' });
-      s += T(cx, by + 152, kind === 'local' ? 'A restart empties that Server’s copies' : 'Losing Redis reaches every Server', { size: small ? 16 : 17, colour: '--color-text-secondary' });
-    }
+    s += P(`M${sx(2000)} ${by + 6}V${by + 42}`, { colour: '--color-text', width: 1.4, dash: '4 4' }) + T(sx(2000), by + 62, 'fill allowance 2,000', { size: 15, colour: '--color-text-secondary' });
+    if (t > .6) s += T(cx, by + 96, `${round1000(d.copies)} cards held · ${Math.round(d.ratio)}% hits`, { size: small ? 17 : 18 });
+    s += copyStrip(bl, by + 140, bwid, copyViews[kind === 'shared' ? 'shared' : n === 40 ? 'local40' : 'local20'], small, q);
+    if (t > .95) s += T(cx, by + 266, kind === 'local' ? 'A restart empties that Server’s copies' : 'Losing Redis reaches every Server', { size: small ? 16 : 17, colour: '--color-text-secondary' });
   });
-  return svg(s, small, W, small ? 900 : (n === 40 ? 450 : 460));
+  return svg(s, small, W, small ? colH + 570 : (n === 40 ? 615 : 625));
 }
 
 // ---------------------------------------------------------------- 7. Separate copies, separate lifetimes
@@ -285,7 +388,7 @@ function placement(t, small) {
   s += T(W / 2, small ? 300 : 285, now >= 31 ? 'A refilled; B still holds £20' : now >= 20 ? 'The source changes; the copies stay' : 'Each Server fills its own copy', { size: small ? 19 : 21 });
   s += P(`M20 ${small ? 330 : 320}H${W - 20}`, { colour: '--color-rule' });
   s += T(W / 2, small ? 368 : 362, 'One shared cache', { size: 20, colour: '--color-text-secondary' });
-  s += ringIcon(W / 2, 430, 36) + (shared ? T(W / 2, 438, shared, { size: 21, weight: 600 }) : T(W / 2, 436, 'empty', { size: 16, colour: '--color-text-secondary' }));
+  s += ringIcon(W / 2, 430, 36, updated && shared === '£20' ? '--coral' : '--teal') + (shared ? T(W / 2, 438, shared, { size: 21, weight: 600 }) : T(W / 2, 436, 'empty', { size: 16, colour: '--color-text-secondary' }));
   s += T(W / 2, 498, now >= 31 ? 'until 61 s' : 'until 30 s', { size: 17, colour: '--color-text-secondary' });
   s += T(W / 2, 545, now >= 31 ? 'Both Servers now read £22' : now >= 20 ? 'Shared, and still behind the source' : 'One fill serves both Servers', { size: small ? 19 : 21 });
   return svg(s, small, W, 575);
@@ -310,10 +413,10 @@ function layerCounts(t, small) {
     s += ringIcon(Lx, y, 30) + T(Lx, y - 92, 'Local copies', { size: 18 }) + T(Lx, y - 70, '1 s, each Server', { size: 15, colour: '--color-text-secondary' });
     s += ringIcon(Rx, yR, 30) + T(Rx, y - 92, 'Redis', { size: 18 }) + T(Rx, y - 70, '30 s', { size: 15, colour: '--color-text-secondary' });
     s += database(Dx, yF, 'Database');
-    if (p1 > .9) s += T(Lx + 110, y + 205, '8,900 answered locally', { size: 18, weight: 600 }) + T(Lx + 110, y + 229, '44% of requests', { size: 16, colour: '--color-text-secondary' }) + T((Lx + Rx) / 2 + 30, y + 34, '11,100 lookups', { size: 17 });
-    if (p2 > .9) s += T(Rx + 115, y + 205, '9,900 answered by Redis', { size: 18, weight: 600 }) + T(Rx + 115, y + 229, '89% of the lookups it sees', { size: 16, colour: '--color-text-secondary' }) + T((Rx + Dx) / 2 + 10, yF - 16, '1,200 fills', { size: 17, weight: 600 });
-    if (t > .85) s += T(W / 2, 495, 'Overall 94% answered from a copy: 0.44 + 0.56 × 0.89', { size: 20 });
-    return svg(s, small, W, 520);
+    if (p1 > .9) s += T(Lx + 110, y + 205, '8,900 answered locally', { size: 18, weight: 600 }) + T(Lx + 110, y + 229, '44%, mostly the hottest cards', { size: 16, colour: '--color-text-secondary' }) + T((Lx + Rx) / 2 + 30, y + 34, '11,100 lookups', { size: 17 }) + T((Lx + Rx) / 2 + 30, y + 56, 'rarer cards, more misses', { size: 15, colour: '--color-text-secondary' });
+    if (p2 > .9) s += T(Rx + 115, y + 205, '9,900 answered by Redis', { size: 18, weight: 600 }) + T(Rx + 115, y + 229, '89% of the lookups it sees', { size: 16, colour: '--color-text-secondary' }) + T(Rx + 115, y + 251, 'was 94% of all 20,000', { size: 16, colour: '--color-text-secondary' }) + T((Rx + Dx) / 2 + 10, yF - 16, '1,200 fills', { size: 17, weight: 600 });
+    if (t > .85) s += T(W / 2, 515, 'Overall 94% answered from a copy: 0.44 + 0.56 × 0.89', { size: 20 });
+    return svg(s, small, W, 540);
   }
   const x = 150, Ly = 170, Ry = 380, Dy = 600, xL = x + h0 / 2 - hl / 2, xR = x - h0 / 2 + hr / 2, xH = xR + hr / 2 - hh / 2, xF = xR - hr / 2 + hf / 2;
   s += band(`M${x} 70V${Ly}`, h0, '--blue', 1, .8);
@@ -325,8 +428,8 @@ function layerCounts(t, small) {
   s += ringIcon(x, Ly, 28) + T(x - 64, Ly - 4, 'Local', { size: 16, anchor: 'end' }) + T(x - 64, Ly + 16, '1 s', { size: 14, colour: '--color-text-secondary', anchor: 'end' });
   s += ringIcon(xR, Ry, 28) + T(xR - 40, Ry - 4, 'Redis', { size: 16, anchor: 'end' }) + T(xR - 40, Ry + 16, '30 s', { size: 14, colour: '--color-text-secondary', anchor: 'end' });
   s += database(xF, Dy, 'Database');
-  if (p1 > .9) s += T(x + 200, Ly + 122, '8,900 answered', { size: 17, weight: 600 }) + T(x + 200, Ly + 144, 'locally: 44%', { size: 16, colour: '--color-text-secondary' }) + T(xR - 46, (Ly + Ry) / 2, '11,100', { size: 15, anchor: 'end' }) + T(xR - 46, (Ly + Ry) / 2 + 20, 'lookups', { size: 15, anchor: 'end' });
-  if (p2 > .9) s += T(x + 200, Ry + 122, '9,900 answered by', { size: 17, weight: 600 }) + T(x + 200, Ry + 144, 'Redis: 89% of', { size: 16, colour: '--color-text-secondary' }) + T(x + 200, Ry + 164, 'its lookups', { size: 16, colour: '--color-text-secondary' }) + T(xF - 20, Dy - 60, '1,200 fills', { size: 16, weight: 600, anchor: 'end' });
+  if (p1 > .9) s += T(x + 200, Ly + 122, '8,900 answered', { size: 17, weight: 600 }) + T(x + 200, Ly + 144, 'locally: 44%,', { size: 16, colour: '--color-text-secondary' }) + T(x + 200, Ly + 164, 'the hottest cards', { size: 16, colour: '--color-text-secondary' }) + T(xR - 46, (Ly + Ry) / 2, '11,100', { size: 15, anchor: 'end' }) + T(xR - 46, (Ly + Ry) / 2 + 20, 'lookups', { size: 15, anchor: 'end' });
+  if (p2 > .9) s += T(x + 200, Ry + 122, '9,900 answered by', { size: 17, weight: 600 }) + T(x + 200, Ry + 144, 'Redis: 89% of', { size: 16, colour: '--color-text-secondary' }) + T(x + 200, Ry + 164, 'its lookups', { size: 16, colour: '--color-text-secondary' }) + T(x + 200, Ry + 184, '(was 94% of all)', { size: 16, colour: '--color-text-secondary' }) + T(xF - 20, Dy - 60, '1,200 fills', { size: 16, weight: 600, anchor: 'end' });
   if (t > .85) s += T(W / 2, 715, 'Overall 94%: 0.44 + 0.56 × 0.89', { size: 19 });
   return svg(s, small, W, 740);
 }
@@ -391,15 +494,18 @@ function phases(t, small) {
 }
 
 const workAlt = v => {
-  const [a, b, c] = workRows(v);
-  return `Three request paths for P7’s card. No cache: three queries take ${a.parts[0][1]} ms even with every page in PostgreSQL’s memory, then assembly takes 3 ms, ${a.total} ms in all. Caching the product rows leaves a 0.4 ms lookup and 3 ms of assembly: ${b.total} ms. Caching the finished card leaves a 0.4 ms lookup.`;
+  const [a, b] = workRows(v);
+  const peak = v === 'fixed'
+    ? 'At peak without a cache, the database is still offered 20,000 card fills a second, 60,000 queries; the 2,500 a second it sustained was measured with the old 17 ms queries, so it must be load-tested again.'
+    : 'At peak without a cache, the database is offered 20,000 card fills a second against the 2,500 it sustains.';
+  return `Three request paths for P7’s card. No cache: three queries take ${a.parts[0][1]} ms with no disk reads, because every page is in PostgreSQL’s memory, but each query is still sent, planned, run and returned; then assembly takes 3 ms, ${a.total} ms in all. Caching the product rows leaves a 0.4 ms lookup and 3 ms of assembly: ${b.total} ms. Caching the finished card leaves a 0.4 ms lookup. ${peak}`;
 };
 export const scenes = {
   work: scene({
     title: 'What a hit removes', duration: 6000, draw: work, defaultVariant: 'today',
     actions: [{ value: 'today', label: 'Today' }, { value: 'fixed', label: 'After a query fix' }],
     alt: workAlt('today'), altFor: workAlt,
-    caption: 'One P7 card request, drawn to scale. Where the copy sits in the work decides what a hit skips; the database’s own memory has already removed every disk read.',
+    caption: 'One request for P7’s card (the blue mug), drawn to scale, and the demand an uncached shop puts on its database at peak. Where the copy sits in the work decides what a hit skips; a query fix shrinks the saving per request but not the number of fills.',
   }),
   reuse: scene({
     title: 'Reuse follows the requests', duration: 16000, draw: reuse,
@@ -411,12 +517,19 @@ export const scenes = {
     actions: [{ value: '94', label: '94% per lookup' }, { value: '99', label: '99% per lookup' }],
     alt: 'Twenty page views of 24 card lookups each. At 94% per lookup, 29 of 480 lookups miss, but 15 of the 20 pages contain at least one miss.',
     altFor: v => v === '99' ? 'Twenty page views of 24 card lookups each. At 99% per lookup, 5 of 480 lookups miss, and 4 of the 20 pages contain a miss.' : 'Twenty page views of 24 card lookups each. At 94% per lookup, 29 of 480 lookups miss, but 15 of the 20 pages contain at least one miss.',
-    caption: 'Pages of the products-under-£21 list, each fetching 24 cards from the card cache. Each lookup hits independently; these are sample draws close to the expected counts.',
+    caption: 'Views of a category page whose 24 cards are drawn from across the catalogue, each fetched from the card cache. Each lookup hits independently, as often as card requests in general; these are sample draws close to the expected counts.',
   }),
   saved: scene({
     title: 'Saved work, not hits', duration: 5000, draw: saved,
     alt: 'Three cache candidates. The products-under-£21 list gets about 400 hits a second and saves 60 seconds of database time each second. P7’s card gets about 250 hits a second and saves 5 seconds. The card ranked 40,000th gets 0.025 hits a second and saves half a millisecond.',
     caption: 'Hits and database time saved by three candidates with a 30-second entry lifetime, computed from the shop’s invented workload.',
+  }),
+  paths: scene({
+    title: 'Both paths, the mean and the source', duration: 6000, draw: paths, defaultVariant: '94',
+    actions: [{ value: '94', label: '94% hits' }, { value: '4', label: '4% hits: break-even' }],
+    alt: 'A request with no cache costs a 20 ms fill. A hit costs a 0.4 ms lookup. A miss costs the lookup, the 20 ms fill and a 0.4 ms store, 20.8 ms, slower than no cache. At 94% hits the mean request costs about 1.6 ms against 20 ms, and the database is offered about 1,200 fills a second at peak against 20,000 with no cache and a 2,000-a-second fill allowance.',
+    altFor: v => v === '4' ? 'A request with no cache costs a 20 ms fill. A hit costs a 0.4 ms lookup. A miss costs the lookup, the 20 ms fill and a 0.4 ms store, 20.8 ms. At about 4% hits the mean request costs about 20 ms, the same as no cache, and the database is still offered about 19,200 fills a second at peak, far above the 2,000-a-second fill allowance.' : 'A request with no cache costs a 20 ms fill. A hit costs a 0.4 ms lookup. A miss costs the lookup, the 20 ms fill and a 0.4 ms store, 20.8 ms, slower than no cache. At 94% hits the mean request costs about 1.6 ms against 20 ms, and the database is offered about 1,200 fills a second at peak against 20,000 with no cache and a 2,000-a-second fill allowance.',
+    caption: 'Median times for P7’s card. Every request pays the lookup; only misses pay the fill and the store. The fill allowance is the share of the database the shop sets aside for card fills.',
   }),
   tail: scene({
     title: 'The slowest requests are misses', duration: 6500, draw: tail, defaultVariant: '94',
@@ -428,25 +541,25 @@ export const scenes = {
   fleet: scene({
     title: 'Twenty caches or one', duration: 6000, draw: fleet, defaultVariant: '20',
     actions: [{ value: '20', label: '20 Servers' }, { value: '40', label: '40 Servers' }],
-    alt: 'Twenty Servers each with a 30-second local cache send about 5,300 fills a second to the database, above the 2,000 allowance, and hold about 158,000 card copies. One shared Redis cache sends about 1,200 fills a second and holds about 35,000 cards.',
-    altFor: v => v === '40' ? 'With 40 Servers, local caches send about 6,400 fills a second and hold about 193,000 copies at a 68% hit ratio. The shared cache is unchanged: about 1,200 fills a second and 35,000 cards.' : 'Twenty Servers each with a 30-second local cache send about 5,300 fills a second to the database, above the 2,000 allowance, and hold about 158,000 card copies. One shared Redis cache sends about 1,200 fills a second and holds about 35,000 cards.',
-    caption: 'The same 20,000 card requests a second with a 30-second entry lifetime, computed from the shop’s invented popularity model.',
+    alt: 'Twenty Servers each with a 30-second local cache send about 5,300 fills a second to the database, above the 2,000 fill allowance, and hold about 158,000 card copies at a 74% hit ratio; one restarted Server’s cache is empty. One shared Redis cache, 0.4 ms away, sends about 1,200 fills a second and holds about 35,000 cards at 94%. A card asked once a second hits about 97% of the time in the shared copy, but each local copy sees one request in 20 and hits about 60%.',
+    altFor: v => v === '40' ? 'With 40 Servers, local caches send about 6,400 fills a second and hold about 193,000 copies at a 68% hit ratio; each local copy of a card asked once a second sees one request in 40 and hits about 43%. The shared cache is unchanged: about 1,200 fills a second and 35,000 cards, and its copy of that card hits about 97%.' : 'Twenty Servers each with a 30-second local cache send about 5,300 fills a second to the database, above the 2,000 fill allowance, and hold about 158,000 card copies at a 74% hit ratio; one restarted Server’s cache is empty. One shared Redis cache, 0.4 ms away, sends about 1,200 fills a second and holds about 35,000 cards at 94%. A card asked once a second hits about 97% of the time in the shared copy, but each local copy sees one request in 20 and hits about 60%.',
+    caption: 'The same 20,000 card requests a second with a 30-second entry lifetime, computed from the shop’s invented popularity model. Below each fleet, one card asked about once a second, followed for 100 s through one copy with sample arrival times: coral ticks are fills, teal ticks are hits, and bars show when the copy exists. The load balancer gives each local copy only its share of the requests, so most local copies expire before they are reused. The fill allowance is the share of the database set aside for card fills.',
   }),
   placement: scene({
     title: 'Separate copies, separate lifetimes', duration: 14000, draw: placement,
     alt: 'Server A fills P7 at £20 at 0 seconds and Server B at 10 seconds; each copy lasts 30 seconds. The database changes to £22 at 20 seconds. At 31 seconds A refills with £22 while B still holds £20 until 40 seconds. With one shared cache, both Servers read £22 after the refill at 31 seconds.',
-    caption: 'Two Servers behind a load balancer. Requests fill A at 0 s and B at 10 s, and A is asked again at 31 s. Only expiry is used.',
+    caption: 'P7’s card (the blue mug) on two Servers behind a load balancer. Requests fill A at 0 s and B at 10 s, and A is asked again at 31 s. Only expiry is used, so nothing tells the copies of the change; a coral outline marks a copy that is behind the database.',
   }),
   layers: scene({
     title: 'A layer in front of Redis', duration: 7000, draw: layers, defaultVariant: 'counts',
     actions: [{ value: 'counts', label: 'Where requests are answered' }, { value: 'change', label: 'After a price change' }],
-    alt: 'Of 20,000 card requests a second, about 8,900 are answered by 1-second local copies. The remaining 11,100 reach Redis, which answers about 9,900, or 89% of what it sees. About 1,200 become database fills. Overall, 94% are answered from a copy.',
-    altFor: v => v === 'change' ? 'P7’s price changes to £22 at 0.3 seconds and its Redis key is deleted. Server A’s local copy of £20 lasts until 1.0 second and Server B’s until 1.2 seconds; each then refills with £22.' : 'Of 20,000 card requests a second, about 8,900 are answered by 1-second local copies. The remaining 11,100 reach Redis, which answers about 9,900, or 89% of what it sees. About 1,200 become database fills. Overall, 94% are answered from a copy.',
+    alt: 'Of 20,000 card requests a second, about 8,900, mostly for the hottest cards, are answered by 1-second local copies. The remaining 11,100, weighted towards rarer cards, reach Redis, which answers about 9,900, or 89% of what it sees, down from 94% of all 20,000 without the local layer. About 1,200 become database fills. Overall, 94% are answered from a copy.',
+    altFor: v => v === 'change' ? 'P7’s price changes to £22 at 0.3 seconds and its Redis key is deleted. Server A’s local copy of £20 lasts until 1.0 second and Server B’s until 1.2 seconds; each then refills with £22.' : 'Of 20,000 card requests a second, about 8,900, mostly for the hottest cards, are answered by 1-second local copies. The remaining 11,100, weighted towards rarer cards, reach Redis, which answers about 9,900, or 89% of what it sees, down from 94% of all 20,000 without the local layer. About 1,200 become database fills. Overall, 94% are answered from a copy.',
     caption: 'A 1-second local layer on each of the 20 Servers, ahead of Redis’s 30-second entries. In the counts, band widths are proportional to requests a second, computed from the invented model.',
   }),
   phases: scene({
     title: 'What a warmed test leaves out', duration: 9000, draw: phases,
-    alt: 'Card fills offered to the database in four separate 10-second runs. From an empty cache, about 9,800 a second at first, still above the 2,000 allowance after six seconds. Warm and steady, about 1,200. When the popular set shifts, a brief peak near 3,700. With Redis unavailable, about 20,000 a second.',
+    alt: 'Card fills offered to the database in four separate 10-second runs. From an empty cache, about 9,800 a second at first, above the 2,000 allowance for about six seconds. Warm and steady, about 1,200. When the popular set shifts, a brief peak near 3,700, about three times the steady level, above the allowance for half a second. With Redis unavailable, about 20,000 a second.',
     caption: 'Demand offered to the database in four test phases, simulated with the shop’s invented workload and no admission limit.',
   }),
 };
