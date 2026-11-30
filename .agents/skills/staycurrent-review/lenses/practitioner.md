@@ -14,8 +14,7 @@ and child briefs; the sources and any execution evidence; the commission.
 2. **Observed or illustrative.** Illustrations are labelled as such, and observed results
    match the recorded evidence. No unrun command is presented as observed.
 3. **Expert completeness.** Every dossier item this article owns is taught at the level
-   an expert uses it: names, magnitudes, output, code, failure patterns. Name what is
-   missing, and why it matters to a decision.
+   an expert uses it. Name what is missing, and why it matters to a decision.
 4. **Depth in both directions.** Name missing understanding and unnecessary depth.
 5. **Best alternative.** Name the best existing explanation of this subject that you
    know of. Say what it has that this article lacks, and whether you would send a new

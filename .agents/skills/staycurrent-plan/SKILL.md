@@ -6,12 +6,11 @@ description: Plan a Stay Current collection or standalone article by researching
 # Plan the shortest route to expertise
 
 An expert practitioner handles the subject's everyday decisions and its awkward cases.
-They know the inner workings wherever the work depends on them, and the magnitudes that
-decide things. They know the tools and what their output looks like, the failures that
-happen in production, and where the subject ends. The plan is the shortest route that
-takes a newcomer there. Leave something out, and the reader makes the mistakes an expert
-avoids. Include something an expert does not need, and the reader spends time for
-nothing.
+They know the inner workings wherever the work depends on them, the tools and what their
+output looks like, the failures that happen in production, and where the subject ends.
+The plan is the shortest route that takes a newcomer there. Leave something out, and the
+reader makes the mistakes an expert avoids. Include something an expert does not need,
+and the reader spends time for nothing.
 
 ## 1. Expert dossier
 
@@ -48,10 +47,10 @@ reviewed, write its questions from its brief and record them in the collection's
 
 ## 4. Running example
 
-A collection shares one running example. Give it a realistic scale, so that real
-magnitudes fit it: catalogue size, request rates, instance counts and data volumes.
-Record its fixed facts in `docs/coverage/<collection>-example.md`. A standalone article
-keeps its example facts with its own work.
+A collection shares one running example, so that its articles can build on each other.
+Record the facts that writers must keep consistent in
+`docs/coverage/<collection>-example.md`. The record is a reference for writers, not
+text for readers. A standalone article keeps its example facts with its own work.
 
 ## 5. Visual coverage
 

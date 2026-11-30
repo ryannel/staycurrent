@@ -24,9 +24,9 @@ on an initial article review. For a prose-only commission, use the supplied pros
    Short sentences can still leave gaps between them.
 3. **Terms.** Each term is explained at first use and used consistently. Headings use the
    field's own terms.
-4. **Confidence.** Flag repeated disclaimers, defensive negation, recaps of running-example
-   facts that teach nothing here, and deferrals ("X owns that") where the reader needed
-   an answer. Name the passages, and estimate how often each occurs.
+4. **Confidence.** Flag repeated disclaimers, defensive negation, running-example facts
+   that arrive before the reasoning uses them or teach nothing here, and deferrals
+   ("X owns that") where the reader needed an answer. Name the passages, and estimate how often each occurs.
 5. **One piece.** The article reads as if written in one go, with no patch-like asides or
    stacked qualifications.
 6. **Prose stands alone.** Read the whole article with every figure, caption and control

@@ -14,9 +14,8 @@ the version and setup.
   articles introduce the idea before naming it.
 - **Canonical sources.** Papers, specifications, books and standard posts that an expert
   would expect to see cited. Say what each establishes.
-- **Magnitudes and defaults.** Orders of magnitude and default settings that change a
-  decision: latencies, throughputs, sizes, per-item overheads, limits, timeouts. Give the
-  source or the measurement conditions.
+- **Defaults and limits.** Default settings and hard limits that change a decision,
+  with their source.
 - **Tools and output.** The commands, views, metrics and logs a practitioner reads, with
   a sample of what the output looks like.
 - **Failures and incidents.** How things go wrong in production: the patterns and, where
