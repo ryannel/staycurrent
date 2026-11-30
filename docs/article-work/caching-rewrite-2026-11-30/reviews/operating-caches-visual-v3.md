@@ -197,3 +197,117 @@ with falling valid hits.
 ## Part 2: informed comparison
 
 (Written after reading the earlier findings and the article.)
+Inputs:
+- The two Medium findings, V1 and V2, in `operating-caches-visual-v2-informed.md`.
+- The rendered article at `/learn/databases/application-caching/operating-caches/`,
+  read in the same build.
+
+### Figure 1
+
+**Did my account match?** Yes. The prose's lesson is that Redis counts an unusable value
+as a hit and counts nothing for an error. A refused fill reaches neither Redis nor
+PostgreSQL, so the useful counters live in the application. I took exactly that from the
+figure alone.
+
+**What the prose supplies:** the reason a value is unusable ("a format the reader does
+not understand"), which I had supplied myself.
+
+**Still open (Low, carried from v2's V10):** the prose says "one of four ways" and the
+caption says "five ways". This did not hurt my reading.
+
+### Figure 4
+
+**Did my account match?** Yes. The triage reading by distinguishing counter matches the
+prose and its three worked causes. The prose names `noeviction` as Redis's built-in
+policy, which confirms my inference for the memory-full row.
+
+**V2 is resolved.**
+- The row is now "Memory full, writes refused", with "application fill errors" as its
+  evidence.
+- Figure 1 alone uses "Fill refused" for admission.
+- In my first reading I never conflated the two, and I wrote the row up as a Redis-side
+  OOM refusal without prompting.
+
+**New Low findings, both cosmetic:**
+- On desktop the `errorstat_OOM` chip wraps as "errorstat_" / "OOM".
+- The caption says each row pairs "one" signal with one intervention, but most rows list
+  two or three signals. "With the signals that distinguish it" would be accurate.
+
+### Figure 9
+
+**Did my account match?** Yes. It is a worst-case bound that leaves only the 1% step
+inside the allowance.
+
+**What the prose supplies:** the 94% v1 ratio behind 1,188 and 1,080 ("With v1 at 94%").
+A figures-only reader has to borrow it from Figure 3.
+
+**Low findings:**
+- The v1 miss rate is not stated in the figure. A "v1 at 94%" note beside the legend
+  would let the arithmetic stand alone.
+- "≈" is used for exact sums (3,080 and 10,600).
+- During growth the 50% bar briefly pauses near the allowance. A reader who pauses there
+  could take it for a cap.
+- The allowance line is hidden behind the 10% and 50% bars, and at 375 px it is a stub.
+
+### Figure 10
+
+**Did my account match?** Largely, yes. I took the intended lessons, and each is in the
+prose:
+- Real steps cost far less than the bound.
+- Advance only after a calm 30 s under 1,900.
+- An oversized step overshoots, stops and returns to the last good step, 5%.
+- The split middle costs most.
+- The load drops at 100%, with an echo 30 s on.
+
+I did not take one thing: the relation between the permit and the stop. The prose
+answers it (lines from the article as rendered):
+- The step permit needs fills "settled under 1,900 a second" for the last 30 seconds
+  "with no refusals".
+- The stop is "any refused fill for 5 seconds".
+
+So a brief excursion above 1,900 at the start of the 25% and 45% steps is legitimate,
+and only the 50% overshoot into refusals trips the stop. The caption's "stay under the
+1,900 permit for 30 seconds (shaded)" does carry the settling idea, and the shading makes
+it checkable. What the drawing leaves implicit is that crossing 1,900 is not itself a
+stop.
+
+**V1 is resolved.**
+- The 1,900 permit is drawn as a labelled dotted line beside the dashed 2,000 allowance.
+- The 30-second windows before each step are shaded.
+- The caption names both.
+- From the figure alone I could check that each step was taken after a shaded window
+  under the line, and see how little room the 25% and 45% plateaus leave. That was V1's
+  point.
+- "Permit" is used consistently in the caption, the chart and the prose. The change
+  record's row is "Permit the next step".
+
+**Still open, all Low:**
+- **What trips the stop.** A short label at the 50% spike, such as "refused fills ⇒
+  stop", would tie the stop condition to the allowance rather than the permit. The
+  current note has "refused fills, stop" on desktop but "too large: stop" at 375 px. The
+  desktop wording nearly does this already, so this is Low.
+- **The 45% plateau.** Its plateau sits at about 1,870 in the drawing, against the
+  prose's "1,750 to 1,850". The difference is small, but it makes the final permit window
+  look marginal.
+- **375 px, carried from v2's V8.**
+  - The annotation text is about 8 px.
+  - "echo after 30 s" replaces the desktop's explanatory wording.
+  - The step line at 1 minute crosses "permit 1,900".
+  - The refused-fill sliver is barely visible.
+- **Earlier echoes, carried from v2's V4.** The echoes after earlier steps (dips and
+  recoveries at about 2.6 and 3.6 minutes) are still unlabelled. The prose says every
+  step's burst echoes.
+
+## Findings, ranked
+
+| # | Severity | Figure | Finding |
+|---|---|---|---|
+| — | resolved | 10 | V1: the 1,900 permit is drawn, and the 30 s windows are shaded. |
+| — | resolved | 1, 4 | V2: Figure 4's row is renamed "Memory full, writes refused", so "fill refused" now means only admission. |
+| L1 | Low | 10 | The drawing does not say that crossing the permit is not a stop, and that only refused fills above the allowance trip one. The desktop spike note nearly carries this; the phone note drops "refused fills". |
+| L2 | Low | 10 | Phone layout: about 8 px annotations, "echo after 30 s" wording, the step line through "permit 1,900", and a faint refused sliver. The earlier echoes remain unlabelled (v2's V4 and V8). |
+| L3 | Low | 9 | The 94% v1 ratio behind 1,188 and 1,080 is not shown. "≈" is used on exact sums. The allowance line is hidden behind the bars, and is a stub at 375 px. |
+| L4 | Low | 4 | `errorstat_OOM` wraps mid-token on desktop. The caption's "one signal" understates rows that have several. |
+| L5 | Low | 1 | "Four ways" (prose) against "five ways" (caption), carried from v2's V10. |
+
+There are no Critical or Medium findings.
