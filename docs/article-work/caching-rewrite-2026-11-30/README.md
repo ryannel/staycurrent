@@ -95,14 +95,14 @@ questions, so these are written first, as the plan skill requires.
 
 | Article | Stage |
 | --- | --- |
-| index | four lenses done; repair running (`repair/index`) |
-| cache-benefits | four lenses done; repair running (`repair/cache-benefits`) |
-| cache-keys | four lenses done; repair running (`repair/cache-keys`) |
-| freshness | four lenses done; repair running (`repair/freshness`) |
-| versioned-fills | four lenses done; repair running (`repair/versioned-fills`) |
-| cache-memory | four lenses done; repair running (`repair/cache-memory`) |
-| redis | four lenses done; repair running (`repair/redis`) |
-| operating-caches | four lenses done; repair running (`repair/operating-caches`) |
+| index | repaired and confirmed; second figure repair running after the fresh visual check |
+| cache-benefits | repaired and confirmed; second figure repair running after the fresh visual check |
+| cache-keys | done: repaired, confirmed (`reviews/cache-keys-confirmation.md`), fresh visual check passed after one layout fix |
+| freshness | done: repaired, confirmed, fresh visual check passed after a Figure 2 labelling fix |
+| versioned-fills | repaired and confirmed; fresh visual check running |
+| cache-memory | repaired and confirmed; fresh visual check running |
+| redis | repaired and confirmed; Figure 2 repair running after the fresh visual check |
+| operating-caches | repaired; confirmation and fresh visual check running |
 
 Each article's accepted findings are consolidated in `reviews/<key>-findings.md`, with
 the evidence in the four lens files beside it; each repairer records what it changed in
