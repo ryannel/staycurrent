@@ -283,7 +283,7 @@ function permission(t, variant, small) {
 
 // Figure 6. Two releases share one stored card during a rolling deploy.
 export function versionState(variant) {
-  if (variant === 'compatible') return { entries: [{ key: 'product:v1:north:P7:en-GB:GBP', value: 'price_pence 2200 · price_text "£22.00"', smallValue: 'price_pence + price_text', by: 'new' }], oldReads: ['hit', 'hit', 'hit'], newFirst: 'hit' };
+  if (variant === 'compatible') return { entries: [{ key: 'product:v1:north:P7:en-GB:GBP', value: 'price_pence 2200 · price_text "£22.00"', smallValue: 'price_pence + price_text', wide: true, by: 'new' }], oldReads: ['hit', 'hit', 'hit'], newFirst: 'hit' };
   if (variant === 'namespace') return { entries: [{ key: 'product:v1:north:P7:en-GB:GBP', value: 'price_pence 2200', by: 'old' }, { key: 'product:v2:north:P7:en-GB:GBP', value: 'price "£22.00"', by: 'new' }], oldReads: ['hit', 'hit', 'hit'], newFirst: 'miss' };
   return { entries: [{ key: 'product:v1:north:P7:en-GB:GBP', value: 'price "£22.00"  (no price_pence)', by: 'new' }], oldReads: ['unusable', 'unusable', 'unusable'], newFirst: 'hit' };
 }
@@ -324,7 +324,9 @@ function versions(t, variant, small) {
   st.entries.forEach((e, i) => {
     if (!written.includes(i)) return;
     const [x, y] = E[i], c = e.by === 'new' ? Nc : Oc;
-    s += `<rect x="${x - boxW / 2}" y="${y - boxH / 2}" width="${boxW}" height="${boxH}" rx="10" fill="var(--color-surface)" stroke="var(${c})" stroke-width="1.8"/>`;
+    // The compatible value carries both fields, so its box is wider on desktop.
+    const bw = e.wide && !small ? 384 : boxW;
+    s += `<rect x="${x - bw / 2}" y="${y - boxH / 2}" width="${bw}" height="${boxH}" rx="10" fill="var(--color-surface)" stroke="var(${c})" stroke-width="1.8"/>`;
     s += text(x, y - 6, e.key, { size, mono: true, colour: '--muted' });
     s += text(x, y + 19, small && e.smallValue ? e.smallValue : e.value, { size, mono: true, weight: 600 });
   });
