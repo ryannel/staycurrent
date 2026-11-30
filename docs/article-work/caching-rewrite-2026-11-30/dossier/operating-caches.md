@@ -460,7 +460,7 @@ arity), `failed_calls` errors during it. The eviction counterpart, **Observed** 
 ```
 
 Other event names include `fork`, `expire-cycle`, `eviction-cycle`, `aof-fsync-always`
-and `aof-write`; they locate server-side stalls that are not commands. `DEBUG SLEEP`, the
+and `aof-write` (read in the 7.0.15 source); they locate server-side stalls that are not commands. `DEBUG SLEEP`, the
 usual way to provoke one, is refused by default since 7.0 (`enable-debug-command no`).
 [Latency monitor](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency-monitor/).
 
@@ -622,7 +622,9 @@ that missed their invalidation. V: VF4 shows the same for reservations.
 **OF8. Too few or co-located Sentinels.** With fewer than three, or three on hosts that
 fail together, a single failure removes the majority needed to authorise failover, or a
 network split promotes on the wrong side (Sentinel guide's partition examples). Shows up
-as `-failover-abort-not-elected` or no `+switch-master` while the primary is down.
+as `-failover-abort-not-elected` (or `-failover-abort-no-good-slave`; event names read in
+[`sentinel.c` at 7.0.15](https://github.com/redis/redis/blob/7.0.15/src/sentinel.c)) or no
+`+switch-master` while the primary is down.
 
 **OF9. Hot key or hot slot.** One key's traffic exceeds what its owner can serve, or a
 coarse hash tag concentrates a namespace on one slot (OT9). Adding shards leaves it in
