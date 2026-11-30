@@ -497,6 +497,8 @@ const rollout = makeScene({
 const RAMP = [1308,1285,1277,1272,1268,1265,1263,1260,1259,1257,1256,1254,1253,1252,1251,1250,1249,1248,1247,1247,1246,1245,1245,1244,1243,1243,1242,1242,1241,1241,1256,1255,1254,1254,1253,1252,1252,1251,1251,1250,1250,1250,1249,1249,1249,1248,1248,1248,1247,1247,1247,1247,1246,1246,1246,1246,1245,1245,1245,1245,1507,1498,1489,1481,1475,1469,1463,1459,1454,1450,1446,1442,1439,1436,1433,1430,1427,1424,1422,1419,1417,1414,1412,1410,1408,1406,1404,1402,1400,1398,1411,1417,1421,1423,1424,1424,1425,1424,1424,1424,1423,1423,1422,1422,1421,1420,1420,1419,1418,1417,1417,1416,1415,1414,1414,1413,1412,1412,1411,1410,2940,2691,2534,2418,2326,1564,1514,1486,1467,1453,1443,1434,1427,1421,1416,1412,1408,1405,1402,1399,1397,1395,1393,1391,1390,1388,1387,1386,1385,1384,1374,1355,1342,1333,1326,1363,1400,1416,1425,1431,1435,1438,1439,1440,1440,1440,1440,1439,1438,1437,1436,1435,1434,1433,1432,1431,1429,1428,1427,1426,1426,1415,1404,1395,1387,1588,1588,1588,1588,1587,1585,1584,1582,1581,1579,1577,1576,1574,1572,1570,1568,1566,1564,1562,1560,1558,1556,1554,1552,1550,1552,1547,1541,1535,1530,1533,1539,1543,1546,1548,1549,1550,1551,1552,1552,1552,1553,1553,1553,1553,1553,1553,1553,1552,1552,1552,1551,1551,1551,1550,1555,1553,1549,1547,1544,1945,1920,1903,1890,1877,1866,1856,1847,1838,1830,1822,1815,1808,1802,1795,1789,1783,1778,1772,1767,1762,1757,1752,1748,1743,1744,1739,1734,1728,1723,1736,1750,1759,1765,1769,1771,1773,1774,1775,1775,1775,1775,1774,1773,1773,1772,1770,1769,1768,1767,1765,1764,1762,1760,1759,1762,1761,1758,1756,1754,1985,1968,1958,1949,1941,1934,1927,1921,1914,1908,1903,1897,1892,1887,1882,1877,1873,1868,1864,1859,1855,1851,1847,1843,1839,1840,1838,1833,1829,1825,1837,1851,1860,1866,1871,1874,1876,1878,1878,1879,1879,1878,1877,1876,1875,1874,1872,1871,1869,1867,1865,1863,1861,1858,1856,1858,1858,1855,1852,1850,1834,1707,1621,1553,1497,1449,1407,1370,1336,1306,1279,1254,1230,1209,1189,1170,1152,1136,1120,1105,1091,1078,1065,1053,1041,1034,1027,1016,1006,997,1068,1148,1192,1219,1237,1248,1254,1256,1256,1254,1251,1246,1240,1233,1226,1218,1209,1201,1192,1183,1174,1164,1155,1146,1136,1131,1125,1116,1107,1098,1106,1126,1143,1157,1169,1178,1185,1190,1194,1197,1199,1200,1200,1200,1198,1197,1194,1191,1188,1184,1180,1176,1171,1166,1161,1159,1158,1151,1145,1140];
 const RAMP_STEPS = [[0, '1%'], [60, '5%'], [120, '50%'], [125, '5%'], [185, '10%'], [245, '25%'], [305, '45%'], [365, '100%']];
 const RAMP_END = 455;
+// Steps taken under the permit rule (the 50% step was permitted; the return to 5% was a stop).
+const RAMP_PERMITS = [60, 120, 185, 245, 305, 365];
 function rampDraw(t, v, small) {
   const W = small ? 440 : 760, H = small ? 480 : 440;
   const X0 = small ? 56 : 80, X1 = small ? 420 : 730, Y0 = small ? 380 : 350, Y1 = small ? 124 : 96;
@@ -507,6 +509,14 @@ function rampDraw(t, v, small) {
   s += text(X0 - 8, Y0 + 6, '0', { size: 15, colour: '--muted', anchor: 'end' });
   s += path(`M${X0} ${y(2000)}H${X1}`, { colour: '--miss', width: 1.4, dash: '6 5' });
   s += text(X1, y(2000) - 8, 'allowance', { size: 15, colour: '--muted', anchor: 'end' });
+  // The step permit: each permitted step's last 30 s, shaded under the 1,900 line it had to stay below.
+  RAMP_PERMITS.forEach(at => {
+    if (now <= at - 30) return;
+    const a = x(at - 30), b = x(Math.min(at, now));
+    s += `<rect x="${r1(a)}" y="${r1(y(1900))}" width="${r1(b - a)}" height="${r1(Y0 - y(1900))}" fill="var(--cache)" opacity=".12"/>`;
+  });
+  s += path(`M${X0} ${y(1900)}H${X1}`, { colour: '--cache', width: 1.4, dash: '2 4' });
+  s += text(X0 + 4, y(1900) + 20, 'permit 1,900', { size: small ? 13 : 15, colour: '--muted', anchor: 'start' });
   s += text(small ? 16 : X0 - 60, 26, small ? 'Card fills demanded a second,' : 'Card fills demanded a second, v1 and v2 together, before admission', { size: 17, colour: '--muted', anchor: 'start' });
   if (small) s += text(16, 48, 'v1 and v2 together, before admission', { size: 17, colour: '--muted', anchor: 'start' });
   RAMP_STEPS.forEach(([at, label], i) => {
@@ -538,8 +548,8 @@ function rampDraw(t, v, small) {
 }
 const ramp = makeScene({
   title: 'Ramping traffic to the new namespace', duration: 10000, draw: rampDraw,
-  alt: 'Modelled card fills demanded a second during a rollout, before admission. At 1% and 5% on v2, fills stay near 1,250 to 1,500. A jump to 50% asks for about 2,940 in the first second, above the 2,000 allowance, so the rollout stops and returns to its last good step, 5%. Steps to 10%, 25% and 45% follow a minute apart; with traffic split, fills settle near 1,750 to 1,850, because each card is filled in both namespaces. At 100% fills drop below 1,000, then echo 30 seconds later as copies saved together expire together, and settle near 1,150.',
-  caption: 'A modelled rollout, counting one fill per missing card before admission. A step is taken only after fills settle under 1,900; the jump from 5% to 50% overshoots, trips the stop condition and returns to 5%. Split traffic costs most, because each card needs a copy in both namespaces.',
+  alt: 'Modelled card fills demanded a second during a rollout, before admission, with the 2,000 allowance and, just below it, the 1,900 step permit. Each step is taken after fills have stayed under 1,900 for the last 30 seconds of the one before, shaded. At 1% and 5% on v2, fills stay near 1,250 to 1,500. A jump to 50% asks for about 2,940 in the first second, above the 2,000 allowance, so the rollout stops and returns to its last good step, 5%. Steps to 10%, 25% and 45% follow a minute apart; with traffic split, fills settle near 1,750 to 1,850, because each card is filled in both namespaces. At 100% fills drop below 1,000, then echo 30 seconds later as copies saved together expire together, and settle near 1,150. Each step costs far less than the bound in Figure 9, because a card’s requests share one fill and v2 is already partly warm from earlier steps.',
+  caption: 'A modelled rollout, counting fills demanded before admission. Unlike Figure 9’s bound, a card’s requests share one fill and v2 is already partly warm, so each step costs far less. A step is taken only after fills stay under the 1,900 permit for 30 seconds (shaded); the jump from 5% to 50% overshoots, trips the stop condition and returns to 5%. Split traffic costs most, because each card needs a copy in both namespaces.',
 });
 
 export const scenes = { outcomes, lookup, sale, validity, deployments, failover, cluster, rollout, ramp };
