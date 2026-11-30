@@ -1,14 +1,15 @@
-// Figure 7: which keys each Redis policy may evict. Observed on disposable Redis 7.0.15
-// (evidence/cache-memory/redis-memory-runs.txt, run D): 20,000 v1 cards with EX, 18,000 v2
-// cards without, maxmemory set to current use, then 40,000 more v2 fills without EX.
+// Figure 8: which keys each Redis policy may evict. Observed on disposable Redis 7.0.15
+// (evidence/cache-memory/redis-repair-runs.txt, run D2): 20,000 v1 cards with EX, 18,000 v2
+// cards without, counters reset, maxmemory set to current use, then 40,000 more v2 fills
+// without EX.
 // One cell stands for about 1,000 keys; the drawing rounds the observed counts to cells.
 import { chip, disc, ease, makeScene, phase, svg, text, fmt } from './ink.mjs';
 
 const FILLS = 40;
 const observed = {
-  'allkeys-lru': { evicted: 39376, oom: 0, keys: 38559, expires: 7809, note: 'Every fill stored; old keys of both kinds evicted', short: 'Every fill stored' },
-  'volatile-lru': { evicted: 19957, oom: 19409, keys: 38592, expires: 0, note: 'Keys with an expiry run out; later fills refused', short: 'Expiring keys gone; fills refused' },
-  noeviction: { evicted: 0, oom: 39745, keys: 38256, expires: 20000, note: 'Nothing evicted; almost every fill refused', short: 'Almost every fill refused' },
+  'allkeys-lru': { evicted: 39335, oom: 0, keys: 38665, expires: 689, note: 'Every fill stored; old keys of both kinds evicted', short: 'Every fill stored' },
+  'volatile-lru': { evicted: 20000, oom: 19250, keys: 38750, expires: 0, note: 'Every key with an expiry evicted; later fills refused', short: 'Expiring keys evicted; fills refused' },
+  noeviction: { evicted: 0, oom: 39819, keys: 38181, expires: 20000, note: 'Nothing evicted; almost every fill refused', short: 'Almost every fill refused' },
 };
 
 // Deterministic pseudo-random choices, so every viewer sees the same run.
@@ -18,8 +19,8 @@ function simulate(policy) {
   let cells = [...Array(20)].map(() => ({ kind: 'v1' })).concat([...Array(18)].map(() => ({ kind: 'old' })));
   const frames = [cells.map(c => ({ ...c }))], events = [];
   const rand = rng(11);
-  // Victim kinds for allkeys-lru, matching the observed survivors: about 8 v1, 8 old v2, 23 new.
-  const quota = { v1: 12, old: 10, new: 17 };
+  // Victim kinds for allkeys-lru, matching the observed survivors: about 1 v1, 10 old v2, 28 new.
+  const quota = { v1: 19, old: 8, new: 12 };
   for (let k = 0; k < FILLS; k++) {
     let ev;
     if (policy === 'noeviction') ev = { refused: true };
@@ -52,13 +53,14 @@ const fill = { v1: '--c1', old: '--c0', new: '--c0' };
 
 function draw(t, policy, small) {
   const run = runs[policy] ?? runs['volatile-lru'], obs = observed[policy] ?? observed['volatile-lru'];
-  const W = small ? 440 : 760, H = small ? 640 : 500;
+  const W = small ? 440 : 760, H = small ? 690 : 500;
   const pos = ease(phase(t, 0.04, 0.88)) * FILLS, k = Math.min(FILLS, Math.floor(pos)), p = pos - k;
   const frame = run.frames[k];
-  const cw = small ? 37 : 42, ch = 34, gx = small ? 35 : 40, gy = small ? 170 : 90;
+  const cw = small ? 37 : 42, ch = 34, gx = small ? 35 : 40, gy = small ? 220 : 90;
   const cell = i => [gx + (i % 10) * cw, gy + Math.floor(i / 10) * (ch + 8)];
   let s = '';
-  s += text(gx, gy - 22, `Redis at its memory limit · ${policy}`, { size: 19, weight: 600, anchor: 'start' });
+  if (small) s += text(gx, 30, 'Redis at its memory limit', { size: 19, weight: 600, anchor: 'start' }) + text(gx, 56, policy, { size: 19, weight: 600, anchor: 'start' });
+  else s += text(gx, gy - 22, `Redis at its memory limit · ${policy}`, { size: 19, weight: 600, anchor: 'start' });
   for (let i = 0; i < 40; i++) {
     const [x, y] = cell(i), c = frame[i];
     if (!c) { s += `<rect x="${x + 2}" y="${y}" width="${cw - 4}" height="${ch}" rx="5" fill="none" stroke="var(--line)" stroke-dasharray="3 4"/>`; continue; }
@@ -66,7 +68,7 @@ function draw(t, policy, small) {
     if (c.kind === 'v1') s += `<text x="${x + cw / 2}" y="${y + 23}" text-anchor="middle" fill="var(--color-surface)" style="font:600 15px var(--font-sans)">EX</text>`;
   }
   // The incoming fill, landing in its slot or refused.
-  const src = small ? [W - 100, 72] : [W - 120, 150];
+  const src = small ? [W - 100, 124] : [W - 120, 150];
   s += text(src[0], src[1] - 34, k < FILLS ? `${fmt((FILLS - k) * 1000)} fills to come` : 'all fills sent', { size: 18, weight: 600 });
   s += text(src[0], src[1] + 44, 'v2, no expiry', { size: 17, colour: '--muted' });
   if (k < FILLS) s += disc(src[0], src[1], '--c0', 12);
@@ -75,7 +77,7 @@ function draw(t, policy, small) {
     if (ev.refused) {
       const q = phase(p, 0, 1), x = src[0] - (small ? 90 : 120) * Math.sin(Math.PI * q), y = src[1] + (small ? 0 : 0);
       s += disc(x, y, '--miss', 10);
-      if (q > 0.3) s += text(src[0] - (small ? 60 : 90), src[1] - (small ? 26 : 26), 'OOM', { size: 18, weight: 600, colour: '--miss' });
+      if (q > 0.3) s += text(src[0], src[1] + 72, 'OOM: refused', { size: 18, weight: 600, colour: '--miss' });
     } else {
       const [tx, ty] = cell(ev.slot), q = ease(p);
       s += disc(src[0] + (tx + cw / 2 - src[0]) * q, src[1] + (ty + ch / 2 - src[1]) * q, '--c0', 10);
@@ -103,8 +105,8 @@ function draw(t, policy, small) {
 }
 
 const alt = {
-  'volatile-lru': 'Under volatile-lru, Redis may evict only keys with an expiry. Each incoming v2 fill evicts one v1 card until none remain. After that there is nothing it may evict, and about 19,400 of the 40,000 fills are refused with OOM errors. No key has an expiry left.',
-  'allkeys-lru': 'Under allkeys-lru, every key is a candidate. All 40,000 fills are stored, and about 39,400 older keys of both kinds are evicted. Because Redis samples candidates, some of the oldest cards survive.',
+  'volatile-lru': 'Under volatile-lru, Redis may evict only keys with an expiry. Incoming v2 fills evict v1 cards until all 20,000 are gone. After that there is nothing it may evict, and 19,250 of the 40,000 fills are refused with OOM errors. No key has an expiry left.',
+  'allkeys-lru': 'Under allkeys-lru, every key is a candidate. All 40,000 fills are stored, and about 39,300 older keys of both kinds are evicted. Because Redis samples candidates, some of the oldest cards survive.',
   noeviction: 'Under noeviction, nothing is evicted, and almost all of the 40,000 fills are refused with OOM errors.',
 };
 
@@ -116,6 +118,6 @@ export const policy = makeScene({
   draw,
   alt: alt['volatile-lru'],
   altFor: v => alt[v] ?? alt['volatile-lru'],
-  textAlternative: 'A Redis 7.0.15 instance at its memory limit holds 20,000 v1 cards with an expiry and 18,000 v2 cards without. Then 40,000 more v2 fills arrive, also without an expiry. Under volatile-lru, the fills evict every v1 card (evicted_keys 19,957), after which 19,409 fills fail with OOM and the keyspace reports keys=38,592, expires=0. Under allkeys-lru, all fills succeed and 39,376 keys are evicted; about 7,800 v1 and 7,600 of the older v2 cards survive because Redis samples candidates. Under noeviction, 39,745 fills fail and nothing is evicted.',
+  textAlternative: 'A Redis 7.0.15 instance at its memory limit holds 20,000 v1 cards with an expiry and 18,000 v2 cards without. Then 40,000 more v2 fills arrive, also without an expiry. Under volatile-lru, the fills evict every v1 card (evicted_keys 20,000); 20,750 fills are stored and 19,250 fail with OOM, and the keyspace reports keys=38,750, expires=0. Under allkeys-lru, all fills succeed and 39,335 keys are evicted; about 700 v1 and 9,700 of the older v2 cards survive because Redis samples candidates. Under noeviction, 39,819 fills fail and nothing is evicted.',
   caption: 'Observed on a disposable Redis 7.0.15 at its memory limit, as 40,000 v2 card fills without an expiry arrive. Each tab is a separate run with the same keys and fills.',
 });
