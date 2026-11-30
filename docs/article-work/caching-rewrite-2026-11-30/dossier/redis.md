@@ -165,12 +165,12 @@ T6 and its source row).
 | Redis, [Pipelining](https://redis.io/docs/latest/develop/using-commands/pipelining/) | RTT dominates sequential commands; loopback RTT is "typically sub-millisecond" but adds up; pipelining also cuts `read()`/`write()` syscalls, up to about 10× throughput; replies are queued in server memory, so batch in the thousands, not unboundedly. |
 | Redis, [Multi-key operations](https://redis.io/docs/latest/develop/using-commands/multi-key-operations/) | `MGET`, `DEL`, `MSET` and pipelines are single-slot in Redis Open Source Cluster; `CROSSSLOT`, `MOVED`, `TRYAGAIN`; hash tags. |
 | Redis, [Connection pools and multiplexing](https://redis.io/docs/latest/develop/clients/pools-and-muxing/) | Why to reuse connections; which clients pool and which multiplex; multiplexers cannot use blocking pops. |
-| Redis, redis-py guides: [connect](https://redis.io/docs/latest/develop/clients/redis-py/connect/), [production usage](https://redis.io/docs/latest/develop/clients/redis-py/produsage/), [error handling](https://redis.io/docs/latest/develop/clients/redis-py/error-handling/) | Pool reuse, `from_pool`, HELLO fallback (8.2), client-side caching needs RESP3 and is synchronous-only, Sentinel clients keep using an old primary until it rejects writes, retry configuration, exception classes. **Their stated defaults are stale for 8.x** (RM1). |
+| Redis, redis-py guides: [connect](https://redis.io/docs/latest/develop/clients/redis-py/connect/), [production usage](https://redis.io/docs/latest/develop/clients/redis-py/produsage/), [error handling](https://redis.io/docs/latest/develop/clients/redis-py/error-handling/) | Pool reuse, `from_pool`, HELLO fallback (8.2), client-side caching needs RESP3 and is synchronous-only, Sentinel clients keep using an old primary until it rejects writes, retry configuration, exception classes. **Their stated defaults are stale for 8.x** (RM1), and the error-handling example is a counter-example (Misconceptions). |
 | redis-py source at the pinned tag: [`_defaults.py`](https://github.com/redis/redis-py/blob/v8.1.0/redis/_defaults.py), [`asyncio/client.py`](https://github.com/redis/redis-py/blob/v8.1.0/redis/asyncio/client.py), [`asyncio/connection.py`](https://github.com/redis/redis-py/blob/v8.1.0/redis/asyncio/connection.py), [`asyncio/retry.py`](https://github.com/redis/redis-py/blob/v8.1.0/redis/asyncio/retry.py), [`backoff.py`](https://github.com/redis/redis-py/blob/v8.1.0/redis/backoff.py), [`exceptions.py`](https://github.com/redis/redis-py/blob/v8.1.0/redis/exceptions.py) | The actual defaults (RM1), retry loop and the disconnect before each retry, `read_response` disconnecting on timeout, `OSError` and any `BaseException` (including cancellation), pool behaviour at capacity, the handshake, exception inheritance. |
 | redis-py release notes [v6.0.0](https://github.com/redis/redis-py/releases/tag/v6.0.0) and [v8.0.0](https://github.com/redis/redis-py/releases/tag/v8.0.0) | 6.0: three retries with exponential jitter backoff become the default. 8.0: 5 s socket and connect timeouts, 10 retries, pool default 100, TCP keepalive on, RESP3 on the wire. |
 | OpenAI, ["March 20 ChatGPT outage: here's what happened"](https://openai.com/index/march-20-chatgpt-outage/), 24 March 2023; redis-py [issue #2624](https://github.com/redis/redis-py/issues/2624); [CVE-2023-28858](https://nvd.nist.gov/vuln/detail/CVE-2023-28858) and [CVE-2023-28859](https://nvd.nist.gov/vuln/detail/CVE-2023-28859) | A request cancelled after its command was sent left the reply on a pooled asyncio connection; the next caller received another user's cached data. Fixed completely in redis-py 4.4.4 and 4.5.4. The canonical incident for "discard the connection on cancellation". |
 | Python, [asyncio timeouts](https://docs.python.org/3/library/asyncio-task.html#timeouts) | `asyncio.timeout`/`timeout_at` cancel the enclosed task at an absolute loop time and raise the built-in `TimeoutError`; cancellation is cooperative. |
-| Valkey [SET](https://valkey.io/commands/set/) and [DELIFEQ](https://valkey.io/commands/delifeq/) | Where Valkey differs: `IFEQ` from 8.1, `IFNE` from 9.2, `DELIFEQ` from 9.0; no digest conditions. Plain GET/SET/MGET/DEL/TTL behaviour is the same. |
+| Valkey [SET](https://valkey.io/commands/set/) and [DELIFEQ](https://valkey.io/commands/delifeq/) | Where Valkey differs: `IFEQ` from 8.1, `IFNE` from 9.2, `DELIFEQ` from 9.0; its SET page lists no digest conditions. Plain GET/SET/MGET/DEL/TTL behaviour is the same. |
 
 ## Magnitudes and defaults
 
@@ -364,6 +364,15 @@ as a connection error after a client upgrade.
   source age (Freshness owns the contract; RF4 shows an old value with TTL 30).
 - **"The Redis documentation's defaults apply to my client."** Read the pinned
   version's source (RM1).
+- **"The vendor's fallback example is a pattern to copy."** The redis-py error-handling
+  page's "graceful degradation" example (read 30 November 2026) tests `if
+  cached_value:`, creates and closes a client inside each call, and on
+  `redis.ConnectionError` reads the database with no admission limit. Its hierarchy
+  diagram puts `TimeoutError` under `ConnectionError`, but in 8.1.0
+  `redis.exceptions.TimeoutError` inherits only `RedisError` (Read, MRO), so that
+  `except` misses timeouts while catching `AuthenticationError`, `MaxConnectionsError`
+  and `BusyLoadingError`. Every one of these is a failure the article teaches against
+  (question 3, RD1, RD8; shared D10).
 
 ## Boundary
 
@@ -419,6 +428,7 @@ as a connection error after a client upgrade.
 | Vocabulary list | `redis`, except hash tag (cache-keys) and client-side caching (cache-benefits) |
 | Blocking commands, Pub/Sub, scripting, modules | Omitted: not used by the product-card cache |
 | Other language clients | Omitted: one pinned client; decisions transfer, defaults must be re-read |
+| Vendor error-handling example as a counter-example | `redis` |
 
 No item lacked a place, so no missing article is indicated.
 
