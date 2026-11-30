@@ -147,6 +147,7 @@ function drawRequest(t, variant, small) {
 
 // Figure 2. One server's client: four pooled connections, two source slots and one waiting place.
 // Times in ms. A timed-out lookup takes 10.7 ms, then 0.8 ms to reach the gate; a source read 20 ms.
+// What the caller gets: a full card when the database answered, the service's fallback after Busy.
 const stallPlan = Array.from({ length: 10 }, (_, i) => {
   const at = i; // one request per millisecond: 1,000 a second
   if (i < 4) return { at, slot: i, timeout: at + 10.7, done: at + 11.5, outcome: 'timed out · gate full · Busy', good: false };
@@ -155,70 +156,104 @@ const stallPlan = Array.from({ length: 10 }, (_, i) => {
   return { at, refused: true, done: at + 0.8, outcome: 'no connection · gate full · Busy', good: false };
 });
 const normalPlan = Array.from({ length: 10 }, (_, i) => ({ at: i, slot: 0, hit: true, done: i + 0.4, outcome: 'hit · 0.4 ms', good: true }));
+// Misses in normal service: six misses in 100 ms, about 60 a second; the hits between them are not drawn.
+// Reads near the 20 ms median, one near the 60 ms 99th percentile. The lookup and the walk to the gate are
+// stretched to 3 ms so they can be seen. Over a long run the modelled gate refused about one miss in seven.
+const MISS_WALK = 3;
+const missPlan = [
+  { at: 2, gate: 0, read: 5, done: 23, outcome: 'miss · database', good: true },
+  { at: 27, gate: 0, read: 30, done: 46, outcome: 'miss · database', good: true },
+  { at: 33, gate: 1, read: 36, done: 94, outcome: 'miss · slow read · database', good: true },
+  { at: 40, place: true, gate: 0, read: 46, done: 68, outcome: 'miss · waited 3 ms · database', good: true },
+  { at: 52, place: true, gate: 0, read: 68, done: 88, outcome: 'miss · waited 13 ms · database', good: true },
+  { at: 58, refused: true, done: 61, outcome: 'miss · gate full · Busy', good: false },
+].map(p => ({ ...p, miss: true, slot: 0 }));
+const poolPlans = { normal: normalPlan, misses: missPlan, stall: stallPlan };
+const poolSpan = { normal: 12, misses: 100, stall: 46 };
+const poolSummary = {
+  normal: ['At most 1 of 4 connections in use', '10 hits · no source reads'],
+  misses: ['6 misses · 5 source reads · 1 Busy', 'Modelled long run: about 1 miss in 7 Busy'],
+  stall: ['4 timed out · 6 found no connection', '3 source reads, at most 2 at once · 7 Busy'],
+};
+// A request's marker: the numbered circle in the list, and the same circle when it moves.
+const marker = (x, y, n, dashed = false) => `<circle cx="${r1(x)}" cy="${r1(y)}" r="13" fill="var(--color-surface)" stroke="var(--c0)" stroke-width="1.6"${dashed ? ' stroke-dasharray="2 3"' : ''}/>`
+  + `<text x="${r1(x)}" y="${r1(y + 5)}" text-anchor="middle" fill="var(--ink)" style="font:600 13px var(--font-sans)">${n}</text>`;
 
 function drawPool(t, variant, small) {
-  const stalled = variant === 'stall';
-  const plan = stalled ? stallPlan : normalPlan;
-  const span = stalled ? 46 : 12;
+  const stalled = variant === 'stall', misses = variant === 'misses';
+  const plan = poolPlans[variant] ?? normalPlan;
+  const span = poolSpan[variant] ?? 12;
   const now = t * span * 1.04;
-  const W = small ? 440 : 760, H = small ? 1060 : 620;
-  const RX = small ? 32 : 44, RY0 = small ? 620 : 112, RG = small ? 36 : 42;
-  const PX = small ? 40 : 140, PW = 130, PY0 = small ? 110 : 112, PG = small ? 44 : 46;
-  const R = small ? [340, 175] : [370, 180];
+  const W = small ? 440 : 800, H = small ? 1090 : 620;
+  const RX = small ? 22 : 44, RY0 = small ? 630 : 112, RG = small ? 36 : 42;
+  const PX = small ? 40 : 130, PW = 130, PY0 = small ? 110 : 112, PG = small ? 44 : 46;
+  const R = small ? [340, 175] : [335, 180];
   const GX = PX, GY0 = small ? 370 : 382, GG = 46;
-  const DBP = small ? [340, 400] : [370, 405];
-  const OX = small ? 420 : 745;
+  const DBP = small ? [340, 400] : [330, 405];
+  const CX = W - 6, OX = small ? RX + 20 : CX - 122;
   const reqY = i => RY0 + i * RG;
   const slotY = i => PY0 + i * PG, gateY = i => GY0 + i * GG;
   const placeY = gateY(2) + 6;
+  const heading = misses ? '6 misses in 100 ms' : '10 requests in 10 ms';
   let s = '';
-  s += text(small ? 20 : RX - 24, small ? RY0 - 44 : RY0 - 76, small ? '10 requests in 10 ms, and their outcomes' : '10 requests in 10 ms', { size: 19, anchor: 'start' });
+  if (small) s += text(20, RY0 - 58, heading, { size: 19, anchor: 'start' }) + text(20, RY0 - 32, 'outcome, then what the caller gets', { size: 16, colour: '--muted', anchor: 'start' });
+  else s += text(RX - 24, RY0 - 76, heading, { size: 19, anchor: 'start' }) + text(OX, RY0 - 76, 'Outcome', { size: 19, anchor: 'end' }) + text(CX, RY0 - 76, 'Caller gets', { size: 19, anchor: 'end' });
   s += text(PX + PW / 2, PY0 - 46, 'Connection pool', { size: 19 }) + text(PX + PW / 2, PY0 - 24, 'max_connections=4', { size: 16, colour: '--muted', mono: true });
   s += text(GX + PW / 2, GY0 - 46, 'Source gate', { size: 19 }) + text(GX + PW / 2, GY0 - 24, '2 slots, 1 waiting place', { size: 16, colour: '--muted' });
-  if (!small) s += text(OX, RY0 - 76, 'Outcome', { size: 19, anchor: 'end' });
   s += route([PX + PW, slotY(1.5)], [R[0] - 40, R[1]], 0) + route([GX + PW, gateY(0.5)], [DBP[0] - 36, DBP[1]], 0);
   s += ring(...R, { label: stalled ? 'Redis, stalled' : 'Redis', colour: stalled ? '--miss' : '--cache', dash: stalled ? '5 5' : '' });
   s += database(...DBP, 'Database');
   const box = (y, colour, label, labelColour, dash = '') => `<rect x="${PX}" y="${y - 16}" width="${PW}" height="32" rx="8" fill="var(--color-surface)" stroke="var(${colour})" stroke-width="1.8"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`
     + text(PX + PW - 12, y + 5, label, { size: 16, colour: labelColour, anchor: 'end' });
   // Pool slots: each names the request that holds it.
+  const poolFrom = p => p.at + (p.miss ? 1 : 0.3), poolTo = p => p.miss ? p.at + 2 : (p.timeout ?? p.done);
   for (let k = 0; k < 4; k++) {
     const holders = plan.map((p, i) => ({ ...p, n: i + 1 })).filter(p => p.slot === k);
-    const active = holders.find(p => now >= p.at + 0.3 && now < (p.timeout ?? p.done));
+    const active = holders.find(p => now >= poolFrom(p) && now < poolTo(p));
     const closed = stalled && holders.some(p => now >= p.timeout);
     if (closed) s += box(slotY(k), '--miss', `#${holders[0].n} closed`, '--miss', '5 5');
-    else if (active) s += box(slotY(k), '--c0', `#${active.n} ${stalled ? 'waiting' : 'in use'}`, '--ink');
+    else if (active) s += box(slotY(k), '--c0', `#${active.n} ${stalled ? 'waiting' : misses ? 'miss' : 'in use'}`, '--ink');
     else s += box(slotY(k), '--muted', 'idle', '--muted');
     if (active && stalled) s += bar(PX + 8, PX + 8 + (PW - 16) * clamp((now - active.at - 0.3) / 10.4), slotY(k) + 11, '--c0', 4, 0.7);
   }
   // Source slots, then the waiting place.
+  const atGate = p => p.at + (p.miss ? MISS_WALK : 0.6);
   for (let k = 0; k < 2; k++) {
     const idx = plan.findIndex(p => p.gate === k && now >= p.read && now < p.done);
     if (idx >= 0) {
       const holder = plan[idx];
       s += box(gateY(k), '--db', `#${idx + 1} reading`, '--ink');
-      s += bar(GX + 8, GX + 8 + (PW - 16) * clamp((now - holder.read) / 20), gateY(k) + 11, '--db', 4, 0.7);
+      s += bar(GX + 8, GX + 8 + (PW - 16) * clamp((now - holder.read) / (holder.done - holder.read)), gateY(k) + 11, '--db', 4, 0.7);
     } else s += box(gateY(k), '--muted', 'free', '--muted');
   }
-  const waiter = plan.findIndex(p => p.place && now >= p.at + 0.6 && now < p.read);
+  const waiter = plan.findIndex(p => p.place && now >= atGate(p) && now < p.read);
   if (waiter >= 0) {
     s += box(placeY, '--c0', `#${waiter + 1} waiting`, '--ink', '4 4');
-    s += bar(GX + 8, GX + 8 + (PW - 16) * clamp((now - plan[waiter].at - 0.6) / 50), placeY + 11, '--c0', 4, 0.7);
+    s += bar(GX + 8, GX + 8 + (PW - 16) * clamp((now - atGate(plan[waiter])) / 50), placeY + 11, '--c0', 4, 0.7);
   } else s += box(placeY, '--muted', 'wait ≤ 50 ms', '--muted', '4 4');
   // Requests turned away while the gate is full.
-  const turnedAway = plan.some(p => (p.refused && now >= p.at + 0.6 && now < p.at + 3) || (p.timeout && stalled && now >= p.timeout + 0.8 && now < p.timeout + 3.5));
+  const turnedAway = plan.some(p => (p.refused && now >= atGate(p) && now < atGate(p) + (p.miss ? 12 : 2.4)) || (p.timeout && stalled && now >= p.timeout + 0.8 && now < p.timeout + 3.5));
   if (turnedAway) s += chip(GX + PW / 2, placeY + 42, 'gate full → Busy', '--miss', { size: 15 });
   let fullShown = false;
   plan.forEach((p, i) => {
     const y = reqY(i), start = [RX, y];
     const pending = now < p.at;
-    s += `<circle cx="${RX}" cy="${y}" r="13" fill="var(--color-surface)" stroke="var(--c0)" stroke-width="1.6"${pending ? ' stroke-dasharray="2 3"' : ''}/>`
-      + `<text x="${RX}" y="${y + 5}" text-anchor="middle" fill="var(--ink)" style="font:600 13px var(--font-sans)">${i + 1}</text>`;
+    s += marker(RX, y, i + 1, pending);
     if (pending) return;
     const age = now - p.at;
     const poolEdge = [PX - 14, slotY(1.5)], gateEdge = [GX - 14, gateY(0.5)];
+    const gateTarget = p.place ? [GX + 16, placeY] : p.refused ? gateEdge : [GX + 16, gateY(p.gate)];
     let pos = null;
-    if (p.slot !== undefined) {
+    if (p.miss) {
+      // Lookup on a pooled connection, nil from Redis, then on to the gate.
+      const slotPt = [PX + 16, slotY(p.slot)];
+      if (age < 1) pos = along(start, curve(start, slotPt, 0), slotPt, ease(age));
+      else if (age < 2) pos = slotPt;
+      else if (age < MISS_WALK) pos = along(slotPt, curve(slotPt, gateTarget, 40), gateTarget, ease(age - 2));
+      else if (p.place && now < p.read) pos = [GX + 16, placeY];
+      else if (p.place && now < p.read + 1) pos = along([GX + 16, placeY], curve([GX + 16, placeY], [GX + 16, gateY(p.gate)], 0), [GX + 16, gateY(p.gate)], ease(now - p.read));
+      else if (!p.refused && now < p.done) pos = [GX + 16, gateY(p.gate)];
+    } else if (p.slot !== undefined) {
       const slotPt = [PX + 16, slotY(p.slot)];
       if (age < 0.3) pos = along(start, curve(start, slotPt, 0), slotPt, ease(age / 0.3));
       else if (p.hit) { const f = (age - 0.3) / 0.1; const tgt = [R[0] - 40, R[1]]; pos = f < 1 ? along(slotPt, curve(slotPt, tgt, 0), tgt, ease(f)) : null; }
@@ -226,25 +261,25 @@ function drawPool(t, variant, small) {
       else if (now < p.timeout + 0.8) pos = along(slotPt, curve(slotPt, gateEdge, 40), gateEdge, ease((now - p.timeout) / 0.8));
     } else {
       if (age < 0.12) pos = along(start, curve(start, poolEdge, 0), poolEdge, ease(age / 0.12));
-      else if (age < 0.6) {
-        const target = p.place ? [GX + 16, placeY] : p.refused ? gateEdge : [GX + 16, gateY(p.gate)];
-        pos = along(poolEdge, curve(poolEdge, target, 30), target, ease((age - 0.12) / 0.48));
-      } else if (p.place && now < p.read) pos = [GX + 16, placeY];
+      else if (age < 0.6) pos = along(poolEdge, curve(poolEdge, gateTarget, 30), gateTarget, ease((age - 0.12) / 0.48));
+      else if (p.place && now < p.read) pos = [GX + 16, placeY];
       else if (p.place && now < p.read + 0.4) pos = along([GX + 16, placeY], curve([GX + 16, placeY], [GX + 16, gateY(0)], 0), [GX + 16, gateY(0)], ease((now - p.read) / 0.4));
       else if (!p.refused && now < p.done) pos = [GX + 16, gateY(p.gate)];
       if (now < p.at + 1.2 && !fullShown) { s += chip(PX + PW / 2, slotY(3) + 40, 'pool full', '--miss', { size: 15 }); fullShown = true; }
     }
-    if (pos) s += disc(pos[0], pos[1], '--c0', 9);
+    if (pos && Math.hypot(pos[0] - RX, pos[1] - y) > 26) s += marker(pos[0], pos[1], i + 1);
     if (now >= p.done) {
-      const w = chipWidth(p.outcome, 15);
+      const w = chipWidth(p.outcome, 15), colour = p.good ? '--cache' : '--miss';
+      const gets = p.good ? 'full card' : 'fallback', gsize = small ? 14 : 15;
       if (!small && OX - w - 8 > R[0] + 100) s += line(`M${R[0] + 100} ${y}H${OX - w - 8}`, { colour: '--line', width: 1, dash: '2 5' });
-      s += chip(small ? RX + 26 : OX, y, p.outcome, p.good ? '--cache' : '--miss', { anchor: small ? 'start' : 'end', size: 15 }) + pulse(t, p.done / (span * 1.04), small ? RX + 54 : OX - 30, y, p.good ? '--cache' : '--miss', 8);
+      s += chip(OX, y, p.outcome, colour, { anchor: small ? 'start' : 'end', size: 15 });
+      s += small ? chip(OX + w + 5, y, gets, colour, { anchor: 'start', size: gsize }) : chip(CX, y, gets, colour, { anchor: 'end', size: gsize });
+      s += pulse(t, p.done / (span * 1.04), small ? OX + 28 : OX - 30, y, colour, 8);
     }
   });
   s += text(small ? W - 20 : R[0], small ? 60 : 50, `clock: ${Math.min(span, Math.floor(now))} ms`, { size: 18, colour: '--muted', anchor: small ? 'end' : 'middle' });
   if (t >= 0.99) {
-    const summary = stalled ? ['4 timed out · 6 found no connection', '3 source reads, at most 2 at once · 7 Busy'] : ['At most 1 of 4 connections in use', '10 hits · no source reads'];
-    summary.forEach((line1, i) => { s += text(small ? W / 2 : OX, (small ? H - 70 : H - 52) + i * 28, line1, { size: small ? 18 : 20, weight: 600, anchor: small ? 'middle' : 'end' }); });
+    (poolSummary[variant] ?? poolSummary.normal).forEach((line1, i) => { s += text(small ? W / 2 : CX, (small ? H - 70 : H - 52) + i * 28, line1, { size: small ? 18 : 20, weight: 600, anchor: small ? 'middle' : 'end' }); });
   }
   return svg(s, small, W, H);
 }
@@ -512,14 +547,17 @@ export const scenes = {
   pool: makeScene({
     title: 'One client, four connections, two source slots',
     duration: 12000,
+    durationFor: v => (v === 'misses' ? 15000 : 12000),
     defaultVariant: 'normal',
-    actions: [{ value: 'normal', label: 'Normal service' }, { value: 'stall', label: 'Redis stalls' }],
+    actions: [{ value: 'normal', label: 'Normal service' }, { value: 'misses', label: 'Misses in normal service' }, { value: 'stall', label: 'Redis stalls' }],
     draw: drawPool,
-    alt: 'Ten requests in ten milliseconds on one server share a pool of four Redis connections and a source gate of two slots.',
+    alt: 'Requests on one server share a pool of four Redis connections and a source gate of two slots and one waiting place. A request the gate turns away gets Busy, and the caller gets the fallback instead of a full card.',
     altFor: v => v === 'stall'
-      ? 'Redis stops answering. Requests 1 to 4 take the four connections and wait 10 ms each before timing out; their connections are closed. Requests 5 to 10 find no free connection at once and go straight to the source gate: 5 and 6 take its two slots and read the database for 20 ms, 7 takes the waiting place, and 8, 9 and 10 find the gate full and receive Busy. At about 11 ms the four timed-out requests reach the gate, find it still full and receive Busy. At about 25 ms a slot frees and request 7 reads the database. Three source reads, never more than two at once; seven Busy.'
-      : 'Each request borrows one connection, gets its answer from Redis in under half a millisecond and returns the connection before the next arrives. At most one of the four connections is in use, and all ten requests hit.',
-    caption: 'One of the twenty servers, during ten milliseconds at 1,000 requests a second. The client is created once and its pool lends connections to commands. A failed lookup, whether it timed out or found no connection, can reach the database only through the source gate.',
+      ? 'Redis stops answering. Requests 1 to 4 take the four connections and wait 10 ms each before timing out; their connections are closed. Requests 5 to 10 find no free connection at once and go straight to the source gate: 5 and 6 take its two slots and read the database for 20 ms, 7 takes the waiting place, and 8, 9 and 10 find the gate full and receive Busy. At about 11 ms the four timed-out requests reach the gate, find it still full and receive Busy. When request 5’s read ends, a slot frees and request 7 reads the database. Three source reads, never more than two at once: three callers get a full card and seven get the fallback.'
+      : v === 'misses'
+        ? 'Redis is healthy. Six misses arrive in 100 ms, about 60 a second; the hits between them are not drawn. Each lookup gets nil and goes to the source gate. Misses 1 and 2 read the database in about 20 ms. Miss 3 takes a slow read of 58 ms and holds a slot. Miss 4 finds both slots taken, waits 3 ms in the waiting place and reads the database. Miss 5 waits 13 ms. Miss 6 arrives while both slots and the waiting place are taken and gets Busy, so its caller gets the fallback. Five full cards, one fallback. Over a long modelled run, about one miss in seven got Busy.'
+        : 'Each request borrows one connection, gets its answer from Redis in under half a millisecond and returns the connection before the next arrives. At most one of the four connections is in use, all ten requests hit, and every caller gets a full card.',
+    caption: 'One of the twenty servers at 1,000 requests a second. The client is created once and its pool lends connections to commands. Every miss, and every failed lookup whether it timed out or found no connection, reaches the database only through the source gate. A request the gate turns away gets Busy, and the service answers with its fallback instead of a full card: during a stall that protects the database; with Redis healthy it means the server’s share of the database is too tight.',
   }),
   replies: makeScene({
     title: 'Four replies to GET',
