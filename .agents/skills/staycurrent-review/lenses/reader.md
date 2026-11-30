@@ -45,7 +45,7 @@ For an assembled collection, replace the per-article checks with these:
 - Follow each reading route from the introduction. Ideas arrive before they are used, and
   each article opens from where the route leaves the reader.
 - Terms, names and running-example facts are consistent across articles.
-- No lesson is taught in full twice; each has one owner and the others point to it.
+- No lesson is taught in full twice; each has one owning article and the others point to it.
 
 Rely on the article reviews for individual passages; the visual lens owns figure
 consistency across the collection.

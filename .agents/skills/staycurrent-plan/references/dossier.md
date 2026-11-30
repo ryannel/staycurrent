@@ -36,8 +36,10 @@ subject boundary. Say which.
 > **Probabilistic early expiration (XFetch).** Refresh before expiry with a probability
 > that rises as expiry nears, scaled by the cost of recomputation. It spreads refreshes
 > without a coordination service. Vattani, Chierichetti and Lowenstein, "Optimal
-> Probabilistic Cache Stampede Prevention", VLDB 2015. Owner: Handling cache misses.
+> Probabilistic Cache Stampede Prevention", VLDB 2015. Owning article: Handling cache
+> misses.
 
 > **Per-entry memory overhead (Redis).** 100,000 entries with 500-byte values took
 > 59 MiB, about 120 bytes per entry above the value. Observed: Redis 7.0.15, loopback,
-> 5 November 2026. Decides whether caching a whole catalogue is cheap. Owner: Cache memory.
+> 5 November 2026. Decides whether caching a whole catalogue is cheap. Owning article:
+> Cache memory.

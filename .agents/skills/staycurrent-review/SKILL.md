@@ -15,8 +15,9 @@ took without giving anything back. Keep the original readings and disagreements 
 
 ## Lenses
 
-A new or substantially rewritten article gets all four lenses, each from a separate,
-fresh agent. When you are assigned one lens, load only the instructions for its current stage.
+A new or substantially rewritten article gets all four lenses, each from a separate
+fresh agent, meaning one started without the author's conversation. A reviewer is useful
+because it has not seen how the work was made. When you are assigned one lens, load only the instructions for its current stage.
 
 - [Teach-back](lenses/teach-back.md): can a reader with only the article answer its exit
   questions?
@@ -40,7 +41,7 @@ with only prose, audience and [first-reading instructions](lenses/first-reading.
 Use built HTML or text extracted from the rendering, without source comments or imports;
 for a prose-only draft, use the supplied prose and state that rendered checks are pending.
 Do not give this reader plans, exit questions, voice guidance, author notes or earlier
-verdicts. Save its unaided observations before sending the voice guide and
+verdicts. Save its first-reading observations before sending the voice guide and
 the remaining [reader-lens checks](lenses/reader.md). These are two stages of the same
 lens, not another reviewer. Teach-back retains its separate question-led test.
 
@@ -53,7 +54,8 @@ Someone who has read the article cannot establish independent visual comprehensi
 
 For each finding, give its location, the reader's problem and the evidence: a passage, a
 source or an observation. Keep observations separate from proposed repairs. Name useful
-passages a repair should preserve. Report passing checks in a line.
+passages a repair should preserve. Report passing checks in a line. A lens that finds
+nothing at Critical or Medium says so plainly; that is a complete review.
 
 - **Critical:** false or unsupported understanding, an incorrect action, an impossible
   argument, or a figure that contradicts the text.
@@ -70,7 +72,7 @@ wanted, not replacement wording. Repairs follow the repair notes in
 [staycurrent-write](../staycurrent-write/SKILL.md). A fresh agent confirms each accepted
 repair in context: it gets the finding and the changed passage, together with its
 surroundings and later uses. This is normally an informed check. A repair that changes
-what a figure teaches or how its lesson is explained needs an unprimed visual reader
+what a figure teaches or how its lesson is explained needs a fresh visual reader
 for the affected figure or sequence before informed comparison. A bounded layout or
 control repair uses rendered confirmation and retains the unaffected comprehension check.
 

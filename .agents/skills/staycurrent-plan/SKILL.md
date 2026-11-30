@@ -43,16 +43,15 @@ Give each article 6–10 questions that a senior practitioner would ask, which t
 must equip a reader to answer. They are the writer's target and the teach-back
 reviewer's test. See [writing exit questions](references/exit-questions.md).
 
+Articles written before November 2026 have no exit questions. Before one is repaired or
+reviewed, write its questions from its brief and record them in the collection's tree.
+
 ## 4. Running example
 
 A collection shares one running example. Give it a realistic scale, so that real
 magnitudes fit it: catalogue size, request rates, instance counts and data volumes.
 Record its fixed facts in `docs/coverage/<collection>-example.md`. A standalone article
 keeps its example facts with its own work.
-
-Articles written before November 2026 have no exit questions. Before repairing or
-reviewing one, write its questions from its brief and record them in the collection's
-tree.
 
 ## 5. Visual coverage
 
@@ -68,8 +67,9 @@ revise this map as the explanation develops.
 
 ## Done
 
-The plan is done when every dossier item has an owner or a recorded omission, every
-article has a brief, 6–10 exit questions and visual coverage, and the example record is
-written. Return these with any open questions about scope. The orchestrator reviews a
-collection plan once, as a whole, before writing starts. A standalone plan goes straight
-to writing unless the owner asked to see it first.
+The plan is done when every dossier item has an owning article or a recorded omission,
+every article has a brief, 6–10 exit questions and visual coverage, and the example
+record is written. Return the paths of these files, with any open questions about scope,
+to the coordinator. In a collection, the coordinator has the whole plan reviewed once
+before writing starts. A standalone plan goes straight to writing unless the owner asked
+to see it first.

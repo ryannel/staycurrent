@@ -9,11 +9,12 @@ prose-first reader: familiarity with the prose can hide missing visual explanati
 and visual coverage map; the [figure guide](../../staycurrent-write/references/figures.md)
 and [house style](../../../../docs/figure-style.md). An older article may lack a visual
 map; judge its coverage directly against the brief and questions. Do not treat the
-author's map as proof of completeness. Preserve the unaided account beside this review.
+author's map as proof of completeness. Preserve the first visual reading beside this
+review.
 
 ## Understanding and coverage
 
-- Compare the unaided account with the intended explanation. Identify correct
+- Compare the first visual reading with the intended explanation. Identify correct
   understanding, mistaken inferences and causal steps supplied by prior knowledge.
   For each figure, decide whether its setup, cause and outcome were understandable
   without the article or another figure. A correct guess is not evidence that the
@@ -50,5 +51,5 @@ Neither operation nor attractive rendering establishes that the explanation work
 False visual understanding is Critical; a missing causal step or major lesson is
 Medium. Optional polish is Low. Report all findings, not only likely blockers.
 
-If teaching is repaired, the review skill requires an unprimed reader for the affected
+If teaching is repaired, the review skill requires a fresh reader for the affected
 explanation; retain unaffected checks. A review-only commission stops with its findings.
