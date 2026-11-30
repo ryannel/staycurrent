@@ -49,18 +49,18 @@ function makeScene(def) {
 // Shared geometry for the request-flow figures: two readers, a server, a cache and the source.
 function flowLayout(small) {
   return small
-    ? { W: 440, H: 560, A1: [52, 160], A2: [52, 380], S: [205, 270], C: [350, 175], D: [350, 420], key: [220, 34], entries: [350, 82], gap: 32, counter: [350, 272], outX: 14, notes: [428, 512] }
-    : { W: 760, H: 500, A1: [80, 130], A2: [80, 345], S: [290, 238], C: [520, 130], D: [520, 352], key: [380, 36], entries: [592, 112], gap: 36, counter: [520, 230], outX: 30, notes: [592, 340] };
+    ? { W: 440, H: 572, A1: [58, 160], A2: [58, 380], S: [228, 270], C: [350, 175], D: [350, 420], key: [220, 34], entries: [350, 82], gap: 32, counter: [350, 272], outX: 14, notes: [428, 530] }
+    : { W: 760, H: 500, A1: [80, 130], A2: [80, 345], S: [290, 238], C: [520, 130], D: [520, 352], key: [380, 36], entries: [578, 112], gap: 36, counter: [520, 230], outX: 30, notes: [520, 448] };
 }
 function flowGround(L, { a1, a2, cacheColour = '--cache', dbValue = '' }) {
   return link(L.A1, L.S) + link(L.A2, L.S) + link(L.S, L.C) + link(L.S, L.D)
     + app(...L.A1, 'App') + app(...L.A2, 'App') + text(L.A1[0], L.A1[1] + 80, a1, { size: 17, colour: '--muted' }) + text(L.A2[0], L.A2[1] + 80, a2, { size: 17, colour: '--muted' }) + server(...L.S, 'Server') + ring(...L.C, 'Cache', cacheColour) + database(...L.D, 'Database', dbValue);
 }
-const outcome = (L, A, label, colour, small) => chip(small ? L.outX : A[0] - 48, A[1] + 114, label, colour, { anchor: 'start', size: small ? 16 : 17 });
+const outcome = (L, A, label, colour, small) => chip(small ? L.outX : A[0] - 48, A[1] + 114, label, colour, { anchor: 'start', size: small ? 14 : 17 });
 function entryList(L, items, small) {
   return items.map((e, i) => chip(small ? L.entries[0] : L.entries[0], L.entries[1] + i * L.gap, e.label, e.colour, { anchor: small ? 'middle' : 'start', size: small ? 15 : 16, mono: true, weight: 500, opacity: e.opacity ?? 1 })).join('');
 }
-const notes = (L, lines, small) => lines.map((line, i) => text(L.notes[0], L.notes[1] + i * 26, line, { size: small ? 16 : 17, colour: '--muted', anchor: small ? 'end' : 'start' })).join('');
+const notes = (L, lines, small) => lines.map((line, i) => text(L.notes[0], L.notes[1] + i * 26, line, { size: small ? 16 : 17, colour: '--muted', anchor: small ? 'end' : 'middle' })).join('');
 
 // Figure 1. A product ID alone lets south's request find north's card.
 function collision(t, variant, small) {
@@ -106,28 +106,23 @@ const keyRows = [
   { label: 'Price stored as display text', change: [1, 'v2'], verdict: 'new key' },
 ];
 function anatomy(t, small) {
-  const W = small ? 440 : 760, cw = small ? 64 : 74, x0 = small ? 28 : 212, ch = 34;
-  const rowGap = small ? 82 : 62, top = small ? 66 : 64;
-  const H = top + 100 + keyRows.length * rowGap + (small ? 20 : 10);
-  const cell = (i, y, value, colour, strong) => `<rect x="${x0 + i * cw + 3}" y="${y - ch / 2}" width="${cw - 6}" height="${ch}" rx="6" fill="var(--color-surface)" stroke="var(${colour})" stroke-width="${strong ? 2.4 : 1.4}"/>` + text(x0 + i * cw + cw / 2, y + 6, value, { size: small ? 15 : 16, mono: true, weight: strong ? 700 : 400 });
-  let s = '';
-  // Baseline key and the distinction each field keeps.
-  const by = top;
-  if (!small) s += text(20, by + 6, 'North reader', { size: 18, anchor: 'start' });
-  else s += text(x0, by - 28, 'North reader', { size: 17, anchor: 'start' });
-  keyFields.forEach(([v, label], i) => {
-    s += cell(i, by, v, '--line', false);
-    s += text(x0 + i * cw + cw / 2, by + ch / 2 + 22, label, { size: small ? 13 : 14, colour: '--muted' });
+  const W = small ? 440 : 760, cw = small ? 66 : 92, x0 = (W - 6 * cw) / 2, x1 = x0 + 6 * cw, ch = 34;
+  const rowGap = small ? 74 : 72, top = 58;
+  const H = top + 112 + (keyRows.length - 1) * rowGap + 30;
+  const size = small ? 14 : 17;
+  const cell = (i, y, value, colour, strong) => `<rect x="${x0 + i * cw + 3}" y="${y - ch / 2}" width="${cw - 6}" height="${ch}" rx="6" fill="var(--color-surface)" stroke="var(${colour})" stroke-width="${strong ? 2.4 : 1.4}"/>` + text(x0 + i * cw + cw / 2, y + 6, value, { size, mono: true, weight: strong ? 700 : 400 });
+  const label = (y, value, verdict, colour) => text(x0 + 3, y - 28, value, { size: small ? 16 : 18, anchor: 'start' }) + text(x1 - 3, y - 28, verdict, { size: small ? 16 : 18, weight: 600, anchor: 'end', colour });
+  let s = label(top, 'North reader', 'baseline', '--muted');
+  keyFields.forEach(([v, name], i) => {
+    s += cell(i, top, v, '--line', false);
+    s += text(x0 + i * cw + cw / 2, top + ch / 2 + 20, name, { size: small ? 13 : 15, colour: '--muted' });
   });
-  if (!small) s += text(W - 16, by + 6, 'baseline', { size: 17, colour: '--muted', anchor: 'end' });
-  s += path(`M${small ? 20 : 20} ${by + 64}H${W - 20}`, { colour: '--line', width: 1 });
+  s += path(`M${x0} ${top + 56}H${x1}`, { colour: '--line', width: 1 });
   keyRows.forEach((row, r) => {
     const p = ease(phase(t, .08 + r * .17, .2 + r * .17));
     if (p <= 0) return;
-    const y = top + 110 + r * rowGap;
-    let g = '';
-    if (small) g += text(x0, y - 30, row.label, { size: 16, anchor: 'start' }) + text(W - 28, y - 30, row.verdict, { size: 16, weight: 600, anchor: 'end', colour: row.change ? '--miss' : '--cache' });
-    else g += text(20, y + 6, row.label, { size: 17, anchor: 'start' }) + text(W - 16, y + 6, row.verdict, { size: 17, weight: 600, anchor: 'end', colour: row.change ? '--miss' : '--cache' });
+    const y = top + 112 + r * rowGap;
+    let g = label(y, row.label, row.verdict, row.change ? '--miss' : '--cache');
     keyFields.forEach(([v], i) => {
       const changed = row.change && row.change[0] === i;
       g += cell(i, y, changed ? row.change[1] : v, changed ? '--miss' : '--line', changed);
@@ -151,8 +146,8 @@ export function keyDesigns(variant) {
     const perReader = readers.map(() => 'miss');
     const shared = readers.map((_, i) => i === 0 ? 'miss' : 'hit');
     return { rows: readers, columns: [
-      { name: 'Per-reader key', sub: 'card for each reader', small: 'Per reader', cells: perReader, entries: 5, fills: 5, wrong: 0 },
-      { name: 'Shared card', sub: 'marker added afterwards', small: 'Shared', cells: shared, entries: 1, fills: 1, wrong: 0 },
+      { name: 'Per-reader key', sub: 'card for each reader', smallSub: 'one per reader', small: 'Per reader', cells: perReader, entries: 5, fills: 5, wrong: 0 },
+      { name: 'Shared card', sub: 'marker added afterwards', smallSub: '+ own marker', small: 'Shared', cells: shared, entries: 1, fills: 1, wrong: 0 },
     ] };
   }
   const run = keyOf => {
@@ -179,7 +174,7 @@ function designs(t, variant, small) {
   let s = '';
   d.columns.forEach((c, i) => {
     s += text(cx(i), top - 34, small ? c.small : c.name, { size: small ? 16 : 19, weight: 600 });
-    if (!small) s += text(cx(i), top - 10, c.sub, { size: 15, colour: '--muted' });
+    if (!small || n < 3) s += text(cx(i), top - 10, small ? c.smallSub : c.sub, { size: small ? 13 : 15, colour: '--muted' });
   });
   s += path(`M16 ${top + 6}H${W - 16}`, { colour: '--line', width: 1 });
   const shown = Math.min(d.rows.length, Math.floor(clamp(t / .8) * d.rows.length + 0.001));
@@ -212,13 +207,13 @@ function encoding(t, variant, small) {
   const out = json ? ['product:v1:["north:outlet","P7",…]', 'product:v1:["north","outlet:P7",…]'] : ['product:v1:north:outlet:P7:en-GB:GBP', 'product:v1:north:outlet:P7:en-GB:GBP'];
   let s = '';
   pairs.forEach((pair, i) => {
-    const y = 60 + i * (small ? 190 : 170), c = i ? '--c1' : '--c0', a = W * (small ? .3 : .34), b = W * (small ? .74 : .66);
+    const y = 60 + i * (small ? 190 : 185), c = i ? '--c1' : '--c0', a = W * (small ? .3 : .34), b = W * (small ? .74 : .66);
     s += text(a, y - 4, 'Shop', { size: 16, colour: '--muted' }) + text(b, y - 4, 'Product', { size: 16, colour: '--muted' });
     s += chip(a, y + 26, pair[0], c, { size: small ? 18 : 21, mono: true }) + chip(b, y + 26, pair[1], c, { size: small ? 18 : 21, mono: true });
     s += path(`M${a} ${y + 46}Q${W / 2} ${y + 80} ${W / 2} ${y + 96}M${b} ${y + 46}Q${W / 2} ${y + 80} ${W / 2} ${y + 96}`, { colour: c, width: 1.4, opacity: .7 });
     s += `<g opacity="${r1(p)}">${text(W / 2, y + 124, out[i], { size: small ? (json ? 14 : 15) : 19, mono: true, weight: 600 })}</g>`;
   });
-  const y = small ? 450 : 410;
+  const y = small ? 450 : 440;
   if (p > .9) s += text(W / 2, y, json ? 'Two different keys' : 'One key for two different products', { size: small ? 20 : 23, weight: 600, colour: json ? '--cache' : '--miss' });
   return svg(s, small, W, y + 30);
 }
@@ -228,7 +223,7 @@ function permission(t, variant, small) {
   const L = flowLayout(small), perAudience = variant === 'audience';
   const Tr = '--c2', Re = '--c3';
   let s = flowGround(L, { a1: 'trade buyer', a2: 'retail reader' });
-  s += notes(L, ['Source: P7 retail and trade prices'], small);
+  s += notes(L, ['Source: retail and trade prices'], small);
   const check = (who, ok) => chip(L.S[0], L.S[1] - 58, who, ok ? '--cache' : '--miss', { size: small ? 14 : 15 });
   // Trade buyer: signed in, allowed to see the trade price. The check runs before the lookup.
   s += along(t, .02, .09, [L.A1, L.S], Tr);
@@ -266,42 +261,39 @@ function permission(t, variant, small) {
 
 // Figure 6. Two releases share one stored card during a rolling deploy.
 export function versionState(variant) {
-  if (variant === 'compatible') return { entries: [{ key: 'product:v1:north:P7:en-GB:GBP', value: 'price_pence 2200 · price_text "£22.00"', by: 'new' }], oldReads: ['hit', 'hit', 'hit'], newFirst: 'hit' };
+  if (variant === 'compatible') return { entries: [{ key: 'product:v1:north:P7:en-GB:GBP', value: 'price_pence 2200 · price_text "£22.00"', smallValue: 'price_pence + price_text', by: 'new' }], oldReads: ['hit', 'hit', 'hit'], newFirst: 'hit' };
   if (variant === 'namespace') return { entries: [{ key: 'product:v1:north:P7:en-GB:GBP', value: 'price_pence 2200', by: 'old' }, { key: 'product:v2:north:P7:en-GB:GBP', value: 'price "£22.00"', by: 'new' }], oldReads: ['hit', 'hit', 'hit'], newFirst: 'miss' };
   return { entries: [{ key: 'product:v1:north:P7:en-GB:GBP', value: 'price "£22.00"  (no price_pence)', by: 'new' }], oldReads: ['unusable', 'unusable', 'unusable'], newFirst: 'hit' };
 }
 function versions(t, variant, small) {
-  const W = small ? 440 : 760, H = small ? 600 : 470;
-  const O = small ? [70, 110] : [90, 150], N = small ? [370, 110] : [670, 150];
-  const D = small ? [220, 500] : [380, 370];
+  const W = small ? 440 : 760, H = small ? 610 : 490;
+  const O = small ? [60, 150] : [90, 110], N = small ? [380, 150] : [670, 110];
+  const D = small ? [220, 500] : [380, 330];
   const st = versionState(variant), two = st.entries.length === 2;
-  const boxW = small ? 300 : 360, boxH = 62;
-  const E = two ? (small ? [[220, 245], [220, 335]] : [[380, 100], [380, 200]]) : (small ? [[220, 285]] : [[380, 150]]);
-  let s = '';
-  s += server(...O, 'Server A') + server(...N, 'Server B');
-  s += text(O[0], O[1] + 82, 'old release', { size: 17, colour: '--muted' }) + text(N[0], N[1] + 82, 'new release', { size: 17, colour: '--muted' });
+  const boxW = small ? 290 : 360, boxH = 62;
+  const E = two ? (small ? [[220, 262], [220, 350]] : [[380, 70], [380, 165]]) : (small ? [[220, 300]] : [[380, 110]]);
+  const Oc = '--c3', Nc = '--c2';
+  const left = i => [E[i][0] - boxW / 2, E[i][1]], right = i => [E[i][0] + boxW / 2, E[i][1]];
+  const oldDb = small ? [O, [O[0], D[1]], [D[0] - 33, D[1]]] : [O, [D[0] - 33, D[1]]];
+  const newDb = small ? [N, [N[0], D[1]], [D[0] + 33, D[1]]] : [N, [D[0] + 33, D[1]]];
+  const line = pts => path('M' + pts.map(p => p.join(' ')).join('L'));
+  let s = line(oldDb) + line(newDb) + line([O, left(0)]) + line([N, right(two ? 1 : 0)]);
+  s += server(...O, small ? '' : 'Server A') + server(...N, small ? '' : 'Server B');
+  if (small) s += text(O[0], O[1] - 62, 'Server A', { size: 19 }) + text(O[0], O[1] - 40, 'old release', { size: 16, colour: '--muted' }) + text(N[0], N[1] - 62, 'Server B', { size: 19 }) + text(N[0], N[1] - 40, 'new release', { size: 16, colour: '--muted' });
+  else s += text(O[0], O[1] + 82, 'old release', { size: 17, colour: '--muted' }) + text(N[0], N[1] + 82, 'new release', { size: 17, colour: '--muted' });
   s += database(...D, 'Database', '');
   s += text(D[0], D[1] + 92, 'P7 at revision 2: 2200 pence', { size: small ? 15 : 16, colour: '--muted' });
-  const Oc = '--c3', Nc = '--c2';
-  // Paths: each server to the entries it reads, and to the database.
-  E.forEach(([x, y], i) => {
-    const toOld = !two || i === 0, toNew = !two || i === 1;
-    if (toOld) s += link(O, [x - boxW / 2, y]);
-    if (toNew) s += link(N, [x + boxW / 2, y]);
-  });
-  s += link(O, [D[0] - 33, D[1]]) + link(N, [D[0] + 33, D[1]]);
-  // The new release writes first.
+  // The new release writes first; with a new key version it misses and fills its own name.
   const written = [];
   if (two) {
-    if (t >= .02) written.push(0);
-    s += along(t, .02, .1, [N, [E[1][0] + boxW / 2, E[1][1]]], Nc);
-    s += pulse(t, .1, E[1][0] + boxW / 2, E[1][1], '--miss', 10);
-    s += along(t, .11, .19, [[E[1][0] + boxW / 2, E[1][1]], N, [D[0] + 33, D[1]]], Nc);
-    s += along(t, .19, .25, [[D[0] + 33, D[1]], N], Nc, '2200');
-    s += along(t, .25, .31, [N, [E[1][0] + boxW / 2, E[1][1]]], Nc, '"£22.00"');
+    written.push(0);
+    s += along(t, .02, .1, [N, right(1)], Nc) + pulse(t, .1, ...right(1), '--miss', 10);
+    s += along(t, .11, .19, [right(1), N, ...newDb.slice(1)], Nc);
+    s += along(t, .19, .25, [...newDb].reverse(), Nc, '2200');
+    s += along(t, .25, .31, [N, right(1)], Nc, '"£22.00"');
     if (t >= .31) written.push(1);
   } else {
-    s += along(t, .02, .1, [N, [E[0][0] + boxW / 2, E[0][1]]], Nc, 'write');
+    s += along(t, .02, .1, [N, right(0)], Nc, 'write');
     if (t >= .1) written.push(0);
   }
   st.entries.forEach((e, i) => {
@@ -309,27 +301,22 @@ function versions(t, variant, small) {
     const [x, y] = E[i], c = e.by === 'new' ? Nc : Oc;
     s += `<rect x="${x - boxW / 2}" y="${y - boxH / 2}" width="${boxW}" height="${boxH}" rx="10" fill="var(--color-surface)" stroke="var(${c})" stroke-width="1.8"/>`;
     s += text(x, y - 6, e.key, { size: small ? 13 : 15, mono: true, colour: '--muted' });
-    s += text(x, y + 19, e.value, { size: small ? 13 : 15, mono: true, weight: 600 });
+    s += text(x, y + 19, small && e.smallValue ? e.smallValue : e.value, { size: small ? 13 : 15, mono: true, weight: 600 });
   });
   // Three reads by the old release.
   let rejected = 0, sourceReads = two ? 1 : 0;
-  const oldEntry = two ? E[0] : E[0];
   st.oldReads.forEach((r, k) => {
-    const a = .36 + k * .2, edge = [oldEntry[0] - boxW / 2, oldEntry[1]];
+    const a = .36 + k * .2, edge = left(0);
     s += along(t, a, a + .06, [O, edge], Oc);
-    if (t >= a + .06) {
-      if (r === 'hit') { s += pulse(t, a + .06, ...edge, '--cache', 10); s += along(t, a + .06, a + .12, [edge, O], Oc, '2200'); }
-      else {
-        rejected++; sourceReads++;
-        s += pulse(t, a + .06, ...edge, '--miss', 10);
-        s += along(t, a + .06, a + .12, [edge, O, [D[0] - 33, D[1]]], Oc);
-        s += along(t, a + .12, a + .17, [[D[0] - 33, D[1]], O], Oc, '2200');
-      }
-    }
+    if (t < a + .06) return;
+    if (r === 'hit') { s += pulse(t, a + .06, ...edge, '--cache', 10) + along(t, a + .06, a + .12, [edge, O], Oc, '2200'); return; }
+    rejected++; sourceReads++;
+    s += pulse(t, a + .06, ...edge, '--miss', 10);
+    s += along(t, a + .06, a + .12, [edge, ...oldDb], Oc);
+    s += along(t, a + .12, a + .17, [...oldDb].reverse(), Oc, '2200');
   });
-  const oldLabel = small ? `${rejected} rejected` : `${rejected} rejected entries`;
-  s += text(O[0], O[1] + 110, oldLabel, { size: small ? 15 : 17, colour: rejected ? '--miss' : '--muted' });
-  s += text(small ? W / 2 : W / 2, small ? 395 : 290, `${sourceReads} source ${sourceReads === 1 ? 'read' : 'reads'} · ${st.entries.length} stored ${st.entries.length === 1 ? 'copy' : 'copies'} of P7`, { size: small ? 16 : 18, colour: '--muted' });
+  s += text(O[0], small ? O[1] - 92 : O[1] + 110, small ? `${rejected} rejected` : `${rejected} rejected entries`, { size: small ? 16 : 17, weight: rejected ? 600 : 400, colour: rejected ? '--miss' : '--muted' });
+  s += text(W / 2, small ? 410 : D[1] + 124, `${sourceReads} source ${sourceReads === 1 ? 'read' : 'reads'} · ${st.entries.length} stored ${st.entries.length === 1 ? 'copy' : 'copies'} of P7`, { size: small ? 16 : 18, colour: '--muted' });
   return svg(s, small, W, H);
 }
 
@@ -348,10 +335,10 @@ function absence(t, variant, small) {
   s += along(t, .2, .26, [L.D, L.S], R1, result1);
   const saves = !exists || wrong;
   if (saves) s += along(t, .26, .3, [L.S, L.C], R1, 'not-found');
-  s += along(t, .3, .37, [L.S, L.A1], R1, exists ? 'error' : 'not found');
+  s += along(t, .3, .37, [L.S, L.A1], R1, exists && !wrong ? 'error' : 'not found');
   if (t >= .26 && t < .32 && !saves) s += chip(L.S[0], L.S[1] - 58, 'save nothing', '--muted', { size: small ? 14 : 15 });
   const entries = [];
-  if (saves && t >= .3) entries.push({ label: 'kind: "not-found" · 5 s', colour: wrong ? '--miss' : R1 });
+  if (saves && t >= .3) entries.push({ label: 'not-found · 5 s', colour: wrong ? '--miss' : R1 });
   // Reader 2, moments later.
   s += along(t, .46, .54, [L.A2, L.S, L.C], R2);
   let r2 = '';
@@ -363,11 +350,11 @@ function absence(t, variant, small) {
     s += pulse(t, .54, ...L.C, '--miss');
     s += along(t, .55, .64, [L.C, L.S, L.D], R2) + along(t, .64, .7, [L.D, L.S], R2, 'P99') + along(t, .7, .74, [L.S, L.C], R2, 'P99');
     s += along(t, .74, .82, [L.S, L.A2], R2, 'P99');
-    if (t >= .74) entries.push({ label: 'kind: "product" · P99', colour: R2 });
+    if (t >= .74) entries.push({ label: 'product · P99', colour: R2 });
     r2 = 'P99 · correct';
   }
   s += entryList(L, entries, small);
-  if (t >= .37) s += outcome(L, L.A1, exists ? 'error · try again' : 'not found · correct', exists ? '--muted' : '--cache', small);
+  if (t >= .37) s += wrong ? outcome(L, L.A1, 'not found · wrong', '--miss', small) : outcome(L, L.A1, exists ? 'error · try again' : 'not found · correct', exists ? '--muted' : '--cache', small);
   const done = saves ? t >= .64 : t >= .82;
   if (done) s += outcome(L, L.A2, r2, wrong ? '--miss' : '--cache', small);
   const misses = (t >= .1 ? 1 : 0) + (!saves && t >= .54 ? 1 : 0), hits = saves && t >= .54 ? 1 : 0;
@@ -423,7 +410,7 @@ export const scenes = {
     title: 'A hit still needs permission',
     duration: 12000,
     defaultVariant: 'shared',
-    actions: [{ value: 'shared', label: 'Cache the data, filter each time' }, { value: 'audience', label: 'Cache each audience’s card' }],
+    actions: [{ value: 'shared', label: 'Filter on each request' }, { value: 'audience', label: 'Card per audience' }],
     draw: permission,
     alt: 'A signed-in trade buyer, then a retail reader, ask for P7’s card.',
     altFor: v => v === 'audience'
@@ -435,7 +422,7 @@ export const scenes = {
     title: 'Two releases, one stored card',
     duration: 13000,
     defaultVariant: 'same',
-    actions: [{ value: 'same', label: 'New format, same key' }, { value: 'compatible', label: 'Compatible format' }, { value: 'namespace', label: 'New key version' }],
+    actions: [{ value: 'same', label: 'Same key' }, { value: 'compatible', label: 'Compatible format' }, { value: 'namespace', label: 'New key version' }],
     draw: versions,
     alt: 'During a rolling deploy, old and new releases read P7’s card.',
     altFor: v => v === 'compatible'
@@ -453,7 +440,7 @@ export const scenes = {
     draw: absence,
     alt: 'Two readers ask for product P99 in turn.',
     altFor: v => v === 'wrong'
-      ? 'P99 exists, but the source times out for reader 1. The server saves kind not-found for five seconds anyway. Reader 2 hits that entry and is told P99 does not exist. The answer is wrong.'
+      ? 'P99 exists, but the source times out for reader 1. The server treats the timeout as not found, tells reader 1 so and saves kind not-found for five seconds. Reader 2 hits that entry and is also told P99 does not exist. Both answers are wrong.'
       : v === 'timeout'
         ? 'P99 exists, but the source times out for reader 1. The server saves nothing and reader 1 gets an error. Reader 2 misses, reads the source, which now answers, and receives P99.'
         : 'P99 does not exist. Reader 1 misses, the source reports no such product, and the server saves kind not-found. Reader 2 hits that entry and gets not found without a source read.',
