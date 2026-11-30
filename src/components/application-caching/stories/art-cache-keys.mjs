@@ -25,6 +25,13 @@ function chip(x, y, label, colour = '--ink', { anchor = 'middle', size = 18, opa
   return `<g${opacity < 1 ? ` opacity="${r1(opacity)}"` : ''}><rect x="${r1(left)}" y="${r1(y - h / 2)}" width="${w}" height="${h}" rx="7" fill="var(--color-surface)" stroke="var(${colour})" stroke-width="1.8"/>`
     + `<text x="${r1(left + w / 2)}" y="${r1(y + size * 0.36)}" text-anchor="middle" fill="var(--ink)" style="font:${weight} ${size}px ${family}">${esc(label)}</text></g>`;
 }
+// A chip with two short lines, for narrow columns.
+function chip2(x, y, a, b, colour, size) {
+  const w = chipWidth(a.length > b.length ? a : b, size, false), h = size * 2 + 14;
+  return `<g><rect x="${r1(x - w / 2)}" y="${r1(y - h / 2)}" width="${w}" height="${h}" rx="7" fill="var(--color-surface)" stroke="var(${colour})" stroke-width="1.8"/>`
+    + `<text x="${r1(x)}" y="${r1(y - 3)}" text-anchor="middle" fill="var(--ink)" style="font:600 ${size}px var(--font-sans)">${esc(a)}</text>`
+    + `<text x="${r1(x)}" y="${r1(y + size + 1)}" text-anchor="middle" fill="var(--ink)" style="font:600 ${size}px var(--font-sans)">${esc(b)}</text></g>`;
+}
 function pulse(t, start, x, y, colour = '--cache', r = 38, span = 0.05) {
   const p = phase(t, start, start + span);
   return p > 0 && p < 1 ? `<circle cx="${r1(x)}" cy="${r1(y)}" r="${r1(r + 14 * p)}" fill="none" stroke="var(${colour})" stroke-width="1.6" opacity="${r1(1 - p)}"/>` : '';
@@ -34,12 +41,15 @@ function ring(x, y, label = 'Cache', colour = '--cache', r = 37) {
   return `<circle cx="${x}" cy="${y}" r="${r}" fill="var(--color-surface)" stroke="var(${colour})" stroke-width="1.8"/>` + text(x, y + r + 30, label);
 }
 // A flat token travelling through waypoints between times a and b, optionally carrying a value chip.
-function along(t, a, b, points, colour, label = '') {
+function along(t, a, b, points, colour, label = '', { below = false, from = 0, until = 1 } = {}) {
   if (t < a || t >= b) return '';
   const q = ease(phase(t, a, b)) * (points.length - 1), i = Math.min(points.length - 2, Math.floor(q)), p = q - i;
   const [x0, y0] = points[i], [x1, y1] = points[i + 1];
   const x = x0 + (x1 - x0) * p, y = y0 + (y1 - y0) * p;
-  return disc(x, y, colour, 10) + (label ? chip(x, y - 30, label, colour, { size: 16 }) : '');
+  // The value chip shows only in flight, so it never sits on a role icon or a result chip.
+  const f = q / (points.length - 1);
+  const nearRole = f < from || f > until || [points[0], points[points.length - 1]].some(([px, py]) => Math.hypot(x - px, y - py) < 48);
+  return disc(x, y, colour, 10) + (label && !nearRole ? chip(x, below ? y + 30 : y - 30, label, colour, { size: 16 }) : '');
 }
 const link = (a, b, opts) => path(`M${a[0]} ${a[1]}L${b[0]} ${b[1]}`, opts);
 function makeScene(def) {
@@ -69,7 +79,7 @@ function collision(t, variant, small) {
   const southKey = shop ? 'card:south:P7:en-GB:GBP' : 'card:P7:en-GB:GBP';
   let s = flowGround(L, { a1: 'north reader', a2: 'south reader' });
   s += notes(L, ['Source: north P7 £20.00', 'Source: south P7 £18.00'], small);
-  const N = '--c0', So = '--c1';
+  const N = '--c1', So = '--c3';
   // North: miss, read, fill, reply.
   s += along(t, .02, .11, [L.A1, L.S, L.C], N) + pulse(t, .11, ...L.C, '--miss');
   s += along(t, .12, .21, [L.C, L.S, L.D], N) + along(t, .21, .27, [L.D, L.S], N, '£20') + along(t, .27, .31, [L.S, L.C], N, '£20');
@@ -102,7 +112,7 @@ const keyRows = [
   { label: 'South’s P7', change: [2, 'south'], verdict: 'new key' },
   { label: 'Price in euros', change: [5, 'EUR'], verdict: 'new key' },
   { label: 'Another browser, new request ID', change: null, verdict: 'same key' },
-  { label: 'Price rises to revision 2', change: null, verdict: 'same key' },
+  { label: 'Price rises to revision 2', change: null, verdict: 'same key · new value' },
   { label: 'Price stored as display text', change: [1, 'v2'], verdict: 'new key' },
 ];
 function anatomy(t, small) {
@@ -140,14 +150,15 @@ const listRequests = [
   { a: 'page 1 · descending', b: 'trace 6ab', page: 1, sort: 'desc' },
   { a: 'page 1 · ascending', b: 'trace e35', page: 1, sort: 'asc' },
 ];
-const readers = ['Reader 1', 'Reader 2', 'Reader 3', 'Reader 4', 'Reader 5'].map(a => ({ a, b: 'P7 card' }));
+const saved = [true, false, true, false, false];
+const readers = saved.map((has, i) => ({ a: `Reader ${i + 1}`, b: has ? 'has saved P7' : 'has not saved P7' }));
 export function keyDesigns(variant) {
   if (variant === 'reader') {
     const perReader = readers.map(() => 'miss');
     const shared = readers.map((_, i) => i === 0 ? 'miss' : 'hit');
     return { rows: readers, columns: [
-      { name: 'Per-reader key', sub: 'card for each reader', smallSub: 'one per reader', small: 'Per reader', cells: perReader, entries: 5, fills: 5, wrong: 0 },
-      { name: 'Shared card', sub: 'marker added afterwards', smallSub: '+ own marker', small: 'Shared', cells: shared, entries: 1, fills: 1, wrong: 0 },
+      { name: 'Per-reader key', sub: 'card with ♥ built in', smallSub: 'one per reader', small: 'Per reader', cells: perReader, entries: 5, fills: 5, wrong: 0 },
+      { name: 'Shared card', sub: '♥ added after the lookup', smallSub: '♥ after lookup', small: 'Shared', cells: shared, marks: saved, entries: 1, fills: 1, wrong: 0 },
     ] };
   }
   const run = keyOf => {
@@ -161,9 +172,9 @@ export function keyDesigns(variant) {
     return { cells, entries: seen.size, fills: cells.filter(c => c === 'miss').length, wrong };
   };
   return { rows: listRequests, columns: [
-    { name: 'Too narrow', sub: 'shop + price limit', small: 'Narrow', ...run(() => 'list') },
-    { name: 'Raw query', sub: 'includes trace', small: 'Raw query', ...run(r => r.b) },
-    { name: 'Contract fields', sub: 'page, sort, size…', small: 'Contract', ...run(r => `${r.page}:${r.sort}`) },
+    { name: 'Too narrow', sub: 'shop + price limit', smallSub: 'shop, limit', small: 'Narrow', ...run(() => 'list') },
+    { name: 'Raw query', sub: 'includes trace', smallSub: '+ trace', small: 'Raw query', ...run(r => r.b) },
+    { name: 'Contract fields', sub: 'page, sort, size…', smallSub: 'page, sort…', small: 'Contract', ...run(r => `${r.page}:${r.sort}`) },
   ] };
 }
 function designs(t, variant, small) {
@@ -174,19 +185,20 @@ function designs(t, variant, small) {
   let s = '';
   d.columns.forEach((c, i) => {
     s += text(cx(i), top - 34, small ? c.small : c.name, { size: small ? 16 : 19, weight: 600 });
-    if (!small || n < 3) s += text(cx(i), top - 10, small ? c.smallSub : c.sub, { size: small ? 13 : 15, colour: '--muted' });
+    s += text(cx(i), top - 10, small ? c.smallSub : c.sub, { size: small ? 13 : 15, colour: '--muted' });
   });
   s += path(`M16 ${top + 6}H${W - 16}`, { colour: '--line', width: 1 });
   const shown = Math.min(d.rows.length, Math.floor(clamp(t / .8) * d.rows.length + 0.001));
-  const wordFor = { miss: 'miss', hit: 'hit', wrong: variant === 'reader' ? 'wrong' : 'hit · wrong' };
+  const wordFor = { miss: 'miss', hit: 'hit', wrong: 'hit · wrong' };
   const colourFor = { miss: '--db', hit: '--cache', wrong: '--miss' };
   d.rows.forEach((r, j) => {
     const y = top + 38 + j * rowH;
     s += text(16, y - (small ? 2 : 0), r.a, { size: small ? 15 : 17, anchor: 'start' });
     s += text(16, y + (small ? 19 : 20), r.b, { size: small ? 13 : 15, colour: '--muted', anchor: 'start' });
     if (j < shown) d.columns.forEach((c, i) => {
-      const cell = c.cells[j], word = small && cell === 'wrong' ? 'wrong' : wordFor[cell];
-      s += chip(cx(i), y + 6, word, colourFor[cell], { size: small ? 14 : 16 });
+      const cell = c.cells[j], word = wordFor[cell] + (c.marks ? (c.marks[j] ? ' · ♥' : ' · no ♥') : '');
+      if (small && cell === 'wrong') s += chip2(cx(i), y + 4, 'hit', 'wrong', colourFor[cell], 14);
+      else s += chip(cx(i), y + 6, word, colourFor[cell], { size: small ? 14 : 16 });
     });
   });
   const ty = top + 38 + d.rows.length * rowH + (small ? 8 : 4);
@@ -207,7 +219,7 @@ function encoding(t, variant, small) {
   const out = json ? ['product:v1:["north:outlet","P7",…]', 'product:v1:["north","outlet:P7",…]'] : ['product:v1:north:outlet:P7:en-GB:GBP', 'product:v1:north:outlet:P7:en-GB:GBP'];
   let s = '';
   pairs.forEach((pair, i) => {
-    const y = 60 + i * (small ? 190 : 185), c = i ? '--c1' : '--c0', a = W * (small ? .3 : .34), b = W * (small ? .74 : .66);
+    const y = 60 + i * (small ? 190 : 185), c = i ? '--c3' : '--c1', a = W * (small ? .3 : .34), b = W * (small ? .74 : .66);
     s += text(a, y - 4, 'Shop', { size: 16, colour: '--muted' }) + text(b, y - 4, 'Product', { size: 16, colour: '--muted' });
     s += chip(a, y + 26, pair[0], c, { size: small ? 18 : 21, mono: true }) + chip(b, y + 26, pair[1], c, { size: small ? 18 : 21, mono: true });
     s += path(`M${a} ${y + 46}Q${W / 2} ${y + 80} ${W / 2} ${y + 96}M${b} ${y + 46}Q${W / 2} ${y + 80} ${W / 2} ${y + 96}`, { colour: c, width: 1.4, opacity: .7 });
@@ -218,16 +230,21 @@ function encoding(t, variant, small) {
   return svg(s, small, W, y + 30);
 }
 
-// Figure 5. Permission is decided on every request, hit or miss.
+// Figure 5. Permission is decided on every request, hit or miss; two variants show each design failing.
 function permission(t, variant, small) {
-  const L = flowLayout(small), perAudience = variant === 'audience';
+  const L0 = flowLayout(small);
+  const L = small ? { ...L0, H: 610, notes: [428, 592] } : L0;
+  const perAudience = variant === 'audience' || variant === 'param';
+  const skip = variant === 'skip', param = variant === 'param', leak = skip || param;
   const Tr = '--c2', Re = '--c3';
   let s = flowGround(L, { a1: 'trade buyer', a2: 'retail reader' });
   s += notes(L, ['Source: retail and trade prices'], small);
-  const check = (who, ok) => chip(L.S[0], L.S[1] - 58, who, ok ? '--cache' : '--miss', { size: small ? 14 : 15 });
+  // Each reader's access decision stays on screen once made.
+  const d1 = small ? [14, 104] : [125, 76], d2 = small ? [14, 532] : [125, 385];
+  const decision = (at, label, colour) => text(at[0], at[1], label, { size: small ? 14 : 16, anchor: 'start', weight: 600, colour });
   // Trade buyer: signed in, allowed to see the trade price. The check runs before the lookup.
   s += along(t, .02, .09, [L.A1, L.S], Tr);
-  if (t >= .09 && t < .14) s += check('sign-in: trade · allowed', true);
+  if (t >= .09) s += decision(d1, 'sign-in: trade · may see trade price', '--cache');
   s += along(t, .14, .19, [L.S, L.C], Tr) + pulse(t, .19, ...L.C, '--miss');
   s += along(t, .2, .27, [L.C, L.S, L.D], Tr);
   const tradeFill = perAudience ? 'trade card' : 'P7 data';
@@ -237,24 +254,29 @@ function permission(t, variant, small) {
   if (t >= .36) entries.push({ label: perAudience ? '…:P7:…:trade' : 'product data:P7', colour: Tr });
   // Retail reader arrives just after the fill.
   s += along(t, .5, .57, [L.A2, L.S], Re);
-  if (t >= .57 && t < .62) s += check('sign-in: retail · no trade price', false);
+  if (param) { if (t >= .5) s += decision(d2, t >= .57 ? 'key built from ?audience=trade' : 'request says ?audience=trade', '--miss'); }
+  else if (skip) { if (t >= .67) s += decision(d2, 'hit returned without a check', '--miss'); }
+  else if (t >= .57) s += decision(d2, !perAudience && t >= .74 ? 'sign-in: retail · trade price removed' : 'sign-in: retail · no trade price', '--cache');
   s += along(t, .62, .67, [L.S, L.C], Re);
-  if (perAudience) {
+  let retailOut = 'card, no trade price';
+  if (variant === 'audience') {
     s += pulse(t, .67, ...L.C, '--miss');
     s += along(t, .68, .75, [L.C, L.S, L.D], Re) + along(t, .75, .8, [L.D, L.S], Re, 'retail card') + along(t, .8, .84, [L.S, L.C], Re, 'retail card');
-    s += along(t, .84, .91, [L.S, L.A2], Re, 'retail card');
+    s += along(t, .84, .91, [L.S, L.A2], Re, 'retail card', { below: true, from: .38, until: .5 });
     if (t >= .84) entries.push({ label: '…:P7:…:retail', colour: Re });
   } else {
     s += pulse(t, .67, ...L.C, '--cache');
-    s += along(t, .68, .74, [L.C, L.S], Re, 'all prices');
-    if (t >= .74 && t < .8) s += chip(L.S[0], L.S[1] - 58, 'filter: remove trade price', '--cache', { size: small ? 14 : 15 });
-    s += along(t, .8, .87, [L.S, L.A2], Re, 'retail card');
+    const got = param ? 'trade card' : 'all prices';
+    s += along(t, .68, .74, [L.C, L.S], Re, got);
+    s += along(t, .8, .87, [L.S, L.A2], Re, leak ? got : 'retail card', { below: true, from: .38, until: .5 });
+    if (leak) retailOut = 'trade price · leaked';
   }
   s += entryList(L, entries, small);
   if (t >= .43) s += outcome(L, L.A1, 'card + trade price', '--cache', small);
-  if (t >= (perAudience ? .91 : .87)) s += outcome(L, L.A2, 'card, no trade price', '--cache', small);
-  s += text(...L.key, perAudience ? 'Key includes the audience from the sign-in' : 'One shared entry; each request is checked', { size: small ? 16 : 19 });
-  const misses = (t >= .19 ? 1 : 0) + (perAudience && t >= .67 ? 1 : 0), hits = !perAudience && t >= .67 ? 1 : 0;
+  if (t >= (variant === 'audience' ? .91 : .87)) s += outcome(L, L.A2, retailOut, leak ? '--miss' : '--cache', small);
+  const head = { shared: 'One shared entry; each request is checked', audience: 'Key includes the audience from the sign-in', skip: 'One shared entry; this path checks only misses', param: 'Key includes the audience from the request' }[variant];
+  s += text(...L.key, head, { size: small ? 16 : 19 });
+  const misses = (t >= .19 ? 1 : 0) + (variant === 'audience' && t >= .67 ? 1 : 0), hits = variant !== 'audience' && t >= .67 ? 1 : 0;
   s += text(...L.counter, `${misses} ${misses === 1 ? 'miss' : 'misses'} · ${hits} ${hits === 1 ? 'hit' : 'hits'}`, { size: small ? 17 : 18, colour: '--muted' });
   return svg(s, small, L.W, L.H);
 }
@@ -266,57 +288,61 @@ export function versionState(variant) {
   return { entries: [{ key: 'product:v1:north:P7:en-GB:GBP', value: 'price "£22.00"  (no price_pence)', by: 'new' }], oldReads: ['unusable', 'unusable', 'unusable'], newFirst: 'hit' };
 }
 function versions(t, variant, small) {
-  const W = small ? 440 : 760, H = small ? 610 : 490;
-  const O = small ? [60, 150] : [90, 110], N = small ? [380, 150] : [670, 110];
-  const D = small ? [220, 500] : [380, 330];
+  const W = small ? 440 : 760, H = small ? 620 : 550;
+  const O = small ? [50, 340] : [90, 250], N = small ? [390, 340] : [670, 250];
+  const C = small ? [220, 80] : [380, 70], D = small ? [220, 480] : [380, 400];
   const st = versionState(variant), two = st.entries.length === 2;
-  const boxW = small ? 290 : 360, boxH = 62;
-  const E = two ? (small ? [[220, 262], [220, 350]] : [[380, 70], [380, 165]]) : (small ? [[220, 300]] : [[380, 110]]);
+  const boxW = small ? 252 : 330, boxH = 62, size = small ? 12 : 15;
+  const E = two ? (small ? [[220, 200], [220, 268]] : [[380, 175], [380, 245]]) : [[C[0], small ? 200 : 175]];
   const Oc = '--c3', Nc = '--c2';
-  const left = i => [E[i][0] - boxW / 2, E[i][1]], right = i => [E[i][0] + boxW / 2, E[i][1]];
-  const oldDb = small ? [O, [O[0], D[1]], [D[0] - 33, D[1]]] : [O, [D[0] - 33, D[1]]];
-  const newDb = small ? [N, [N[0], D[1]], [D[0] + 33, D[1]]] : [N, [D[0] + 33, D[1]]];
+  const inC = C[0] - 37, inN = C[0] + 37;
+  const oldCache = [O, [O[0], C[1]], [inC, C[1]]], newCache = [N, [N[0], C[1]], [inN, C[1]]];
+  const oldDb = [O, [D[0] - 33, D[1]]], newDb = [N, [D[0] + 33, D[1]]];
+  const back = pts => [...pts].reverse();
   const line = pts => path('M' + pts.map(p => p.join(' ')).join('L'));
-  let s = line(oldDb) + line(newDb) + line([O, left(0)]) + line([N, right(two ? 1 : 0)]);
-  s += server(...O, small ? '' : 'Server A') + server(...N, small ? '' : 'Server B');
-  if (small) s += text(O[0], O[1] - 62, 'Server A', { size: 19 }) + text(O[0], O[1] - 40, 'old release', { size: 16, colour: '--muted' }) + text(N[0], N[1] - 62, 'Server B', { size: 19 }) + text(N[0], N[1] - 40, 'new release', { size: 16, colour: '--muted' });
-  else s += text(O[0], O[1] + 82, 'old release', { size: 17, colour: '--muted' }) + text(N[0], N[1] + 82, 'new release', { size: 17, colour: '--muted' });
+  let s = line(oldDb) + line(newDb) + line(oldCache) + line(newCache);
+  s += ring(...C, 'Cache');
+  s += server(...O, 'Server A') + server(...N, 'Server B');
+  s += text(O[0], O[1] + 82, 'old release', { size: small ? 16 : 17, colour: '--muted' }) + text(N[0], N[1] + 82, 'new release', { size: small ? 16 : 17, colour: '--muted' });
   s += database(...D, 'Database', '');
   s += text(D[0], D[1] + 92, 'P7 at revision 2: 2200 pence', { size: small ? 15 : 16, colour: '--muted' });
   // The new release writes first; with a new key version it misses and fills its own name.
   const written = [];
+  let sourceReads = 0;
   if (two) {
     written.push(0);
-    s += along(t, .02, .1, [N, right(1)], Nc) + pulse(t, .1, ...right(1), '--miss', 10);
-    s += along(t, .11, .19, [right(1), N, ...newDb.slice(1)], Nc);
-    s += along(t, .19, .25, [...newDb].reverse(), Nc, '2200');
-    s += along(t, .25, .31, [N, right(1)], Nc, '"£22.00"');
+    s += along(t, .02, .1, newCache, Nc) + pulse(t, .1, ...C, '--miss');
+    s += along(t, .11, .19, [...back(newCache), ...newDb.slice(1)], Nc);
+    s += along(t, .19, .25, back(newDb), Nc, '2200');
+    if (t >= .25) sourceReads++;
+    s += along(t, .25, .31, newCache, Nc, '"£22.00"');
     if (t >= .31) written.push(1);
   } else {
-    s += along(t, .02, .1, [N, right(0)], Nc, 'write');
+    s += along(t, .02, .1, newCache, Nc, 'write');
     if (t >= .1) written.push(0);
   }
   st.entries.forEach((e, i) => {
     if (!written.includes(i)) return;
     const [x, y] = E[i], c = e.by === 'new' ? Nc : Oc;
     s += `<rect x="${x - boxW / 2}" y="${y - boxH / 2}" width="${boxW}" height="${boxH}" rx="10" fill="var(--color-surface)" stroke="var(${c})" stroke-width="1.8"/>`;
-    s += text(x, y - 6, e.key, { size: small ? 13 : 15, mono: true, colour: '--muted' });
-    s += text(x, y + 19, small && e.smallValue ? e.smallValue : e.value, { size: small ? 13 : 15, mono: true, weight: 600 });
+    s += text(x, y - 6, e.key, { size, mono: true, colour: '--muted' });
+    s += text(x, y + 19, small && e.smallValue ? e.smallValue : e.value, { size, mono: true, weight: 600 });
   });
   // Three reads by the old release.
-  let rejected = 0, sourceReads = two ? 1 : 0;
+  let rejected = 0;
   st.oldReads.forEach((r, k) => {
-    const a = .36 + k * .2, edge = left(0);
-    s += along(t, a, a + .06, [O, edge], Oc);
+    const a = .36 + k * .2;
+    s += along(t, a, a + .06, oldCache, Oc);
     if (t < a + .06) return;
-    if (r === 'hit') { s += pulse(t, a + .06, ...edge, '--cache', 10) + along(t, a + .06, a + .12, [edge, O], Oc, '2200'); return; }
+    if (r === 'hit') { s += pulse(t, a + .06, ...C, '--cache') + along(t, a + .06, a + .12, back(oldCache), Oc, '2200'); return; }
     rejected++; sourceReads++;
-    s += pulse(t, a + .06, ...edge, '--miss', 10);
-    s += along(t, a + .06, a + .12, [edge, ...oldDb], Oc);
-    s += along(t, a + .12, a + .17, [...oldDb].reverse(), Oc, '2200');
+    s += pulse(t, a + .06, ...C, '--miss');
+    s += along(t, a + .06, a + .12, [...back(oldCache), ...oldDb.slice(1)], Oc);
+    s += along(t, a + .12, a + .17, back(oldDb), Oc, '2200');
   });
-  s += text(O[0], small ? O[1] - 92 : O[1] + 110, small ? `${rejected} rejected` : `${rejected} rejected entries`, { size: small ? 16 : 17, weight: rejected ? 600 : 400, colour: rejected ? '--miss' : '--muted' });
-  s += text(W / 2, small ? 410 : D[1] + 124, `${sourceReads} source ${sourceReads === 1 ? 'read' : 'reads'} · ${st.entries.length} stored ${st.entries.length === 1 ? 'copy' : 'copies'} of P7`, { size: small ? 16 : 18, colour: '--muted' });
+  if (rejected) s += text(E[0][0], E[0][1] + boxH / 2 + 22, 'rejected by the old release · left in place', { size: small ? 14 : 16, colour: '--muted' });
+  s += text(O[0], O[1] + 108, small ? `${rejected} rejected` : `${rejected} rejected ${rejected === 1 ? 'entry' : 'entries'}`, { size: small ? 16 : 17, weight: rejected ? 600 : 400, colour: rejected ? '--miss' : '--muted' });
+  s += text(W / 2, D[1] + 122, `${sourceReads} source ${sourceReads === 1 ? 'read' : 'reads'} · ${written.length} stored ${written.length === 1 ? 'copy' : 'copies'} of P7`, { size: small ? 16 : 18, colour: '--muted' });
   return svg(s, small, W, H);
 }
 
@@ -324,7 +350,7 @@ function versions(t, variant, small) {
 function absence(t, variant, small) {
   const L = flowLayout(small);
   const exists = variant !== 'absent', wrong = variant === 'wrong';
-  const R1 = '--c0', R2 = '--c1';
+  const R1 = '--c1', R2 = '--c3';
   let s = flowGround(L, { a1: 'reader 1', a2: 'reader 2' });
   s += notes(L, [exists ? 'Source: P99 exists' : 'Source: no P99', exists ? 'Times out for reader 1' : ''].filter(Boolean), small);
   s += text(...L.key, 'Lookup key: product:v1:north:P99:en-GB:GBP', { size: small ? 14 : 18, mono: true });
@@ -338,7 +364,8 @@ function absence(t, variant, small) {
   s += along(t, .3, .37, [L.S, L.A1], R1, exists && !wrong ? 'error' : 'not found');
   if (t >= .26 && t < .32 && !saves) s += chip(L.S[0], L.S[1] - 58, 'save nothing', '--muted', { size: small ? 14 : 15 });
   const entries = [];
-  if (saves && t >= .3) entries.push({ label: 'not-found · 5 s', colour: wrong ? '--miss' : R1 });
+  if (saves && t >= .3) entries.push({ label: 'not-found', colour: R1 });
+  if (saves && t >= .3) s += text(L.entries[0], L.entries[1] + 30, 'expires after 5 s', { size: 15, colour: '--muted', anchor: small ? 'middle' : 'start' });
   // Reader 2, moments later.
   s += along(t, .46, .54, [L.A2, L.S, L.C], R2);
   let r2 = '';
@@ -379,8 +406,8 @@ export const scenes = {
     title: 'What changes the card key',
     duration: 9000,
     draw: (t, v, small) => anatomy(t, small),
-    alt: 'The key product:v1:north:P7:en-GB:GBP has six fields: operation, format, shop, product, locale and currency. South’s P7 changes the shop field and needs a new key. Pricing in euros changes the currency field: new key. Another browser with a new request ID: same key. A price rise to revision 2: same key. Storing the price as display text changes the format to v2: new key.',
-    caption: 'North’s card key, field by field, and five changes to the request or the data. A change that alters the answer’s identity or its stored format changes the key; the rest share the card.',
+    alt: 'The key product:v1:north:P7:en-GB:GBP has six fields: operation, format, shop, product, locale and currency. South’s P7 changes the shop field and needs a new key. Pricing in euros changes the currency field: new key. Another browser with a new request ID: same key. A price rise to revision 2: same key, with a new value stored under it. Storing the price as display text changes the format to v2: new key.',
+    caption: 'North’s card key, field by field, and five changes to the request or the data. A change that alters the answer’s identity or its stored format changes the key; the rest share the card. A price rise keeps the key: the stored card under it is replaced when it expires or is deleted, which Freshness and invalidation covers.',
   }),
   designs: makeScene({
     title: 'Three ways to key the list',
@@ -390,7 +417,7 @@ export const scenes = {
     draw: designs,
     alt: 'Five requests for north’s list of products under £21.',
     altFor: v => v === 'reader'
-      ? 'Five readers request P7’s card. Keyed per reader, all five miss: five entries and five source fills. One shared card with each reader’s favourite marker added afterwards misses once and then hits four times: one entry, one fill.'
+      ? 'Five readers request P7’s card; readers 1 and 3 have saved P7 as a favourite. Keyed per reader, with the heart built into each card, all five miss: five entries and five source fills. One shared card misses once and then hits four times: one entry, one fill. After each lookup the server adds a heart for readers 1 and 3 only, from each reader’s own favourites.'
       : 'Five list requests: page 1 ascending, page 1 ascending, page 2 ascending, page 1 descending, page 1 ascending, each with its own trace ID. A key of shop and price limit alone misses once, then returns page 1 ascending to every request: 1 entry, 1 computation, 2 wrong answers. A raw query-string key including the trace misses all five: 5 entries, 5 computations. A key of the contract fields misses three times and hits twice: 3 entries, 3 computations, no wrong answers.',
     caption: 'The same requests through different key designs, starting from an empty cache. A missing field makes different answers share an entry; an extra field gives identical answers separate entries.',
   }),
@@ -410,13 +437,17 @@ export const scenes = {
     title: 'A hit still needs permission',
     duration: 12000,
     defaultVariant: 'shared',
-    actions: [{ value: 'shared', label: 'Filter on each request' }, { value: 'audience', label: 'Card per audience' }],
+    actions: [{ value: 'shared', label: 'Filter on each request' }, { value: 'audience', label: 'Card per audience' }, { value: 'skip', label: 'Hit skips the check' }, { value: 'param', label: 'Audience from the request' }],
     draw: permission,
     alt: 'A signed-in trade buyer, then a retail reader, ask for P7’s card.',
     altFor: v => v === 'audience'
       ? 'The server takes each reader’s audience from their sign-in before the lookup. The trade buyer misses and fills a card keyed with trade. The retail reader’s key ends in retail, so it misses, reads the source and fills a retail card without the trade price. Two entries.'
-      : 'The server checks each reader’s sign-in before the lookup. The trade buyer is allowed the trade price, misses, and fills P7’s data with all prices. The retail reader hits the same entry; the server removes the trade price before replying. One entry.',
-    caption: 'A trade buyer may see P7’s trade price and a retail reader may not. The retail reader arrives just after the trade buyer’s fill.',
+      : v === 'skip'
+        ? 'One shared entry holds all prices, but this code path checks permission only on a miss. The trade buyer misses and fills P7’s data. The retail reader hits the same entry and receives it unchecked, trade price included: a leak.'
+        : v === 'param'
+          ? 'The key includes an audience, but the server takes it from the request. The trade buyer fills the trade card. The retail reader sends ?audience=trade, the server builds the trade key, hits and returns the trade card: a leak.'
+          : 'The server checks each reader’s sign-in before the lookup. The trade buyer is allowed the trade price, misses, and fills P7’s data with all prices. The retail reader hits the same entry; the server removes the trade price before replying. One entry.',
+    caption: 'A trade buyer may see P7’s trade price and a retail reader may not. The retail reader arrives just after the trade buyer’s fill. The first two variants are the sound designs; the last two show how each one leaks.',
   }),
   versions: makeScene({
     title: 'Two releases, one stored card',
@@ -429,7 +460,7 @@ export const scenes = {
       ? 'The new release writes price_pence 2200 and also price_text "£22.00" under product:v1. The old release ignores the extra field and hits three times. No rejected entries.'
       : v === 'namespace'
         ? 'The new release keys its format as product:v2, misses once, reads the source and fills it. The old release keeps hitting its own product:v1 entry. Two stored copies of P7 while both releases run.'
-        : 'The new release writes price "£22.00" with no price_pence under the old product:v1 key. Each of three reads by the old release rejects the entry and reads the source instead: three rejected entries, three source reads.',
+        : 'The new release writes price "£22.00" with no price_pence under the old product:v1 key in the cache. Each of three reads by the old release rejects the entry, reads the source instead and leaves the entry in place: three rejected entries, three source reads, one stored copy.',
     caption: 'Midway through a rolling deploy, the new release stores P7’s price as display text. The product stays at revision 2 throughout; only the stored format differs.',
   }),
   absence: makeScene({
@@ -444,6 +475,6 @@ export const scenes = {
       : v === 'timeout'
         ? 'P99 exists, but the source times out for reader 1. The server saves nothing and reader 1 gets an error. Reader 2 misses, reads the source, which now answers, and receives P99.'
         : 'P99 does not exist. Reader 1 misses, the source reports no such product, and the server saves kind not-found. Reader 2 hits that entry and gets not found without a source read.',
-    caption: 'Reader 1 misses and asks the source about P99; reader 2 asks moments later. What reader 2 gets depends on what the server saved after the first source read.',
+    caption: 'Reader 1 misses and asks the source about P99; reader 2 asks moments later. What reader 2 gets depends on what the server saved after the first source read. How long a not-found entry should last, and what happens when P99 is created, belong to Freshness and invalidation.',
   }),
 };

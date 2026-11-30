@@ -33,3 +33,26 @@ error metrics (Q8); 17 ms database time and the fleet-wide per-reader total (Q9)
   click shows the full description. StoryFigure is shared and was not changed.
 - The Redis and encoder observations are from one host on 30 November 2026; the digest
   timing is an order of magnitude, not a benchmark.
+
+## Repair checks, 30 November 2026
+
+After the repairs in [cache-keys-repairs.md](../../reviews/cache-keys-repairs.md). Production
+build served by `pnpm exec astro preview --port 4413`.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Build and site check | `pnpm build` | Pass; every rule ok except site-wide dense-prose warnings on other pages |
+| Dense prose for this page | `pnpm check -- --rule=dense-prose --page=/learn/databases/application-caching/cache-keys/` | ok, after rewriting the 16 passages the repair first introduced ([dense-prose.txt](dense-prose.txt)) |
+| Site-check tests | `pnpm test` | 24 pass, 0 fail |
+| Article code | `node code-check.mjs src/articles/application-caching/cache-keys.astro` | Pass ([code-check-output.txt](code-check-output.txt)). New cases: an entry rejected as `schema`, `kind or fields` or `context` is answered from the source and left byte-for-byte in place with no `set`; a miss saves with a 30 s lifetime; a timeout still saves nothing |
+| Prose without figures | `node …/tools/extract-prose.mjs dist cache-keys` | [prose-without-figures.txt](prose-without-figures.txt); reread in order |
+| Figures-only preview | `node …/tools/figures-only.mjs dist cache-keys` | 7 figures ([report](figures-only-report.json)) |
+| Final frames, both themes, 1280 and 375 px, every variant | `node shoot.cjs http://127.0.0.1:4413 <dir>` | No label outside its drawing, no horizontal scroll ([report](final-frames-report.json); contact sheets `final-frames-*.png`) |
+| Motion and keyboard | `node motion.cjs http://127.0.0.1:4413 <dir>` | All 17 variants (Figure 5 now has four) chosen with Enter, `aria-pressed` true; Pause/Resume by keyboard ([motion-keyboard.json](motion-keyboard.json)) |
+| Mid-animation frames of changed figures | scratch harness rendering `scenes[kind].render(t, variant)` at chosen times, both themes and layouts | Figure 5's travelling value chips now show only in flight, away from the server, apps and result chips; its access decisions stay on screen. Figure 6 checked at start, mid and settled frames |
+| Contrast of new label colours | computed | `--miss` text 4.66:1 and `--cache` text 4.76:1 on light paper; 7.9:1 and 9.07:1 in dark |
+
+Exit questions rechecked against the intended answers from the repaired prose alone: all
+nine answerable. Question 7 now has its full answer (count by reason, answer from the
+source within admission limits, leave the entry in place, and why overwriting makes the
+releases replace each other's cards); question 2 and 9's arithmetic now shows each step.
