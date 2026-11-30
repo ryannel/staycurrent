@@ -23,8 +23,8 @@ branch is pushed to `main` after review.
 - Example record: [application-caching-2026-10-28-example.md](../../coverage/application-caching-2026-10-28-example.md)
 - Exit questions and visual coverage maps for the eight articles: `planning/<key>.md`,
   with the questions copied into the tree.
-- Dossier research for the eight articles: `dossier/<key>.md`, merged into the shared
-  dossier once each is accepted.
+- Dossier research for the eight articles: `dossier/<key>.md`, linked from the shared
+  dossier's scope note. Final exit questions are copied into the tree.
 
 The tree, briefs and article boundaries are unchanged. The eight articles had no exit
 questions, so these are written first, as the plan skill requires.
@@ -69,6 +69,10 @@ questions, so these are written first, as the plan skill requires.
 - Freshness: the race program in `evidence/freshness-race/` stays as evidence for its
   observed claim. Operating a cache owns measuring staleness in production. Links name
   the PostgreSQL version where each feature exists (`WAIT FOR LSN` from version 19).
+- Operating a cache: with Sentinel's default 30-second detection, failover took 30.7 s
+  (observed), longer than the invented 10-second empty restart. The article says the
+  replica buys a warm cache rather than shorter unavailability, and shows what a tuned
+  detection time changes and risks (false failovers).
 - Lookup fan-out: Deciding what and where to cache states the cost of many lookups per
   page; Caching with Redis owns the batched command (`MGET`) in code.
 - Operating a cache recommends the record's primary-with-replica deployment for the
@@ -87,14 +91,14 @@ questions, so these are written first, as the plan skill requires.
 
 | Article | Stage |
 | --- | --- |
-| index | exit questions written; dossier research running |
-| cache-benefits | exit questions written; dossier research running |
-| cache-keys | exit questions written; dossier research running |
-| freshness | exit questions written; dossier research running |
-| versioned-fills | exit questions written; dossier research running |
-| cache-memory | exit questions written; dossier research running |
-| redis | exit questions written; dossier research running |
-| operating-caches | exit questions written; dossier research running |
+| index | plan ready; awaiting plan review |
+| cache-benefits | plan ready; awaiting plan review |
+| cache-keys | plan ready; awaiting plan review |
+| freshness | plan ready; awaiting plan review |
+| versioned-fills | plan ready; awaiting plan review |
+| cache-memory | plan ready; awaiting plan review |
+| redis | plan ready; awaiting plan review |
+| operating-caches | plan ready; awaiting plan review |
 
 ## Findings
 

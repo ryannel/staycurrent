@@ -1,11 +1,25 @@
 # Application caching: expert dossier
 
-**Scope of this version.** This dossier currently covers only the items owned by
-**Handling cache misses** (`cache-misses`), written 6 November 2026 for the
-[cache-misses pilot](../article-work/cache-misses-pilot-2026-11-06/README.md). Items
-that touch neighbouring articles are listed under Boundary and in the ownership table
-so that later planning can extend this file rather than start again. The other eight
-articles' items have not been researched here.
+**Scope of this version.** This file holds the items owned by **Handling cache
+misses** (`cache-misses`), written 6 November 2026 for the
+[cache-misses pilot](../article-work/cache-misses-pilot-2026-11-06/README.md). The other
+eight articles were researched on 30 November 2026 for the
+[collection rewrite](../article-work/caching-rewrite-2026-11-30/README.md). Each has its
+own dossier, with the same sections, its own entry IDs and an ownership table; they cite
+items in this file by their IDs:
+
+- [Application caching (introduction)](../article-work/caching-rewrite-2026-11-30/dossier/index.md)
+- [Deciding what and where to cache](../article-work/caching-rewrite-2026-11-30/dossier/cache-benefits.md)
+- [Cache keys](../article-work/caching-rewrite-2026-11-30/dossier/cache-keys.md)
+- [Freshness and invalidation](../article-work/caching-rewrite-2026-11-30/dossier/freshness.md)
+- [Versioned cache fills](../article-work/caching-rewrite-2026-11-30/dossier/versioned-fills.md)
+- [Cache memory and eviction](../article-work/caching-rewrite-2026-11-30/dossier/cache-memory.md)
+- [Caching with Redis](../article-work/caching-rewrite-2026-11-30/dossier/redis.md)
+- [Operating a cache](../article-work/caching-rewrite-2026-11-30/dossier/operating-caches.md)
+
+The open items below (D14 batching, `MGET` fan-out) were settled in that rewrite:
+Deciding what and where to cache states the cost of many lookups per page, and Caching
+with Redis owns `MGET` in code.
 
 Entries marked **Observed** were run on 6 November 2026 on a disposable local setup:
 PostgreSQL 16.15 and Redis 7.0.15 on one Linux host over loopback and Unix sockets,
