@@ -10,7 +10,10 @@ python3 -m venv .venv
 .venv/bin/python adapter_demo.py --redis-server /path/to/redis-server --json adapter-results.json
 ```
 
-`redis-server` on PATH is the default. No existing server address is accepted.
+`redis-server` on PATH is the default, so `--redis-server` can be left out when
+Redis is installed. Debian and Ubuntu install `redis-server` as a link to
+`redis-check-rdb`; the helper runs it by the name you give, so the link works.
+No existing server address is accepted.
 The helper creates a disposable Redis, with TCP disabled and an owned Unix
 socket. It verifies the PID, instance ID and directory before writing, and stops
 the process and removes the directory on exit. Nothing is kept in Redis.
@@ -19,7 +22,9 @@ Run without Python's `-O` option: assertions check the exercise results.
 Tested: Python 3.13.18, redis-py 8.2.0, Redis 7.0.15 on Linux. The pinned client
 is in `requirements.txt`. The JSON report includes those versions, the exact
 source file hashes, the owned server identity and the checked scenario outcomes.
-The run takes a few seconds.
+The run takes a few seconds. The adapter's limits are 10 ms, so a heavily loaded
+machine can miss one of the timed checks; the driver then says so, and a rerun on
+a quieter machine passes.
 
 ## Read the first result
 
@@ -31,7 +36,7 @@ adapter's ordinary positive TTL is still 30 seconds.
 Change one source fact and inspect the printed prices and source-call counts:
 
 ```sh
-.venv/bin/python adapter_demo.py --initial-price-pence 1800
+.venv/bin/python adapter_demo.py --redis-server /path/to/redis-server --initial-price-pence 1800
 ```
 
 That option is a labelled variation of the source model. The normal collection
@@ -48,7 +53,8 @@ Replace each one from your own service before using the code.
 | `COMMAND_TIMEOUT` | 10 ms | The agreed cache command timeout, which also bounds connection setup. |
 | retries | 0 | Policy: a cache failure becomes a miss inside the same deadline. |
 | `POOL_SIZE` | 4 | Commands in flight: 1,000 GETs a second at 0.4 ms is 0.4; a 10 ms stall makes it 10. |
-| `SOURCE_SLOTS` | 2 | 2,000 fills a second at 20 ms is 40 in flight, shared by 20 Servers. |
+| `SOURCE_SLOTS` | 2 | 2,000 fills a second at 20 ms is 40 in flight, shared by 20 servers. |
+| `SOURCE_PLACES`, `SOURCE_WAIT` | 1, 50 ms | One request may wait for a slot, as in Handling cache misses; 50 ms still leaves time for a 60 ms p99 read, a fill and the reserve. |
 | `REQUEST_SLOTS` | 64 | A local choice for calls admitted on one event loop. |
 | TTLs | 30 s and 5 s | The agreed freshness policy for products and established absences. |
 | `RESPONSE_RESERVE` | 5 ms | A local choice: time kept for returning the answer. |
@@ -64,15 +70,15 @@ transaction semantics, cancellation cleanup and uncertain mutation outcomes. Onl
 a successful source read may return `None` for a confirmed absence.
 
 Real Redis and client checks cover GET and SET EX, actual expiry, bytes and
-envelope validation, negative hits, WRONGTYPE, OOM on SET, pool exhaustion, a
-stalled server, a fill that timed out on the client but ran on the server, MGET
+envelope validation, negative hits, WRONGTYPE, a BUSY reply from a long-running
+script, OOM on SET, pool exhaustion, a stalled server, a fill that timed out on the client but ran on the server, MGET
 with a non-transactional pipeline, DEL and refill, and cancellation of a command
 observed blocked on Redis. The stall stops the owned server process with
 `SIGSTOP` and resumes it with `SIGCONT`. The cancellation check uses BLPOP only as
 a client lifecycle test: normal product GETs do not use list commands.
 
-`FaultCache` injects connection and authentication errors and delays before a
-client method. Dictionary delays and failures are also injected; the stall uses a
+`FaultCache` injects connection and authentication errors and delays before one
+client method, including a failed MGET. Dictionary delays and failures are also injected; the stall uses a
 20 ms source delay to stand for the record's median fill. These checks verify
 application branches; they do not reproduce a network partition or database
 failure. The failed-invalidation injection happens before DEL is sent. A real
@@ -89,8 +95,23 @@ exercise redis-py or this adapter.
 Create one client and adapter per application event loop; close the client at
 shutdown with `await client.aclose()`. The ordinary pool raises
 `MaxConnectionsError` at once when all four connections are in use, and the
-adapter treats that as a miss. Adapter gates admit 64 concurrent calls and two
-source operations, refusing excess work with `Busy` and no queue.
+adapter treats that as a miss. The request gate admits 64 concurrent calls and
+refuses the next with `Busy` at once. The source gate runs two source operations;
+one more may wait up to 50 ms, never past the request's deadline, and the rest
+receive `Busy`.
+
+The source gate's numbers split the fleet's allowance into 20 equal shares, which
+leaves each Server little headroom. In a model of normal demand (60 misses a
+second per Server, fills with a 20 ms median and 60 ms p99), it refuses about one
+ordinary miss in seven; with no waiting place, about one in four. `Busy` while Redis
+is healthy is therefore a sizing signal. Size your own gate from your own demand
+and allowance, and do not raise each Server's share past the allowance.
+
+A lookup error is either temporary, and becomes a miss, or needs repair, and raises
+`CacheFault`. Temporary: timeouts, lost connections, a full pool, a Redis still
+loading its data, and the BUSY, MASTERDOWN and TRYAGAIN replies. Everything else,
+such as a wrong password, a missing permission or WRONGTYPE, raises `CacheFault`.
+Fill and invalidation errors are only recorded.
 
 Pass the caller's existing absolute deadline, from the event loop clock, to
 `read`, `read_many` and `change_price`. Without one, the example grants 150 ms

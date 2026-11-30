@@ -8,7 +8,7 @@ resumed with SIGCONT.
 """
 import argparse
 import asyncio
-from contextlib import ExitStack
+from contextlib import AsyncExitStack
 from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
@@ -28,7 +28,8 @@ from redis.exceptions import (
 
 from cache_lab import OwnedRedis, PRODUCT
 from cache_adapter import (
-    COMMAND_TIMEOUT, MISS, Busy, CacheFault, Context, ProductCache, encode, make_client,
+    COMMAND_TIMEOUT, SOURCE_WAIT, Busy, CacheFault, Context, ProductCache, encode,
+    make_client,
 )
 
 # The north home page: P7, generated placeholder cards P8-P29 and the absent P99.
@@ -50,6 +51,7 @@ class SourceModel:
                                       "revision": 1}
         self.calls = 0
         self.cards = 0
+        self.active = self.peak = 0   # reads running at once, and the most seen
         self.fail = False
         self.delay = 0
         self.started = asyncio.Event()
@@ -63,8 +65,13 @@ class SourceModel:
             self.check(context)
         self.calls += 1
         self.cards += len(contexts)
+        self.active += 1
+        self.peak = max(self.peak, self.active)
         self.started.set()
-        await asyncio.sleep(self.delay)
+        try:
+            await asyncio.sleep(self.delay)
+        finally:
+            self.active -= 1
         if self.fail:
             raise RuntimeError("Injected source failure")
         return [deepcopy(self.products.get(context.id)) for context in contexts]
@@ -92,15 +99,15 @@ class FaultCache:
         self.completed = 0
 
     def __getattr__(self, name):
+        if name != self.method:
+            return getattr(self.real, name)  # everything else reaches the real client
         async def call(*args, **kwargs):
-            if name == self.method:
-                self.started.set()
-                await asyncio.sleep(self.delay)
-                if self.error is not None:
-                    raise self.error
+            self.started.set()
+            await asyncio.sleep(self.delay)
+            if self.error is not None:
+                raise self.error
             result = await getattr(self.real, name)(*args, **kwargs)
-            if name == self.method:
-                self.completed += 1
+            self.completed += 1
             return result
         return call
 
@@ -119,6 +126,9 @@ def outcomes(events, outcome):
 
 async def scenarios(owned, report, initial_price):
     client = make_client(owned.path)
+    # The driver's own checks and polling use a patient client, so a loaded
+    # machine slows them down instead of failing them at the adapter's 10 ms.
+    admin = Redis(unix_socket_path=str(owned.path), socket_timeout=2, protocol=2)
     results = report["scenarios"] = []
     context = Context()
     key = context.key
@@ -159,7 +169,7 @@ async def scenarios(owned, report, initial_price):
         # A short real expiry changes only test duration, not adapter defaults.
         await client.pexpire(key, 100)
         async with asyncio.timeout(2):
-            while await client.exists(key):
+            while await admin.exists(key):
                 await asyncio.sleep(0.020)
         await cache.read()
         assert source.calls == 2
@@ -197,7 +207,7 @@ async def scenarios(owned, report, initial_price):
             cached = await cache.lookup(ctx)
             if cached:
                 return cached
-            with cache.sources.slot():
+            async with cache.sources.slot():
                 return await cache.source.read(ctx)
         before = source.calls
         for _ in range(3):
@@ -221,14 +231,17 @@ async def scenarios(owned, report, initial_price):
         degraded, model, captured = fresh(faults)
         assert (await degraded.read())["price_pence"] == initial_price
         assert model.calls == 1 and captured[0]["kind"] == "connection"
-        with ExitStack() as stack:
+        async with AsyncExitStack() as stack:
             for _ in range(degraded.sources.limit):
-                stack.enter_context(degraded.sources.slot())
-            await must_raise(Busy, degraded.read)
+                await stack.enter_async_context(degraded.sources.slot())
+            started = loop.time()
+            await must_raise(Busy, degraded.read)  # waits in the one place, then gives up
+            waited = loop.time() - started
         assert model.calls == 1 and degraded.sources.active == 0
+        assert SOURCE_WAIT <= waited < SOURCE_WAIT + 0.100
         record("unavailable-cache-bounded-fallback", "injected client ConnectionError",
                source_calls=1, source_slots=degraded.sources.limit,
-               saturated_source_refused=True)
+               saturated_source_refused=True, busy_after_waiting_ms=round(waited * 1000))
 
         bad_auth = FaultCache(client, "get", error=AuthenticationError("Injected auth fault"))
         broken, model, captured = fresh(bad_auth)
@@ -242,6 +255,33 @@ async def scenarios(owned, report, initial_price):
         await client.delete(key)
         record("persistent-read-faults", "injected authentication error; real Redis WRONGTYPE",
                source_calls=0)
+
+        # A real BUSY reply: a script runs past the busy threshold on another connection.
+        await admin.config_set("lua-time-limit", 100)
+        script = Redis(unix_socket_path=str(owned.path), protocol=2)
+        spinning = asyncio.create_task(script.eval("while true do end", 0))
+        try:
+            async with asyncio.timeout(2):
+                while True:
+                    try:
+                        await admin.ping()
+                    except ResponseError as error:
+                        if error.status_code == "BUSY":
+                            break
+                        raise
+                    await asyncio.sleep(0.020)
+            cache, source, events = fresh()
+            answer = await cache.read()
+            assert answer["price_pence"] == initial_price and source.calls == 1
+            assert outcomes(events, "cache-read-error") == ["server-busy"]
+            assert outcomes(events, "fill-error") == ["server-busy"]
+        finally:
+            await admin.script_kill()
+            await must_raise(ResponseError, lambda: spinning)
+            await script.aclose()
+            await admin.config_set("lua-time-limit", 5000)
+        record("busy-reply-is-temporary", "real Redis BUSY from a long-running script",
+               source_calls=1, read_error="server-busy", fill_error="server-busy")
 
         # Actual OOM response on SET, on this owned disposable server only.
         cache, source, events = fresh()
@@ -288,13 +328,17 @@ async def scenarios(owned, report, initial_price):
         served = sum(isinstance(answer, dict) for answer in answers)
         read_errors = outcomes(events, "cache-read-error")
         assert read_errors == ["pool-exhausted"] * 6 + ["timeout"] * 4
-        assert source.calls == 2 and served == 2 and busy == 8
+        # The six without a connection reach the gate first: two read, one waits,
+        # three are refused. The four timeouts arrive at about 10 ms to a full gate.
+        assert [type(a).__name__ for a in answers] == ["Busy"] * 4 + ["dict"] * 3 + ["Busy"] * 3
+        assert source.calls == 3 and served == 3 and busy == 7 and source.peak == 2
         assert cache.requests.active == cache.sources.active == 0
         await asyncio.sleep(0.050)
         assert await client.ping()
         record("redis-stall", "real Redis stopped with SIGSTOP; injected 20 ms source",
-               requests=10, cache_timeouts=4, pool_exhausted=6, source_calls=2,
-               busy=8, served=2, all_done_ms=round(elapsed * 1000))
+               requests=10, cache_timeouts=4, pool_exhausted=6, source_calls=3,
+               most_source_reads_at_once=source.peak, busy=7, served=3,
+               all_done_ms=round(elapsed * 1000))
 
         # Delete the explicit retry argument: the client's default retries come back.
         defaults = Redis(unix_socket_path=str(owned.path), decode_responses=False,
@@ -335,7 +379,7 @@ async def scenarios(owned, report, initial_price):
         assert answer["price_pence"] == initial_price
         assert events[-1] == {"outcome": "fill-error", "kind": "timeout"}
         async with asyncio.timeout(1):
-            while not await client.exists(key):
+            while not await admin.exists(key):
                 await asyncio.sleep(0.010)
         ttl = await client.ttl(key)
         assert 25 <= ttl <= 30
@@ -343,7 +387,7 @@ async def scenarios(owned, report, initial_price):
                client_saw="timeout", key_present_after_resume=True, ttl_seconds=ttl)
 
         cache, source, events = fresh(request_limit=1)
-        with cache.requests.slot():
+        async with cache.requests.slot():
             await must_raise(Busy, cache.read)
         assert source.calls == 0
         record("request-admission", "local gate deliberately occupied", source_calls=0)
@@ -453,6 +497,21 @@ async def scenarios(owned, report, initial_price):
                set_calls=23, multi_exec=0, product_ttl_max=max(ttls[:-1]), absence_ttl=ttls[-1],
                wrong_type_reply="nil, then overwritten by SET")
 
+        # A failed MGET: one error event and one source call, not 24 recorded misses.
+        await client.delete(*keys)
+        lost = FaultCache(client, "mget", error=ConnectionError("Injected lost connection"))
+        cache, source, events = fresh(lost)
+        values = await cache.read_many(PAGE)
+        assert values[0]["id"] == "P7" and values[-1] is None and source.calls == 1
+        assert outcomes(events, "cache-read-error") == ["connection"]
+        assert outcomes(events, "miss") == [] and source.cards == 24
+        refused = FaultCache(client, "mget", error=AuthenticationError("Injected auth fault"))
+        cache, source, events = fresh(refused)
+        await must_raise(CacheFault, lambda: cache.read_many(PAGE))
+        assert source.calls == 0
+        record("page-mget-failure", "injected MGET connection and authentication errors",
+               error_events=1, miss_events=0, source_calls=1, auth_fault_source_calls=0)
+
         # Counterexample: 24 concurrent GETs on a pool of four.
         raw = await asyncio.gather(*(client.get(k) for k in keys), return_exceptions=True)
         errors = [r for r in raw if isinstance(r, Exception)]
@@ -492,6 +551,7 @@ async def scenarios(owned, report, initial_price):
         await client.delete(key, *keys)
     finally:
         await client.aclose()
+        await admin.aclose()
         report["client_closed"] = True
 
 
@@ -519,6 +579,10 @@ def main():
         report["identity"] = owned.identity
         try:
             asyncio.run(scenarios(owned, report, args.initial_price_pence))
+        except (AssertionError, TimeoutError):
+            print("FAIL: a timed check did not hold. The adapter's limits are 10 ms, so a",
+                  "heavily loaded machine can miss them; rerun when it is quieter.")
+            raise
         finally:
             os.kill(owned.process.pid, signal.SIGCONT)  # never leave the owned server stopped
     assert owned.process.poll() is not None and not owned.directory.exists()

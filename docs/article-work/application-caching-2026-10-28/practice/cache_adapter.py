@@ -7,7 +7,8 @@ commit_price(context, pence). Only a successful read may return None, meaning
 the source established that the product is absent.
 """
 import asyncio
-from contextlib import contextmanager
+from collections import deque
+from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass
 import json
 import logging
@@ -17,9 +18,9 @@ from redis.asyncio import Redis
 from redis.asyncio.retry import Retry
 from redis.backoff import NoBackoff
 from redis.exceptions import (
-    AuthenticationError, AuthorizationError, BusyLoadingError, ConnectionError,
-    MaxConnectionsError, NoPermissionError, OutOfMemoryError, ReadOnlyError,
-    RedisError, TimeoutError as RedisTimeoutError,
+    AuthenticationError, AuthorizationError, BusyLoadingError,
+    ConnectionError as RedisConnectionError, MaxConnectionsError, NoPermissionError,
+    OutOfMemoryError, ReadOnlyError, RedisError, TimeoutError as RedisTimeoutError,
 )
 
 
@@ -27,20 +28,21 @@ REQUEST_BUDGET = 0.150    # the shop's budget; used only when no deadline is pas
 COMMAND_TIMEOUT = 0.010   # one cache command, including getting a connection
 RESPONSE_RESERVE = 0.005  # kept for returning the answer after an optional write
 POOL_SIZE = 4             # cache commands in flight: about 0.4 normally, 10 in a stall
-SOURCE_SLOTS = 2          # 2,000 fills/s x 20 ms = 40 in flight, shared by 20 Servers
+SOURCE_SLOTS = 2          # 2,000 fills/s x 20 ms = 40 in flight, shared by 20 servers
+SOURCE_PLACES = 1         # one more may wait for a slot, as in Handling cache misses
+SOURCE_WAIT = 0.050       # 10 lookup + 50 wait + 60 p99 read + 10 fill + 5 reserve < 150
 REQUEST_SLOTS = 64        # a local choice: calls admitted on one event loop
 POSITIVE_TTL, NEGATIVE_TTL = 30, 5
-MAX_VALUE_BYTES = 4096
+MAX_VALUE_BYTES = 4096    # a card is about 1,000 bytes; refuse to parse anything larger
 MISS = object()           # not None: None is a cached "product not found"
-TEMPORARY = {"timeout", "connection", "pool-exhausted", "loading"}
 
 
 class Busy(RuntimeError):
-    """Admission refused; the caller should shed work, not retry in a loop."""
+    """Admission refused; the caller returns its fallback, not a retry in a loop."""
 
 
 class CacheFault(RuntimeError):
-    """A cache access, configuration or command fault that needs repair."""
+    """A lookup failed in a way a retry will not fix: the caller returns an error."""
 
 
 @dataclass(frozen=True)
@@ -61,23 +63,53 @@ class Context:
 
 
 class Gate:
-    """Immediate admission on one event loop: no waiting line, no background work."""
+    """Admission on one event loop: limit running, at most places waiting, briefly."""
 
-    def __init__(self, limit, name):
-        if limit < 1:
-            raise ValueError("Admission limit must be positive")
-        self.limit, self.name, self.active = limit, name, 0
+    def __init__(self, limit, name, places=0, wait=0.0):
+        if limit < 1 or places < 0 or wait < 0:
+            raise ValueError("Admission limits must be positive")
+        self.limit, self.name, self.places, self.wait = limit, name, places, wait
+        self.active, self.waiting = 0, deque()
 
-    @contextmanager
-    def slot(self):
-        if self.active >= self.limit:
-            raise Busy(f"{self.name} capacity exhausted")
-        # No await between the check and the increment, on this one event loop.
-        self.active += 1
+    @asynccontextmanager
+    async def slot(self, deadline=None):
+        await self.admit(deadline)
         try:
             yield
         finally:
-            self.active -= 1
+            self.release()
+
+    async def admit(self, deadline):
+        # No await between a check and its update, on this one event loop.
+        if self.active < self.limit and not self.waiting:
+            self.active += 1
+            return
+        if len(self.waiting) >= self.places:
+            raise Busy(f"{self.name} capacity exhausted")
+        loop = asyncio.get_running_loop()
+        wait = self.wait if deadline is None else min(self.wait, deadline - loop.time())
+        turn = loop.create_future()
+        self.waiting.append(turn)
+        try:
+            async with asyncio.timeout(max(wait, 0)):
+                await turn                  # release() hands over a running slot
+        except BaseException as error:
+            if turn.done() and not turn.cancelled():
+                self.release()              # handed over just as the wait ended
+            else:
+                turn.cancel()
+                self.waiting.remove(turn)
+            if isinstance(error, TimeoutError):
+                raise Busy(f"{self.name} wait expired") from None
+            raise
+
+    def release(self):
+        while self.waiting:
+            turn = self.waiting.popleft()
+            if not turn.done():
+                turn.set_result(None)       # the slot passes to the next in line
+                return
+        self.active -= 1
 
 
 def product_valid(product, context):
@@ -131,8 +163,15 @@ def make_client(socket_path, pool_size=POOL_SIZE):
                  protocol=2, client_name="staycurrent-product-adapter")
 
 
+# A lookup that fails in one of these ways is a miss. Any other kind raises CacheFault.
+TEMPORARY = {"timeout", "connection", "pool-exhausted", "loading", "server-busy"}
+# Replies meaning "not now": a slow script, a replica cut off, a slot being moved.
+BUSY_REPLIES = {"BUSY", "MASTERDOWN", "TRYAGAIN"}
+
+
 def error_kind(error):
-    # Access errors and the pool's own error inherit ConnectionError: test them first.
+    # Access errors and the pool's own error inherit redis-py's ConnectionError:
+    # test them before it.
     if isinstance(error, (AuthenticationError, AuthorizationError, NoPermissionError)):
         return "access"
     if isinstance(error, MaxConnectionsError):
@@ -141,13 +180,15 @@ def error_kind(error):
         return "loading"
     if isinstance(error, (TimeoutError, RedisTimeoutError)):
         return "timeout"
-    if isinstance(error, ConnectionError):
+    if isinstance(error, RedisConnectionError):
         return "connection"
+    if error.status_code in BUSY_REPLIES:   # the first word of Redis's error reply
+        return "server-busy"
     if isinstance(error, ReadOnlyError):
         return "read-only"
     if isinstance(error, OutOfMemoryError):
         return "memory-rejected"
-    return "command"
+    return "command"   # WRONGTYPE, an unknown command, any reply not named above
 
 
 class ProductCache:
@@ -157,7 +198,8 @@ class ProductCache:
         if min(positive_ttl, negative_ttl) < 1:
             raise ValueError("TTLs must be positive integer seconds")
         self.redis, self.source = redis, source
-        self.requests, self.sources = Gate(request_limit, "request"), Gate(source_limit, "source")
+        self.requests = Gate(request_limit, "request")
+        self.sources = Gate(source_limit, "source", places=SOURCE_PLACES, wait=SOURCE_WAIT)
         self.positive_ttl, self.negative_ttl = positive_ttl, negative_ttl
         self.observe = observe or (lambda event: logging.getLogger(__name__).info("cache %s", event))
 
@@ -216,13 +258,13 @@ class ProductCache:
         deadline is absolute event-loop time. Pass the request's own deadline;
         without one, this call gets the shop's 150 ms budget from now.
         """
-        with self.requests.slot():
+        async with self.requests.slot():
             deadline = self.start(deadline)
             async with asyncio.timeout_at(deadline):
                 value = await self.lookup(context)
                 if value is not MISS:
                     return value
-                with self.sources.slot():
+                async with self.sources.slot(deadline):
                     self.event("source-read")
                     value = await self.source.read(context)
                 raw = encode(context, value)  # validate before returning or saving
@@ -233,20 +275,21 @@ class ProductCache:
 
     async def read_many(self, contexts, *, deadline=None):
         """One MGET for a page of cards; read only the misses, in one source call."""
-        with self.requests.slot():
+        async with self.requests.slot():
             deadline = self.start(deadline)
             async with asyncio.timeout_at(deadline):
                 try:
                     async with asyncio.timeout(COMMAND_TIMEOUT):
                         replies = await self.redis.mget([c.key for c in contexts])
                 except (RedisError, TimeoutError) as error:
-                    self.read_failed(error)
-                    replies = [None] * len(contexts)  # the whole batch is a miss
-                values = [self.decoded(raw, c) for raw, c in zip(replies, contexts)]
+                    self.read_failed(error)            # raises CacheFault unless temporary
+                    values = [MISS] * len(contexts)    # one error event, no per-card misses
+                else:
+                    values = [self.decoded(raw, c) for raw, c in zip(replies, contexts)]
                 missing = [i for i, value in enumerate(values) if value is MISS]
                 if not missing:
                     return values
-                with self.sources.slot():
+                async with self.sources.slot(deadline):
                     self.event("source-read", cards=len(missing))
                     found = await self.source.read_many([contexts[i] for i in missing])
                 fills = []
@@ -272,10 +315,10 @@ class ProductCache:
         """
         if type(price_pence) is not int or price_pence < 0:
             raise ValueError("Price must be non-negative integer pence")
-        with self.requests.slot():
+        async with self.requests.slot():
             deadline = self.start(deadline)
             async with asyncio.timeout_at(deadline):
-                with self.sources.slot():
+                async with self.sources.slot(deadline):
                     value = await self.source.commit_price(context, price_pence)
             confirmed = await self.optional_write(lambda: self.redis.delete(context.key),
                                                   deadline, "invalidate")

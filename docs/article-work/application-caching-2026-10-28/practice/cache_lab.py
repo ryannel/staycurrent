@@ -95,7 +95,9 @@ class OwnedRedis(AbstractContextManager):
     """Own the process, its directory and its only socket from start to cleanup."""
 
     def __init__(self, binary):
-        self.binary = str(Path(binary).resolve())
+        # An absolute path, with symlinks kept: Debian's redis-server is a link to
+        # redis-check-rdb, and the program chooses its role from the name it is run by.
+        self.binary = os.path.abspath(binary)
         self.directory = None
         self.process = None
         self.connection = None
