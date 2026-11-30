@@ -1,0 +1,58 @@
+# Application caching: rewrite with the November skills
+
+## Commission
+
+30 November 2026. The owner asked for the caching collection to be written with the
+updated editorial skills and published: "write the caching collection. just get this into
+prod so I can see it live." Publication to `main` is authorised.
+
+The collection has been live since 29 October. Handling cache misses was already
+rewritten with the November skills (`docs/article-work/cache-misses-munroe-2026-11-07/`)
+and is not rewritten again. This commission rewrites the other eight articles in place:
+the introduction (`index`), `cache-benefits`, `cache-keys`, `freshness`,
+`versioned-fills`, `cache-memory`, `redis` and `operating-caches`.
+
+Work happens on branch `claude/upbeat-bell-yg3kb9`. The rewrites replace the published
+sources in `src/articles/application-caching/`; they reach the live site only when this
+branch is pushed to `main` after review.
+
+## Plan
+
+- Tree and briefs: [application-caching-2026-10-28.yaml](../../coverage/application-caching-2026-10-28.yaml)
+- Dossier: [application-caching-2026-10-28-dossier.md](../../coverage/application-caching-2026-10-28-dossier.md)
+- Example record: [application-caching-2026-10-28-example.md](../../coverage/application-caching-2026-10-28-example.md)
+- Exit questions and visual coverage maps for the eight articles: `planning/<key>.md`,
+  with the questions copied into the tree.
+
+The tree, briefs and article boundaries are unchanged. The eight articles had no exit
+questions, so these are written first, as the plan skill requires.
+
+## Review inputs
+
+- `tools/extract-prose.mjs` extracts an article's prose from the built page with every
+  figure, caption, control and text alternative removed.
+- `tools/figures-only.mjs` writes `dist/review-figures/<slug>/` after a build: the title
+  and the figures with their visible captions and controls, without prose, contents, long
+  aria labels or "Figure as text" alternatives.
+
+## Stage of each article
+
+| Article | Stage |
+| --- | --- |
+| index | planning |
+| cache-benefits | planning |
+| cache-keys | planning |
+| freshness | planning |
+| versioned-fills | planning |
+| cache-memory | planning |
+| redis | planning |
+| operating-caches | planning |
+
+## Findings
+
+| Finding | Decision | Where fixed | Confirmed by |
+| --- | --- | --- | --- |
+
+## Limits on the evidence
+
+None recorded yet.
