@@ -56,7 +56,8 @@ question and must be labelled as invented in the article.
 9. **Write.** Write the decision record for the shared card cache in about eight lines:
    the uncached baseline it is compared with, acceptance conditions for a 5% canary, the
    behaviour it commits to when Redis is unavailable, the freshness promise it relies
-   on (by reference), and two observations that would overturn the choice later.
+   on (by reference), the shared store chosen and the property that decided it, and two
+   observations that would overturn the choice later.
 
 All nine are hard by the reference's definition (estimate, diagnose, choose and defend,
 predict, write). None asks for recall.
@@ -79,15 +80,22 @@ before citing.
    caches: about 5,300 fills a second (about 74%), over the 2,000 allowance, and about
    158,000 resident copies (about 7,900 per Server). P7 alone goes from one fill per 30 s
    to about 20. Each restart in a rolling deploy empties that Server's copies; separate
-   lifetimes let Servers disagree about a price. Local wins only with far fewer
-   instances, much heavier skew, a cheap source or a remote lookup that is itself a
-   bottleneck.
+   lifetimes let Servers disagree about a price. At 40 Servers the local design rises to
+   about 6,400 fills a second (about 68%) and 193,000 copies; the shared design is
+   unchanged. Local wins only with far fewer instances, much heavier skew, a cheap
+   source, a remote lookup that is itself a bottleneck, or key-affinity routing that
+   gives each Server its own share of keys (with its own hot-key and rebalancing
+   costs).
 3. No. Redis now sees a filtered population (the hot keys are absorbed locally): about
    44% local hits, about 89% conditional Redis hits, about 94% overall,
    `0.44 + 0.56 × 0.89`. Mean saving is about 0.44 × 0.4 ms ≈ 0.2 ms of a 150 ms budget;
    the real gain is about 9,000 fewer Redis operations a second. Costs: another memory
    budget per Server, and up to a second of extra staleness that a Redis delete does not
-   reach, without restarting the permitted data age (Freshness).
+   reach, without restarting the permitted data age (Freshness). Options for hearing
+   changes: keep the local lifetime short; purge by pub/sub (lost while a subscriber is
+   disconnected); or Redis server-assisted client-side caching (tracking), which costs
+   server memory per tracked key and requires flushing the local cache when the
+   invalidation connection drops. Freshness owns the mechanisms.
 4. 1 − 0.94²⁴ ≈ 77% of page views include at least one miss. Report the unit the user
    waits on (page or request) beside the per-lookup ratio, and say which is which.
 5. List ≈ 60 s of database time a second uncached; P7 ≈ 5 s; the 40,000th card ≈ 0.5 ms.
@@ -95,9 +103,12 @@ before citing.
    ratio flatters it. The list depends on every product's price and membership, so one
    update invalidates it (Freshness owns the mechanism). A source improvement helps every
    request, including misses, and is preferable when it brings the list near card cost.
-6. `redis-benchmark` measures one command with its own payload, connections and network,
-   not decoding, misses, fills or the response. A closed loop slows its own arrivals as
-   the system slows and a warmed cache hides the cold start. Replace with open-loop
+6. `redis-benchmark` measures one command with its own payload (3 bytes by default),
+   connections and network, not decoding, misses, fills or the response. Check that its
+   GETs hit at all: `-t get` creates no keys, and against an empty keyspace every GET is
+   a miss (`keyspace_hits` unchanged). A closed loop slows its own arrivals as the system
+   slows, so it records one sample for a stall that an open-loop schedule records
+   hundreds of times (coordinated omission); a warmed cache hides the cold start. Replace with open-loop
    arrivals at about 20,000 a second, Zipf-like keys over all 50,000 cards, real card
    payloads and variants, updates, production network placement; phases from empty,
    steady, shifted popular set and Redis unavailable; keep application latency
@@ -113,8 +124,11 @@ before citing.
    before removing or keeping the cache.
 9. A good answer names a numeric baseline, a latency target that includes the miss
    population, fills within the allowance, correct display prices through an update, a
-   stop condition, a bounded fallback rather than "read the database", and overturn
-   signals such as a falling useful-hit share, a cheaper source or a changed request mix.
+   stop condition, a bounded fallback rather than "read the database", a store chosen
+   for a property the design uses (for example Redis or Valkey replication, or
+   Memcached's simpler model, plus licence and the team's ability to operate it), and
+   overturn signals such as a falling useful-hit share, a cheaper source or a changed
+   request mix.
 
 ## Visual coverage
 
@@ -173,3 +187,27 @@ Gaps and cautions:
    article owns little of it beyond M5. Its own sources (Caffeine, the Redis benchmark
    documentation, AWS Builders' Library, layered-cache practice) still need primary-source
    checking by the writer.
+
+## Revisions after research
+
+30 November 2026, after the [dossier for this article](../dossier/cache-benefits.md).
+The research confirmed every computed expected answer: `model.py` gives 1,172 against
+5,256 fills; 44.4%, 89.5% and 94.1%; 77.3%; and a p99 of 32.4 ms. Four changes cover
+items an expert needs that had no question:
+
+- **Question 2** adds growth to 40 Servers. The fleet-size effect on local caches is
+  AWS's main argument (dossier BD5, BM2: about 6,400 fills a second). The expected
+  answer adds key-affinity routing as the other way local caches can win.
+- **Question 3** asks how local copies could hear of a change and what each option
+  misses. The dossier found Redis tracking and pub/sub purges as the standard options,
+  each with a documented loss case (BD6, BF5). The mechanism stays with Freshness.
+- **Question 6's expected answer** adds two observed traps: `redis-benchmark -t get`
+  against an empty keyspace measured only misses (BT1), and coordinated omission hid a
+  200 ms stall from closed-loop and send-timed clients (BF3).
+- **Question 9** adds the shared store and the property that decided it. The brief makes
+  the Redis, Valkey and Memcached choice this article's, and no question tested it
+  (BD8).
+
+Scope question 3 is answered by the dossier. The writer should still re-check BS11 and
+BS13, which were cited without re-reading their full text.
+
