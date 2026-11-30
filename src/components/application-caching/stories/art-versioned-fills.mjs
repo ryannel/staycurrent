@@ -16,12 +16,14 @@ const rule = (x1, x2, y) => `<path d="M${r1(x1)} ${r1(y)}H${r1(x2)}" stroke="var
 const chipWidth = (label, size) => Math.round(String(label).length * size * 0.56 + 18);
 
 // A value the reader should read rides on a chip. Absent values get a dashed outline.
-function chip(x, y, cell, size, opacity = 1) {
+// An unchanged value keeps readable muted text; only its outline fades.
+function chip(x, y, cell, size, faded = false) {
   const w = chipWidth(cell.label, size), h = size + 11;
   const dashed = cell.kind === 'absent';
   const colour = dashed ? '--color-text-secondary' : cell.colour;
-  return `<g${opacity < 1 ? ` opacity="${r1(opacity * 100) / 100}"` : ''}><rect x="${r1(x - w / 2)}" y="${r1(y - h / 2)}" width="${w}" height="${h}" rx="7" fill="var(--color-surface)" stroke="var(${colour})" stroke-width="1.8"${dashed ? ' stroke-dasharray="4 4"' : ''}/>`
-    + `<text x="${r1(x)}" y="${r1(y + size * 0.36)}" text-anchor="middle" fill="var(${dashed ? '--color-text-secondary' : '--color-text'})" style="font:${dashed ? 400 : 600} ${size}px var(--font-sans)">${esc(cell.label)}</text></g>`;
+  const ink = dashed || faded ? '--color-text-secondary' : '--color-text';
+  return `<g><rect x="${r1(x - w / 2)}" y="${r1(y - h / 2)}" width="${w}" height="${h}" rx="7" fill="var(--color-surface)" stroke="var(${colour})" stroke-width="${faded ? 1.2 : 1.8}"${faded ? ' stroke-opacity=".4"' : ''}${dashed ? ' stroke-dasharray="4 4"' : ''}/>`
+    + `<text x="${r1(x)}" y="${r1(y + size * 0.36)}" text-anchor="middle" fill="var(${ink})" style="font:${dashed || faded ? 400 : 600} ${size}px var(--font-sans)">${esc(cell.label)}</text></g>`;
 }
 function pulse(t, start, x, y, w, h, colour) {
   const p = phase(t, start, start + 0.05);
@@ -33,7 +35,9 @@ function pulse(t, start, x, y, w, h, colour) {
 function wrap(value, max) {
   const lines = [];
   let line = '';
-  for (const word of String(value).split(' ')) {
+  // Keep a reply with its arrow, so "→ 1" never wraps on its own.
+  const words = String(value).split(' ').reduce((all, word) => (all.length && all[all.length - 1] === '→' ? (all[all.length - 1] += ' ' + word) : all.push(word), all), []);
+  for (const word of words) {
     if (line && (line + ' ' + word).length > max) { lines.push(line); line = word; }
     else line = line ? line + ' ' + word : word;
   }
@@ -74,7 +78,7 @@ function table(t, small, columns, model) {
   const rows = resolve(columns, model.start, model.steps);
   const W = small ? 440 : 820;
   const opSize = small ? 17 : 18, chipSize = small ? 16 : 17, chipH = chipSize + 11;
-  const opChars = small ? 46 : 30, colLeft = small ? 0 : 330;
+  const opChars = small ? 46 : 32, colLeft = small ? 0 : 330;
   const colX = i => colLeft + (W - colLeft) / columns.length * (i + 0.5);
   let s = '';
   columns.forEach(([, head], i) => { s += text(colX(i), 22, head, { size: small ? 15 : 17, colour: '--color-text-secondary' }); });
@@ -92,7 +96,7 @@ function table(t, small, columns, model) {
       columns.forEach(([id], k) => {
         const cell = row.cells[id] ?? none;
         if (cell === none) { s += text(colX(k), chipY + 6, '—', { size: chipSize, colour: '--color-text-secondary', opacity: 0.5 }); return; }
-        s += chip(colX(k), chipY, cell, chipSize, row.changed[id] ? 1 : 0.38);
+        s += chip(colX(k), chipY, cell, chipSize, !row.changed[id]);
         if (row.changed[id] && cell.kind !== 'absent') s += pulse(t, at, colX(k), chipY, chipWidth(cell.label, chipSize), chipH, cell.colour);
       });
       s += '</g>';
@@ -271,36 +275,35 @@ const designs = [
   { name: 'Revision lookup', note: 'Checks every request: current when looked up', fills: 20.4, lookup: 20, extra: '' },
 ];
 function choose(t, small) {
-  const W = small ? 440 : 820, max = 46, left = 0, span = W - (small ? 10 : 60);
-  const x = v => left + v / max * span;
+  const W = small ? 440 : 820, max = 44, span = W - 4;
+  const x = v => v / max * span;
   let s = text(0, 24, small ? 'Database seconds each second' : 'Database seconds each second, at 20,000 card requests a second', { size: small ? 17 : 18, colour: '--color-text-secondary', anchor: 'start' });
-  let y = 64;
-  const top = y - 8;
+  let y = 66;
   const grow = ease(phase(t, 0.08, 0.55)), add = ease(phase(t, 0.6, 0.85));
+  const ax = x(34), segments = [];
   for (const d of designs) {
     s += text(0, y, d.name, { size: small ? 18 : 20, weight: 600, anchor: 'start' });
-    s += text(0, y + 24, d.note, { size: small ? 15 : 17, colour: '--color-text-secondary', anchor: 'start' });
-    const by = y + 50;
-    const fillEnd = x(d.fills * grow);
-    s += `<rect x="${left}" y="${by - 9}" width="${r1(Math.max(0, fillEnd - left))}" height="18" rx="4" fill="var(--gold)"/>`;
-    let end = fillEnd;
-    if (d.lookup) {
-      const w = x(d.lookup * add) - left;
-      if (w > 0.5) s += `<rect x="${r1(fillEnd + 2)}" y="${by - 9}" width="${r1(w)}" height="18" rx="4" fill="var(--gold)" opacity=".45"/>`;
-      end = fillEnd + 2 + Math.max(0, w);
-    }
     if (grow > 0.98) {
-      const total = d.fills + d.lookup * add;
-      const label = d.lookup && add > 0.98 ? `${Math.round(total)} s: fills + lookups` : `${Math.round(d.fills)} s: fills`;
-      s += text(d.lookup && add > 0.98 ? end - 6 : end + 8, by - 16, label, { size: small ? 15 : 17, anchor: d.lookup && add > 0.98 ? 'end' : 'start' });
-      if (d.extra) s += text(end + 8, by + 6, small ? '' : d.extra, { size: 15, colour: '--color-text-secondary', anchor: 'start' });
+      const done = !d.lookup || add > 0.98;
+      const value = d.lookup ? (done ? (small ? '40 s with lookups' : '40 s: 20 fills + 20 lookups') : '20 s') : '20 s of fills';
+      s += text(W, y, value, { size: small ? 17 : 19, weight: 600, anchor: 'end' });
     }
-    y += small ? 108 : 104;
+    s += text(0, y + 24, d.note, { size: small ? 15 : 17, colour: '--color-text-secondary', anchor: 'start' });
+    const by = y + 48;
+    const fillEnd = x(d.fills * grow);
+    if (fillEnd > 0.5) s += `<rect x="0" y="${by - 9}" width="${r1(fillEnd)}" height="18" rx="4" fill="var(--gold)"/>`;
+    if (d.lookup) {
+      const w = x(d.lookup * add);
+      if (w > 0.5) s += `<rect x="${r1(fillEnd + 2)}" y="${by - 9}" width="${r1(w)}" height="18" rx="4" fill="var(--gold)" opacity=".45"/>`;
+    }
+    segments.push(by);
+    if (d.extra && grow > 0.98) s += text(0, by + 32, d.extra, { size: small ? 15 : 16, colour: '--color-text-secondary', anchor: 'start' });
+    y += small ? 124 : 122;
   }
-  const ax = x(34);
-  s += `<path d="M${r1(ax)} ${top}V${r1(y - 40)}" stroke="var(--color-text)" stroke-width="1.6" stroke-dasharray="5 5"/>`;
-  s += text(ax, y - 14, 'Allowance: 34 s', { size: small ? 16 : 18, weight: 600 });
-  return svg(s, small, W, y + 4);
+  for (const by of segments) s += `<path d="M${r1(ax)} ${by - 16}V${by + 16}" stroke="var(--color-text)" stroke-width="1.8"/>`;
+  s += text(ax, y - 30, 'Allowance: 34 s', { size: small ? 16 : 18, weight: 600 });
+  s += `<path d="M${r1(ax)} ${y - 52}V${y - 44}" stroke="var(--color-text)" stroke-width="1.8"/>`;
+  return svg(s, small, W, y - 14);
 }
 
 const both = (draw, t, ...args) => draw(clamp(t), false, ...args) + draw(clamp(t), true, ...args);
