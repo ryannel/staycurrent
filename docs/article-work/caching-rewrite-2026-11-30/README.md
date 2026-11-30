@@ -95,14 +95,18 @@ questions, so these are written first, as the plan skill requires.
 
 | Article | Stage |
 | --- | --- |
-| index | repaired and confirmed; second figure repair running after the fresh visual check |
-| cache-benefits | repaired and confirmed; second figure repair running after the fresh visual check |
-| cache-keys | done: repaired, confirmed (`reviews/cache-keys-confirmation.md`), fresh visual check passed after one layout fix |
-| freshness | done: repaired, confirmed, fresh visual check passed after a Figure 2 labelling fix |
-| versioned-fills | repaired and confirmed; fresh visual check running |
-| cache-memory | repaired and confirmed; fresh visual check running |
-| redis | repaired and confirmed; Figure 2 repair running after the fresh visual check |
-| operating-caches | repaired and confirmed; fresh visual check running |
+| index | done: repaired, confirmed, fresh visual checks passed after two figure repairs; collection repair merged |
+| cache-benefits | done: repaired, confirmed, fresh visual checks passed after a second figure repair |
+| cache-keys | done: repaired, confirmed, fresh visual check passed; collection repair merged |
+| freshness | done: repaired, confirmed, fresh visual check passed; collection repair (race colours) merged |
+| versioned-fills | done: repaired, confirmed, fresh visual check passed; collection repair running |
+| cache-memory | done: repaired, confirmed (counters fixed after a rerun), fresh visual check passed |
+| redis | done: repaired, confirmed, Figure 2 repaired and rechecked; collection repair merged |
+| operating-caches | done: repaired, confirmed, fresh visual check passed; collection repair merged |
+
+The collection review ran once (`reviews/collection-practitioner.md`,
+`reviews/collection-reader-visual.md`); its decisions and assignments are in
+`reviews/collection-findings.md`.
 
 Each article's accepted findings are consolidated in `reviews/<key>-findings.md`, with
 the evidence in the four lens files beside it; each repairer records what it changed in
@@ -125,12 +129,20 @@ at once, so later assignments wait for a free slot.
 | Plan L1, L2, L5 | Accepted: PTTL 25,180 ms; duplicate timeout sentence removed from freshness 8; index 5 drops write-behind, operating 1 drops `CONFIG RESETSTAT` | Tree | Coordinator |
 | Plan L4: client-side caching ownership stated three ways | Accepted. The README decision governs; writers are told | Writer briefs | Writers |
 | Plan L6: redis-py pin | Accepted. A pin change rechecks the quoted defaults | Redis writer brief | Redis writer |
-| Article reviews (all eight): every Critical and Medium finding accepted | Accepted as consolidated in `reviews/<key>-findings.md` | Repairs running | Pending confirmation |
+| Article reviews (all eight): every Critical and Medium finding accepted | Accepted as consolidated in `reviews/<key>-findings.md` | Each article; `reviews/<key>-repairs*.md` | `reviews/<key>-confirmation.md` and the fresh visual checks (`*-visual-v2*`, `*-visual-v3*`) |
 | Freshness repair: monotonic reads not drawn (finding 13) | Accepted as a gap: a two-request ordering rule, taught in prose; Figure 2 carries the age-enforcement lesson | `freshness.astro` | `reviews/freshness-confirmation.md` |
 | Operating confirmation, Low: the ACL block ran `ACL SAVE` before `default off`, so a restart would re-enable `default` | Accepted; reordered by the coordinator (save last) | `operating-caches.astro` | Collection review |
-| Writer note: the downloadable `cache_lab.py` (shared by Caching with Redis and Versioned cache fills) fails where `redis-server` is a symlink, as on Debian | Accepted as Low; repaired with the article repairs | Pending | Pending |
+| Writer note: the downloadable `cache_lab.py` (shared by Caching with Redis and Versioned cache fills) fails where `redis-server` is a symlink, as on Debian | Accepted as Low; repaired with the article repairs | `practice/cache_lab.py` | Redis confirmation |
 | Plan L7: the introduction carries many figures | Accepted. Merge the planned extra burst figure into Figure 5 | Index writer brief | Visual review |
+
+| Collection P C1 (Critical): the Redis adapter overwrote entries Cache keys says to leave in place | Accepted. Rejected entries stay in place; adapter, downloads and scenarios rerun | `redis.astro`, `practice/` | Collection confirmation |
+| Collection P M1–M7, RV M1–M4 | Accepted as recorded in `reviews/collection-findings.md`; deep-dive recaps of the introduction accepted as a gap | index, redis, operating-caches, cache-keys, versioned-fills, freshness | Collection confirmation |
 
 ## Limits on the evidence
 
-None recorded yet.
+- Production magnitudes are invented teaching facts (example record), not measurements.
+- Redis scenarios were run on Redis 7.0.15 with redis-py 8.2.0, the versions on this host;
+  the article says so.
+- Teach-back and reader reviews are by model agents, not human readers. The site check
+  covers structure, links and theme-safe CSS, not teaching quality.
+- The prose extractor renders superscripts with a caret (`2^31`); reviewers saw that form.
