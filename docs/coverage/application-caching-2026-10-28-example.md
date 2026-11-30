@@ -95,12 +95,17 @@ all three keys (six total misses); the shared cache learns them once (three).
 No updates, expiry, eviction or concurrent same-key cold fills occur in this
 placement scenario. After warming, all subsequent requests hit in both layouts.
 
-Figure 6 shows one illustrative 8 KiB cache filling from empty. P7 (5 KiB), P8
-(1 KiB) and P9 (2 KiB) arrive in that order, with no intervening reads. P10 then
-arrives needing 3 KiB. The illustrated least-recently-used policy removes P7,
-freeing 5 KiB, and saves P10: 6 KiB used and 2 KiB free. P7 is chosen for recency,
-not size. Widths represent invented total entry costs, including keys and
-bookkeeping, not allocator layout. No expiry occurs. This is a generic policy
+Figure 6 shows one illustrative 8 KiB cache filling from empty. P7 (2 KiB), P8
+(1 KiB), P9 (2 KiB) and P10 (2 KiB) arrive in that order and are each requested often:
+7 KiB used, 1 KiB free. Then a 5 KiB answer that will be requested only once arrives (an
+invented price-history export), and the cache saves every result. The illustrated
+least-recently-used policy removes P7, P8 and P9, freeing 5 KiB more, and saves the
+export: P10 and the export use 7 KiB, with 1 KiB free. The next requests for P7, P8 and
+P9 miss and read the source; the export is never requested again. An admission rule
+that refuses large one-off results would have kept all four cards. A limit of five
+entries would have admitted the export without noticing it needed 12 KiB. Widths
+represent invented total entry costs, including keys and bookkeeping, not allocator
+layout. No expiry occurs. This is a generic policy
 illustration, not an execution trace of Redis’s approximate LRU implementation.
 The reader-facing names in this figure are mug (P7), spoon (P8), bowl (P9) and
 plate (P10). Use those names when a product needs identifying; let the drawing
@@ -142,7 +147,10 @@ choices. This section describes the production fleet they were distinguished fro
   round trip has a median of about 0.4 ms. With the 30-second insertion TTL and no
   early refresh, the steady hit ratio is near 94%, about 1,200 card fills a second.
 - **Card fill.** Three source queries plus assembly, with a median of 20 ms and a p99
-  of about 60 ms at normal load.
+  of about 60 ms at normal load. Of the median, about 17 ms is database time for the
+  three queries and about 3 ms is assembly on the `Server`. The source allowance counts
+  whole fills. A single-row revision lookup, where a design needs one, costs about 1 ms
+  of database time. (Added 30 November 2026 so every article uses one breakdown.)
 - **Source allowance.** In an invented load test, the PostgreSQL primary sustained
   about 2,500 card fills a second before checkout missed its latency objective. The
   card-fill allowance is 2,000 a second across the fleet. Demand fills, refreshes,

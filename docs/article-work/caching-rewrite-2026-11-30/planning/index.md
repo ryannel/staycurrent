@@ -211,3 +211,12 @@ about half of that; the gaps are below.
 - Fig A, B and C use the record's production scale (20,000 a second, 0.4 ms, 94%,
   2,000-a-second allowance, 20 ms fill). The current article's 1 ms lookup and 1,000
   requests a second should go, unless the coordinator keeps the small slice (see below).
+
+## Coordinator revisions after the plan review (30 November)
+
+The plan review (`reviews/plan-practitioner.md`) changed these questions. The tree
+(`docs/coverage/application-caching-2026-10-28.yaml`) holds the full final wording; where this file's
+answers or sketches disagree with it, the tree wins.
+
+- Question 5: now ends or reads “A colleague proposes write-through instead (put the GBP 22.00 card after the commit), quoting vendor guidance that write-through data is never stale. What does that change, and what does it not?”
+- Question 7: now ends or reads “In the 8 KiB illustration, the cache holds P7 (2 KiB), P8 (1 KiB), P9 (2 KiB) and P10 (2 KiB), each requested often, with 1 KiB free and no expiry. A 5 KiB answer that will be requested once (an invented price-history export) arrives, and the cache saves every result. Under least-recently-used eviction, what leaves, what happens to the next requests for those products, and why is this not expiry? What would an admission rule change, and what would a limit of five entries have hidden?”

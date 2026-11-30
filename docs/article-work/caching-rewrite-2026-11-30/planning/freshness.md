@@ -195,3 +195,13 @@ needs a replica variant too.
 3. Question 7 introduces an invented 300 cached list variants and 2 price changes a
    second. If other articles need a catalogue change rate, it may belong in the example
    record instead.
+
+## Coordinator revisions after the plan review (30 November)
+
+The plan review (`reviews/plan-practitioner.md`) changed these questions. The tree
+(`docs/coverage/application-caching-2026-10-28.yaml`) holds the full final wording; where this file's
+answers or sketches disagree with it, the tree wins.
+
+- Question 7: now ends or reads “(a card fill spends about 17 ms of database time, so the allowance is about 34 database-seconds a second)”
+- Question 8: its last sentence (a source timeout cached as `not-found`) is removed; Cache keys owns that prediction.
+- Question 9: now ends or reads “At 20,000 card requests a second and a 94% hit ratio with 20 ms fills (about 17 ms of database time each), compare”

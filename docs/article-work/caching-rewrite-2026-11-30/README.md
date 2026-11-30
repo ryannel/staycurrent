@@ -91,19 +91,27 @@ questions, so these are written first, as the plan skill requires.
 
 | Article | Stage |
 | --- | --- |
-| index | plan ready; awaiting plan review |
-| cache-benefits | plan ready; awaiting plan review |
-| cache-keys | plan ready; awaiting plan review |
-| freshness | plan ready; awaiting plan review |
-| versioned-fills | plan ready; awaiting plan review |
-| cache-memory | plan ready; awaiting plan review |
-| redis | plan ready; awaiting plan review |
-| operating-caches | plan ready; awaiting plan review |
+| index | plan reviewed; writing |
+| cache-benefits | plan reviewed; writing |
+| cache-keys | plan reviewed; writing |
+| freshness | plan reviewed; writing |
+| versioned-fills | plan reviewed; writing |
+| cache-memory | plan reviewed; writing |
+| redis | plan reviewed; writing |
+| operating-caches | plan reviewed; writing |
 
 ## Findings
 
 | Finding | Decision | Where fixed | Confirmed by |
 | --- | --- | --- | --- |
+| Plan C1: the 20 ms fill is both database time and mostly assembly | Accepted. One breakdown: about 17 ms database time, 3 ms assembly, counted as a whole fill; revision lookup about 1 ms everywhere | Example record; tree questions cache-benefits 8, freshness 7 and 9, versioned-fills 9, cache-memory 5 | Coordinator, against the record |
+| Plan M1: four articles lack intended answers | Accepted. A fresh agent writes them before teach-back marking | `planning/` for cache-keys, freshness, versioned-fills, operating-caches | Pending |
+| Plan M2: Operating question 8 teaches Cluster key design | Accepted. Keep the need-for-Cluster and hot-key judgement; drop hash-tag writing | Tree, operating-caches 8 | Coordinator |
+| Plan M3: the introduction's memory figure contradicts its brief | Accepted. A large one-off answer now displaces several useful cards | Example record (Figure 6); tree, index 7 | Coordinator; the visual review checks the figure |
+| Plan L1, L2, L5 | Accepted: PTTL 25,180 ms; duplicate timeout sentence removed from freshness 8; index 5 drops write-behind, operating 1 drops `CONFIG RESETSTAT` | Tree | Coordinator |
+| Plan L4: client-side caching ownership stated three ways | Accepted. The README decision governs; writers are told | Writer briefs | Writers |
+| Plan L6: redis-py pin | Accepted. A pin change rechecks the quoted defaults | Redis writer brief | Redis writer |
+| Plan L7: the introduction carries many figures | Accepted. Merge the planned extra burst figure into Figure 5 | Index writer brief | Visual review |
 
 ## Limits on the evidence
 

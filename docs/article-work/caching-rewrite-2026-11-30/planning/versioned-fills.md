@@ -156,3 +156,12 @@ The other questions stand: the dossier's observed runs (token, failover, snapsho
 counter reset, metadata loss) and computed magnitudes (VM2, VM3) support Q1, Q4–Q7, Q9
 and Q10 as written. The visual map needs no change for Q3's addition (prose); Q8's
 `WATCH` case can be a further `Figure 1` schedule or prose, at the writer's choice.
+
+## Coordinator revisions after the plan review (30 November)
+
+The plan review (`reviews/plan-practitioner.md`) changed these questions. The tree
+(`docs/coverage/application-caching-2026-10-28.yaml`) holds the full final wording; where this file's
+answers or sketches disagree with it, the tree wins.
+
+- Question 1: now ends or reads “returns about 25,180 ms”
+- Question 9: now ends or reads “Assume, as Freshness and invalidation does, that a single-row revision lookup costs about 1 ms of database time, against about 17 ms for a card fill.”

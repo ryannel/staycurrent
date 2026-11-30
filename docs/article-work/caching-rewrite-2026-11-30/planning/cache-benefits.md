@@ -211,3 +211,11 @@ items an expert needs that had no question:
 Scope question 3 is answered by the dossier. The writer should still re-check BS11 and
 BS13, which were cited without re-reading their full text.
 
+
+## Coordinator revisions after the plan review (30 November)
+
+The plan review (`reviews/plan-practitioner.md`) changed these questions. The tree
+(`docs/coverage/application-caching-2026-10-28.yaml`) holds the full final wording; where this file's
+answers or sketches disagree with it, the tree wins.
+
+- Question 8: now ends or reads “An uncached P7 trace shows three queries using about 17 ms of database time, with their pages already in PostgreSQL's buffer cache, and about 3 ms of card assembly on the Server. What would caching the product rows remove, and what would caching the assembled card remove? Does the buffer-cache hit make an application cache pointless? If a query fix later cuts the database time to 2 ms, what case for the card cache remains, and what would you measure before keeping it?”

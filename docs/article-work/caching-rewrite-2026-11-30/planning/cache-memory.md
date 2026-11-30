@@ -230,3 +230,11 @@ sizes inside Figure 4 instead.
   Confirm adoption and add both values to the record.
 - The current article cites a native lab on "Redis 8.10.3"; the writer should verify that
   version against the Caching with Redis lab record.
+
+## Coordinator revisions after the plan review (30 November)
+
+The plan review (`reviews/plan-practitioner.md`) changed these questions. The tree
+(`docs/coverage/application-caching-2026-10-28.yaml`) holds the full final wording; where this file's
+answers or sketches disagree with it, the tree wins.
+
+- Question 5: now ends or reads “P7's card is charged about 1.15 KiB, costs about 17 ms of database time and”

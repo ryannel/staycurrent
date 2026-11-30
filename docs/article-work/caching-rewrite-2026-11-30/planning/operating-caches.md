@@ -179,3 +179,12 @@ article scope and the other questions are unchanged.
   `AUTH` fails can fall back to full rights (observed with `redis-cli`, OF11). The
   handshake commands depend on the server version: `CLIENT SETINFO` is 7.2+ (OT10).
 
+
+## Coordinator revisions after the plan review (30 November)
+
+The plan review (`reviews/plan-practitioner.md`) changed these questions. The tree
+(`docs/coverage/application-caching-2026-10-28.yaml`) holds the full final wording; where this file's
+answers or sketches disagree with it, the tree wins.
+
+- Question 1: now ends or reads “How would the same fields differ if the endpoint had failed over to the replica?”
+- Question 8: now ends or reads “Why does sharding not divide the work of one hot key, and what would you do if one key really were too hot for one instance?”
