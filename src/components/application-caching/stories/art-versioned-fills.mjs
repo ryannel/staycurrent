@@ -42,6 +42,13 @@ function wrap(value, max) {
     else line = line ? line + ' ' + word : word;
   }
   if (line) lines.push(line);
+  // Never leave a short fragment, such as "→ 1" or "r2", alone on the last line.
+  while (lines.length > 1 && lines[lines.length - 1].length < 8) {
+    const previous = lines[lines.length - 2].split(' ');
+    if (previous.length < 2) break;
+    lines[lines.length - 1] = previous.pop() + ' ' + lines[lines.length - 1];
+    lines[lines.length - 2] = previous.join(' ');
+  }
   return lines;
 }
 const svg = (body, small, width, height) => `<svg class="story-${small ? 'portrait' : 'landscape'}" viewBox="0 0 ${width} ${r1(height)}" aria-hidden="true">${body}</svg>`;
@@ -59,9 +66,21 @@ const holdsA = { label: '£20 r1', colour: '--coral' };
 const holdsB1 = { label: '£20 r1', colour: '--blue' };
 const holdsB2 = { label: '£22 r2', colour: '--blue' };
 const heard = n => ({ label: `r${n}`, colour: '--purple' });
+const noneYet = { label: 'none yet', kind: 'absent' };
+const miss = { label: 'miss', kind: 'absent' };
+const fromDb2 = { label: '£22 r2', colour: '--gold' };
+// Outcome cells for the comparison: teal keeps the old price out, coral serves it,
+// amber is work on the database, grey is what the design asks of the system.
+const good = label => ({ label, colour: '--teal' });
+const stale = label => ({ label, colour: '--coral' });
+const dbWork = label => ({ label, colour: '--gold' });
+const asks = label => ({ label, colour: '--color-text-secondary' });
 
 const cardColumns = [['db', 'Database'], ['key', 'P7 key'], ['a', 'Server A'], ['b', 'Server B']];
-const metaColumns = [['db', 'Database'], ['meta', 'Newest heard'], ['key', 'P7 key'], ['a', 'Server A']];
+const metaColumns = [['db', 'Database'], ['key', 'P7 key'], ['meta', 'Newest heard', 'Newest'], ['a', 'Server A']];
+const rebuildColumns = [['db', 'Database'], ['key', 'P7 key'], ['meta', 'Newest heard', 'Newest'], ['a', 'Server A'], ['b', 'Server B']];
+const callerColumns = [['db', 'Database'], ['key', 'P7 key'], ['a', 'Server A'], ['browser', 'Browser'], ['merchant', 'Merchant']];
+const designColumns = [['max', 'Remembered max', 'Remembered'], ['token', 'Fill token', 'Token'], ['lookup', 'Revision lookup', 'Lookup']];
 
 // Fill in carried-over values, and mark which cells changed at each step.
 function resolve(columns, start, steps) {
@@ -78,10 +97,12 @@ function table(t, small, columns, model) {
   const rows = resolve(columns, model.start, model.steps);
   const W = small ? 440 : 820;
   const opSize = small ? 17 : 18, chipSize = small ? 16 : 17, chipH = chipSize + 11;
-  const opChars = small ? 46 : 32, colLeft = small ? 0 : 330;
+  // Five columns on desktop need a narrower operation column.
+  const wide = !small && columns.length > 4;
+  const opChars = small ? 46 : wide ? 29 : 32, colLeft = small ? 0 : wide ? 290 : 330;
   const colX = i => colLeft + (W - colLeft) / columns.length * (i + 0.5);
   let s = '';
-  columns.forEach(([, head], i) => { s += text(colX(i), 22, head, { size: small ? 15 : 17, colour: '--color-text-secondary' }); });
+  columns.forEach(([, head, short], i) => { s += text(colX(i), 22, small && short ? short : head, { size: small ? 15 : wide ? 16 : 17, colour: '--color-text-secondary' }); });
   if (!small) s += text(0, 22, 'Operation', { size: 17, colour: '--color-text-secondary', anchor: 'start' });
   let y = 42;
   const n = rows.length;
@@ -126,37 +147,74 @@ const schedules = {
     outcome: ['£20 is cached until 12:00:30.180, while the database says £22.'],
   },
   retained: {
-    start: { db: db1, meta: heard(1), key: absent, a: none },
+    start: { db: db1, key: absent, meta: noneYet, a: none },
     steps: [
       { op: 'A misses and reads £20, revision 1', set: { a: holdsA } },
       { op: 'Revision 2 commits: £22', set: { db: db2 } },
-      { op: 'Invalidation for r2: keep the larger', set: { meta: heard(2) } },
-      { op: 'Late invalidation for r1: still r2', set: {} },
+      { op: 'Invalidation for r2 creates the number', set: { meta: heard(2) } },
+      { op: 'Late invalidation for r1: keep the larger', set: {} },
       { op: 'A publishes r1: 1 < 2, refused → 0', set: {} },
     ],
     outcome: ['Refused. Nothing older than revision 2 can be saved.'],
   },
   zero: {
-    start: { db: db1, meta: heard(1), key: absent, a: none },
+    start: { db: db1, key: absent, meta: noneYet, a: none },
     steps: [
       { op: 'A misses and reads £20, revision 1', set: { a: holdsA } },
       { op: 'Revision 2 commits: £22', set: { db: db2 } },
-      { op: 'Invalidation for r2: keep the larger', set: { meta: heard(2) } },
+      { op: 'Invalidation for r2 creates the number', set: { meta: heard(2) } },
       { op: 'The revision key expires', set: { meta: missing } },
-      { op: 'A publishes r1: missing read as 0, accepted → 1', set: { key: card1 } },
+      { op: 'A publishes r1: missing read as nothing heard → 1', set: { key: card1 } },
     ],
     outcome: ['Accepted. £20 is cached for 30 seconds.'],
   },
   unknown: {
-    start: { db: db1, meta: heard(1), key: absent, a: none },
+    start: { db: db1, key: absent, meta: noneYet, a: none },
     steps: [
       { op: 'A misses and reads £20, revision 1', set: { a: holdsA } },
       { op: 'Revision 2 commits: £22', set: { db: db2 } },
-      { op: 'Invalidation for r2: keep the larger', set: { meta: heard(2) } },
+      { op: 'Invalidation for r2 creates the number', set: { meta: heard(2) } },
       { op: 'The revision key expires', set: { meta: missing } },
-      { op: 'A publishes r1: missing means unknown, refused → −1', set: {} },
+      { op: 'A publishes r1: missing read as unknown → −1', set: {} },
     ],
-    outcome: ['Refused, and so is every fill for P7 until the knowledge is rebuilt.'],
+    outcome: ['Refused. But so is every fill for a product that has no number yet.'],
+  },
+  // Figure 3: after an empty restart.
+  blocked: {
+    start: { db: db1, key: absent, meta: noneYet, a: none, b: none },
+    steps: [
+      { op: 'A misses and reads £20, revision 1', set: { a: holdsA } },
+      { op: 'Revision 2 commits; its invalidation records r2', set: { db: db2, meta: heard(2) } },
+      { op: 'Redis restarts empty', set: { meta: missing } },
+      { op: 'A publishes r1: missing, so unknown → −1', set: {} },
+      { op: 'B misses and reads £22, revision 2', set: { b: holdsB2 } },
+      { op: 'B publishes r2: missing, so unknown → −1', set: {} },
+    ],
+    outcome: ['Safe, but nothing can be saved: P7 stays a miss until its number is rebuilt.'],
+  },
+  rebuild: {
+    start: { db: db1, key: absent, meta: missing, a: none, b: none },
+    steps: [
+      { op: 'After the restart, B reads revision 1 to rebuild', set: { b: holdsB1 } },
+      { op: 'A misses and reads £20, revision 1', set: { a: holdsA } },
+      { op: 'Revision 2 commits: £22', set: { db: db2 } },
+      { op: 'Invalidation finds no number, so drops r2', set: {} },
+      { op: 'B writes the rebuilt number: r1', set: { meta: heard(1) } },
+      { op: 'A publishes r1: 1 is not below 1 → 1', set: { key: card1 } },
+    ],
+    outcome: ['£20 is cached for 30 seconds. The invalidation fell between the rebuild’s read and its write.'],
+  },
+  runid: {
+    start: { db: db1, key: absent, meta: noneYet, a: none, b: none },
+    steps: [
+      { op: 'A notes run_id X, reads £20, revision 1', set: { a: holdsA } },
+      { op: 'Revision 2 commits; its invalidation records r2', set: { db: db2, meta: heard(2) } },
+      { op: 'Redis restarts empty: run_id is now Y', set: { meta: missing } },
+      { op: 'A publishes r1: noted X, now Y → −1', set: {} },
+      { op: 'B notes Y, reads £22, revision 2', set: { b: holdsB2 } },
+      { op: 'B publishes r2: still Y, nothing heard → 1', set: { key: card2 } },
+    ],
+    outcome: ['Only the read from before the restart is refused. B’s card is saved, so P7 refills like any cold cache.'],
   },
   token: {
     start: { db: db1, key: absent, a: none, b: none },
@@ -169,6 +227,15 @@ const schedules = {
       { op: 'A: publish with token A → 0', set: {} },
     ],
     outcome: ['Refused. The delete took A’s permission with it.'],
+  },
+  readback: {
+    start: { db: db1, key: absent, a: none, b: none },
+    steps: [
+      { op: 'Test: A misses and reads £20, revision 1', set: { a: holdsA } },
+      { op: 'A: plain SET P7 key £20 … EX 30 → OK', set: { key: card1 } },
+      { op: 'Test: GET P7 key → £20, revision 1: pass', set: {} },
+    ],
+    outcome: ['Passes with no check at all: nothing happened between the read and the write.'],
   },
   split: {
     start: { db: db1, key: absent, a: none, b: none },
@@ -243,68 +310,68 @@ const schedules = {
     ],
     outcome: ['Accepted. The promoted copy never heard the delete.'],
   },
-  delayed: {
+  checked: {
     start: { db: db1, key: absent, a: none, b: none },
+    steps: [
+      { op: 'A reserves loading:A@X on primary X; the replica copies it', set: { key: loading('A') } },
+      { op: 'A reads £20, revision 1', set: { a: holdsA } },
+      { op: 'Revision 2 commits: £22', set: { db: db2 } },
+      { op: 'Primary: DEL → 1; the replica never gets it', set: { key: absent } },
+      { op: 'Failover: replica Y becomes primary', set: { key: loading('A') } },
+      { op: 'A: publish with token A on Y → 0', set: {} },
+    ],
+    outcome: ['Refused. The copied record names node X, and this is node Y.'],
+  },
+  delayed: {
+    start: { db: db1, key: absent, a: none, browser: none, merchant: none },
     steps: [
       { op: 'A: reserve loading:A → OK; reads £20', set: { key: loading('A'), a: holdsA } },
       { op: 'Revision 2 commits; delivery is 2 s behind', set: { db: db2 } },
-      { op: 'A: publish with token A → 1', set: { key: card1 } },
-      { op: 'About 2 s later: DEL → 1', set: { key: absent } },
-      { op: 'B: reserve, read £22, publish → 1', set: { key: card2, b: holdsB2 } },
-      { op: 'The same DEL delivered again → 1', set: { key: absent } },
+      { op: 'A: publish with token A → 1', set: { key: card1, browser: card1, merchant: fromDb2 } },
+      { op: 'About 2 s later: DEL → 1', set: { key: absent, browser: miss } },
+      { op: 'B: reserve, read £22, publish → 1', set: { key: card2, browser: card2, merchant: card2 } },
+      { op: 'The same DEL delivered again → 1', set: { key: absent, browser: miss, merchant: fromDb2 } },
     ],
-    outcome: ['£20 is served for about 2 seconds. The repeat costs one more fill.'],
+    outcome: ['Browsers get £20 for about 2 s; the merchant gets £22 throughout. The repeat costs one more fill.'],
+  },
+  replicaLate: {
+    start: { db: db1, key: absent, a: none, browser: none, merchant: none },
+    steps: [
+      { op: 'Revision 2 commits; delivery is 2 s behind', set: { db: db2 } },
+      { op: 'A: reserve; reads a replica still at £20, r1', set: { key: loading('A'), a: holdsA } },
+      { op: 'A: publish with token A → 1', set: { key: card1, browser: card1, merchant: fromDb2 } },
+      { op: 'About 2 s later: DEL → 1', set: { key: absent, browser: miss } },
+      { op: 'B: reserve; the replica is still at r1; publish → 1', set: { key: card1, browser: card1 } },
+      { op: 'The same DEL delivered again → 1', set: { key: absent, browser: miss } },
+    ],
+    outcome: ['B read the lagging replica too, so the repeat removed an old card, not a good one.'],
   },
   replica: {
-    start: { db: db1, key: absent, a: none, b: none },
+    start: { db: db1, key: absent, a: none, browser: none, merchant: none },
     steps: [
       { op: 'Revision 2 commits on the primary', set: { db: db2 } },
       { op: 'Worker: DEL P7 key → 0', set: {} },
       { op: 'A: reserve loading:A → OK', set: { key: loading('A') } },
       { op: 'A reads a replica still at £20, revision 1', set: { a: holdsA } },
-      { op: 'A: publish with token A → 1', set: { key: card1 } },
+      { op: 'A: publish with token A → 1', set: { key: card1, browser: card1, merchant: fromDb2 } },
     ],
-    outcome: ['Accepted, and no delete is coming: £20 stays for 30 seconds.'],
+    outcome: ['No delete is coming: browsers get £20 for 30 s plus the replica’s lag. The merchant gets £22.'],
+  },
+  // Figure 7: one situation per row, one design per column.
+  designs: {
+    start: { max: none, token: none, lookup: none },
+    steps: [
+      { op: 'Old fill lands after a processed delete', set: { max: good('refused'), token: good('refused'), lookup: good('never read') } },
+      { op: 'The delete arrives 2 s late', set: { max: stale('£20 for 2 s'), token: stale('£20 for 2 s'), lookup: good('£22 at once') } },
+      { op: 'Someone runs FLUSHALL', set: { max: stale('£20 for 30 s'), token: good('refused'), lookup: good('unaffected') } },
+      { op: 'Failover loses a delete', set: { max: asks('run_id check'), token: asks('run_id check'), lookup: good('unaffected') } },
+      { op: 'Writers must supply', set: { max: asks('commit order'), token: asks('nothing'), lookup: asks('card revision') } },
+      { op: 'Added work each second', set: { max: asks('1 write/edit'), token: asks('1,200 Redis'), lookup: dbWork('20,000 primary') } },
+      { op: 'Each hit waits for', set: { max: asks('Redis'), token: asks('Redis'), lookup: dbWork('the primary') } },
+    ],
+    outcome: ['Both publish-time designs are cheap; they differ in what they ask of writers and operators.'],
   },
 };
-
-// Database time per second for the card path at the record's production scale.
-const designs = [
-  { name: 'Fill token', note: 'Checks at publish: no save after a processed delete', fills: 20.4, lookup: 0, extra: 'adds a cache command per miss' },
-  { name: 'Remembered maximum', note: 'Checks at publish: nothing older than the newest heard', fills: 20.4, lookup: 0, extra: 'adds a revision write per change' },
-  { name: 'Revision lookup', note: 'Checks every request: current when looked up', fills: 20.4, lookup: 20, extra: '' },
-];
-function choose(t, small) {
-  const W = small ? 440 : 820, max = 44, span = W - 4;
-  const x = v => v / max * span;
-  let s = text(0, 24, small ? 'Database seconds each second' : 'Database seconds each second, at 20,000 card requests a second', { size: small ? 17 : 18, colour: '--color-text-secondary', anchor: 'start' });
-  let y = 66;
-  const grow = ease(phase(t, 0.08, 0.55)), add = ease(phase(t, 0.6, 0.85));
-  const ax = x(34), segments = [];
-  for (const d of designs) {
-    s += text(0, y, d.name, { size: small ? 18 : 20, weight: 600, anchor: 'start' });
-    if (grow > 0.98) {
-      const done = !d.lookup || add > 0.98;
-      const value = d.lookup ? (done ? (small ? '40 s with lookups' : '40 s: 20 fills + 20 lookups') : '20 s') : '20 s of fills';
-      s += text(W, y, value, { size: small ? 17 : 19, weight: 600, anchor: 'end' });
-    }
-    s += text(0, y + 24, d.note, { size: small ? 15 : 17, colour: '--color-text-secondary', anchor: 'start' });
-    const by = y + 48;
-    const fillEnd = x(d.fills * grow);
-    if (fillEnd > 0.5) s += `<rect x="0" y="${by - 9}" width="${r1(fillEnd)}" height="18" rx="4" fill="var(--gold)"/>`;
-    if (d.lookup) {
-      const w = x(d.lookup * add);
-      if (w > 0.5) s += `<rect x="${r1(fillEnd + 2)}" y="${by - 9}" width="${r1(w)}" height="18" rx="4" fill="var(--gold)" opacity=".45"/>`;
-    }
-    segments.push(by);
-    if (d.extra && grow > 0.98) s += text(0, by + 32, d.extra, { size: small ? 15 : 16, colour: '--color-text-secondary', anchor: 'start' });
-    y += small ? 124 : 122;
-  }
-  for (const by of segments) s += `<path d="M${r1(ax)} ${by - 16}V${by + 16}" stroke="var(--color-text)" stroke-width="1.8"/>`;
-  s += text(ax, y - 30, 'Allowance: 34 s', { size: small ? 16 : 18, weight: 600 });
-  s += `<path d="M${r1(ax)} ${y - 52}V${y - 44}" stroke="var(--color-text)" stroke-width="1.8"/>`;
-  return svg(s, small, W, y - 14);
-}
 
 const both = (draw, t, ...args) => draw(clamp(t), false, ...args) + draw(clamp(t), true, ...args);
 const tableScene = (columns, defaultVariant) => (t, v) => both(table, t, columns, schedules[v ?? defaultVariant]);
@@ -315,7 +382,7 @@ export const scenes = {
     duration: 11000,
     defaultVariant: 'late',
     alt: 'A table of five operations on P7’s key. At .050 Server A misses and reads £20, revision 1. At .100 Server B saves a £20 card. At .120 revision 2, £22, commits. At .140 the worker deletes the key and Redis replies 1. At .180 A sets its £20 card with a 30-second expiry. The cache holds £20 until 12:00:30.180 while the database holds £22.',
-    caption: 'Each row is one operation, with what the database, P7’s cache key and each server hold afterwards; faded values are unchanged. Times are milliseconds after 12:00:00, invented for the example.',
+    caption: 'P7 is the blue mug, and its cached product card lives in one Redis key. Each row is one operation, with what the database, that key and each server hold afterwards; faded values are unchanged. DEL replies with the number of keys it removed, and EX 30 sets a 30-second expiry. Times are milliseconds after 12:00:00.',
     render: tableScene(cardColumns, 'late'),
   },
   knowledge: {
@@ -323,60 +390,80 @@ export const scenes = {
     duration: 11000,
     defaultVariant: 'retained',
     actions: [{ value: 'retained', label: 'Kept' }, { value: 'zero', label: 'Lost, read as 0' }, { value: 'unknown', label: 'Lost, read as unknown' }],
-    alt: 'A separate key remembers the newest revision heard for P7. An invalidation raises it to 2; a late invalidation for 1 leaves it at 2. Server A’s delayed revision 1 fill is refused.',
+    alt: 'A second Redis key remembers the newest revision heard for P7. The invalidation for revision 2 creates it at 2; a late invalidation for 1 leaves it at 2. Server A’s delayed revision 1 fill is refused.',
     altFor: v => v === 'zero'
-      ? 'The remembered revision reaches 2, then its key expires. A delayed revision 1 fill treats the missing value as 0 and is accepted, so £20 is cached for 30 seconds.'
+      ? 'The invalidation for revision 2 creates the remembered number at 2, then the key expires. A delayed revision 1 fill reads the missing number as nothing heard and is accepted, so £20 is cached for 30 seconds.'
       : v === 'unknown'
-        ? 'The remembered revision reaches 2, then its key expires. Treating the missing value as unknown refuses the delayed revision 1 fill, and every later fill for P7 until the knowledge is rebuilt.'
-        : 'A separate key remembers the newest revision heard for P7. An invalidation raises it to 2; a late invalidation for 1 leaves it at 2. Server A’s delayed revision 1 fill is refused.',
-    caption: 'The same delayed revision 1 fill against a remembered newest revision. The tabs keep that number, or lose it and read the gap two ways.',
+        ? 'The invalidation for revision 2 creates the remembered number at 2, then the key expires. Reading the missing number as unknown refuses the delayed revision 1 fill, but would also refuse every fill for a product that has no number yet.'
+        : 'A second Redis key remembers the newest revision heard for P7. The invalidation for revision 2 creates it at 2; a late invalidation for 1 leaves it at 2. Server A’s delayed revision 1 fill is refused.',
+    caption: 'Newest heard is a second Redis key holding the highest revision any invalidation has reported for P7. The same delayed revision 1 fill meets it kept, then lost and read two ways. A publish replies 1 when it saves, 0 when the fill is older, and −1 when it refuses for lack of knowledge.',
     render: tableScene(metaColumns, 'retained'),
   },
+  rebuild: {
+    title: 'After an empty restart',
+    duration: 13000,
+    defaultVariant: 'blocked',
+    actions: [{ value: 'blocked', label: 'Missing means unknown' }, { value: 'rebuild', label: 'Rebuild by reading' }, { value: 'runid', label: 'run_id checked' }],
+    alt: 'Server A reads revision 1, revision 2 commits and its invalidation records 2, then Redis restarts empty. With every missing number treated as unknown, A’s publish and Server B’s current revision 2 publish are both refused, so nothing can be cached.',
+    altFor: v => v === 'rebuild'
+      ? 'After the restart, Server B reads revision 1 from the primary to rebuild P7’s number. Revision 2 commits, and its invalidation finds no number and drops it. B then writes 1, and A’s revision 1 fill passes, so £20 is cached for 30 seconds.'
+      : v === 'runid'
+        ? 'A notes run_id X before reading revision 1. Revision 2 commits and is recorded, then Redis restarts empty with run_id Y. A’s publish is refused because the run_id changed; B, which noted Y and read revision 2, publishes.'
+        : 'Server A reads revision 1, revision 2 commits and its invalidation records 2, then Redis restarts empty. With every missing number treated as unknown, A’s publish and Server B’s current revision 2 publish are both refused, so nothing can be cached.',
+    caption: 'After an empty restart every number is missing. Treating that as unknown blocks every fill. Rebuilding by reading the primary loses an invalidation that lands between the read and the write. Noting Redis’s run_id before the read refuses only the reads from before the restart.',
+    render: tableScene(rebuildColumns, 'blocked'),
+  },
   token: {
-    title: 'A fill token and three look-alikes',
+    title: 'A fill token, the read-back test and three look-alikes',
     duration: 12000,
     defaultVariant: 'token',
-    actions: [{ value: 'token', label: 'Fill token' }, { value: 'split', label: 'Check, then write' }, { value: 'after', label: 'Reserve after reading' }, { value: 'watch', label: 'WATCH' }],
+    actions: [{ value: 'token', label: 'Fill token' }, { value: 'readback', label: 'Read-back test' }, { value: 'split', label: 'Check, then write' }, { value: 'after', label: 'Reserve after reading' }, { value: 'watch', label: 'WATCH' }],
     alt: 'Server A reserves P7’s key with loading:A before reading. Server B’s reservation is refused. A reads £20, revision 2 commits and the worker deletes the key. A’s publish with token A finds no matching record and returns 0. The key stays absent.',
     altFor: v => ({
+      readback: 'A test reads £20, revision 1, saves it with a plain SET and reads it back. It passes, because nothing happened between the read and the write, so it cannot tell a checked publish from no check at all.',
       split: 'A reserves, reads £20 and checks the record with GET in a separate call. Revision 2 commits and the key is deleted. Server B reserves and reads £22. A’s SET with XX succeeds because some record exists, overwriting B’s reservation with £20. B’s publish is refused. £20 is cached for 30 seconds.',
       after: 'A reads £20 first. Revision 2 commits and the worker’s delete finds nothing. A then reserves, which succeeds, and publishes with the new token. £20 is cached.',
       watch: 'A watches the absent key, reads £20, then revision 2 commits and the delete returns 0. A’s MULTI, SET, EXEC succeeds because deleting a missing key is not a modification. £20 is cached for 30 seconds.',
     })[v] ?? 'Server A reserves P7’s key with loading:A before reading. Server B’s reservation is refused. A reads £20, revision 2 commits and the worker deletes the key. A’s publish with token A finds no matching record and returns 0. The key stays absent.',
-    caption: 'The fill token, then three implementations that pass a fill-and-read-back test. In each, the delete lands between A’s source read and its publish.',
+    caption: 'NX sets the key only if it is absent, and nil means it was refused; XX sets it only if it exists. A publish replies 1 when it saves and 0 when it refuses. The read-back test passes even for a plain SET. The three look-alikes pass it too, but each fails once the delete is forced between A’s read and its publish.',
     render: tableScene(cardColumns, 'token'),
   },
   loss: {
     title: 'Losing permission, and getting it back wrongly',
     duration: 13000,
     defaultVariant: 'expired',
-    actions: [{ value: 'expired', label: 'Expired' }, { value: 'counter', label: 'Counter reset' }, { value: 'failover', label: 'Failover' }],
+    actions: [{ value: 'expired', label: 'Expired' }, { value: 'counter', label: 'Counter reset' }, { value: 'failover', label: 'Failover' }, { value: 'checked', label: 'Failover, node checked' }],
     alt: 'A reserves P7 and its read stalls. The reservation expires, B reserves and makes a second source read. A’s publish with token A is refused; B’s publish succeeds.',
     altFor: v => v === 'counter'
       ? 'Tokens come from a counter. A gets 1 and reads £20. Revision 2 commits, Redis restarts empty, and B also gets 1 and reads £22. A’s publish with token 1 matches B’s record and saves £20; B’s publish is then refused.'
       : v === 'failover'
         ? 'A’s reservation is copied to the replica. A reads £20, revision 2 commits, and the primary deletes the key, but the replica never receives the delete. After failover the promoted node still holds loading:A, and A’s publish saves £20.'
-        : 'A reserves P7 and its read stalls. The reservation expires, B reserves and makes a second source read. A’s publish with token A is refused; B’s publish succeeds.',
-    caption: 'Losing a reservation only costs work. Reusing its number, or bringing back a copy that missed the delete, restores the old card.',
+        : v === 'checked'
+          ? 'A’s reservation records primary X and is copied to the replica. The delete never reaches the replica, which becomes primary Y. A’s publish is refused because the copied record names X and this node is Y.'
+          : 'A reserves P7 and its read stalls. The reservation expires, B reserves and makes a second source read. A’s publish with token A is refused; B’s publish succeeds.',
+    caption: 'Losing a reservation only costs work. Reusing its number, or bringing back a copy that missed the delete, restores the old card, unless the record names the node that issued it.',
     render: tableScene(cardColumns, 'expired'),
   },
   unheard: {
     title: 'What a matching token cannot know',
     duration: 12000,
     defaultVariant: 'delayed',
-    actions: [{ value: 'delayed', label: 'Delete delayed' }, { value: 'replica', label: 'Replica read' }],
-    alt: 'A reserves and reads £20. Revision 2 commits but its delete is two seconds behind, so A’s publish matches and saves £20. The delete arrives and removes it; B fills £22; a repeated delete removes £22 too, costing one more fill.',
-    altFor: v => v === 'replica'
-      ? 'Revision 2 commits and the delete finds nothing. A then reserves and reads a replica still at £20, revision 1. Its publish matches and saves £20, which stays for 30 seconds because no delete is coming.'
-      : 'A reserves and reads £20. Revision 2 commits but its delete is two seconds behind, so A’s publish matches and saves £20. The delete arrives and removes it; B fills £22; a repeated delete removes £22 too, costing one more fill.',
-    caption: 'A matching token proves the reservation was not revoked. It cannot show that the source has not moved on.',
-    render: tableScene(cardColumns, 'delayed'),
+    actions: [{ value: 'delayed', label: 'Delete delayed' }, { value: 'replicaLate', label: 'Replica, delete late' }, { value: 'replica', label: 'Replica, delete done' }],
+    alt: 'A reserves and reads £20. Revision 2 commits but its delete is two seconds behind, so A’s publish matches and saves £20, which browsers receive while the merchant reads £22 from the database. The delete removes it; B fills £22; a repeated delete removes £22 too, costing one more fill.',
+    altFor: v => v === 'replicaLate'
+      ? 'Revision 2 commits but its delete is two seconds behind. A reserves, reads a lagging replica at revision 1 and publishes £20. The delete removes it, but B also reads the lagging replica and publishes £20 again, so the repeated delete removes an old card. The merchant reads £22 from the database throughout.'
+      : v === 'replica'
+        ? 'Revision 2 commits and the delete finds nothing. A then reserves, reads a replica still at £20, revision 1, and publishes. Browsers get £20 for 30 seconds plus the replica’s lag; the merchant reads £22 from the database.'
+        : 'A reserves and reads £20. Revision 2 commits but its delete is two seconds behind, so A’s publish matches and saves £20, which browsers receive while the merchant reads £22 from the database. The delete removes it; B fills £22; a repeated delete removes £22 too, costing one more fill.',
+    caption: 'Browser is what a public reader gets from P7’s key. Merchant is the read-back after the edit, which takes only revision 2 or later and otherwise reads the database. A matching token proves the reservation was not revoked; it cannot show that the source has not moved on.',
+    render: tableScene(callerColumns, 'delayed'),
   },
   choose: {
-    title: 'Database time for each design',
-    duration: 7000,
-    alt: 'Bars of database seconds per second for P7-style card traffic. Fill tokens and a remembered maximum each spend about 20 seconds on fills. A revision lookup on every request adds about 20 more, about 40 in all, beyond the 34-second allowance.',
-    caption: 'Database time for the card path at 20,000 requests a second and a 94% hit ratio: about 17 ms per fill and about 1 ms per revision lookup, from the shop’s invented production figures.',
-    render: t => both(choose, t),
+    title: 'Three designs in the same situations',
+    duration: 12000,
+    defaultVariant: 'designs',
+    alt: 'A comparison of three designs for P7’s card. An old fill after a processed delete: the remembered maximum and the fill token refuse it, and the revision lookup never reads it. A delete 2 seconds late: both publish-time designs serve £20 for 2 seconds, the lookup serves £22 at once. FLUSHALL: the remembered maximum serves £20 for 30 seconds, the token refuses, the lookup is unaffected. A failover that loses a delete: both publish-time designs need a run_id check; the lookup is unaffected. Writers must supply commit-order revisions for the remembered maximum, nothing for the token, and a whole-card revision for the lookup. Added work: one Redis write per edit, about 1,200 Redis commands a second, or 20,000 primary queries a second. Each hit waits for Redis, Redis, or the primary.',
+    caption: 'Each row is one situation for P7’s public card, and each column a design. Teal cells keep the old price out, coral cells serve it, amber cells are work on the database, and grey cells are what the design asks of the system.',
+    render: tableScene(designColumns, 'designs'),
   },
 };
