@@ -250,3 +250,81 @@ Below them is a status list:
 | 7 | 6 | "Redis" first appears unexplained in the "Empty cache" title. | Low |
 
 Nothing in Part 1 rises to Critical or Medium.
+
+## Part 2: comparison after reading the v2 findings and the prose
+
+I read these only after saving Part 1:
+
+- `reviews/index-findings-v2.md`;
+- the prose around Figures 6 to 8 at `/learn/databases/application-caching/`, from
+  "Cache stampedes and cold starts" through "Monitoring a cache".
+
+### Did my account match the intended lesson?
+
+**Figure 6: yes.**
+
+- Stampede, coalescing and cold-cache demand all came through as the prose intends.
+- My open question, what admits the 2,000, is answered in the prose: two fill slots per
+  server. The figure never names the slots. Figure 8 names them later, so a figure-only
+  reader links the two only in hindsight.
+- What the prose adds and the figure does not show: leases across servers, and the
+  point that coalescing inside one server cannot stop the other servers' fills.
+- The figure says "ten times the allowance" and the prose says "about 17 times the
+  usual load". These measure from different baselines and do not conflict.
+
+**Figure 7: yes.**
+
+- My account matches the prose exactly. Mug, spoon and bowl are evicted, in that order.
+  The plate stays because it was asked for most recently, not because it was saved
+  most recently.
+- The prose answers my question about the export's second request: a large answer
+  that really is popular is saved a moment later.
+- The prose's point about counting bytes rather than entries is not in the figure. Its
+  caption phrase "Widths show invented entry sizes" only hints at it, which is fine for
+  this figure.
+
+**Figure 8: yes, including the specific question asked.**
+
+- **The allowance is a budget below the database's tested capacity.** I learned this
+  from the figure alone. The legend reads "allowance 2,000: a budget", and in the
+  database panel the dashed allowance line sits below the solid "tested capacity 2,500"
+  line.
+- **The overload came from fills plus checkout work passing 2,500.** I learned this
+  too. Fills end at 2,160, which is under 2,500 on its own. The "over 2,500" marker
+  sits on top of the purple "promotion's extra orders" band, and the result line says
+  "with the extra orders, the database passed its tested 2,500".
+- **The slot limit rising with the servers** was explicit. I also arrived at the
+  prose's fix (a limit for the whole fleet, divided as servers are added), but by my
+  own inference rather than from the figure.
+- **Taught only in the prose:**
+  - why p95 tracks the fill time (with 6% missing, the slowest 5% are all misses);
+  - that the 2,500 test ran with an ordinary day's orders, so the extra orders were
+    exactly what the margin was for.
+
+### Status of the v2 findings
+
+| v2 # | Finding | Status in v3 |
+|---|---|---|
+| 1 | Critical: Figure 8 taught the wrong cause of the overload. | **Resolved.** From the figure alone I saw the allowance as a budget below 2,500, the slots growing past the allowance, and fills plus extra orders passing 2,500. |
+| 2 | Medium: Figure 8 never drew the slot limit rising. | **Resolved.** A grey slot-limit line rises from 2,000 to 3,600, labelled "2 slots a server, 20 ms a fill". |
+| 3 | Medium: Figure 7's request order made LRU and oldest-first evict the same cards. | **Resolved.** LRU evicts mug, spoon and bowl, and keeps plate. Oldest-first would have evicted plate and mug. The figure points this out ("plate: saved first but asked for last, so it stays"). |
+| 4 | Low: at 375 px, Figure 6's headline called the allowance "what the source can take". | **Resolved.** At 375 px the heading is "Redis restarts empty" and the line is labelled "source allowance, 2,000". |
+
+### Remaining findings, none Critical or Medium
+
+These are Part 1's findings, with severities confirmed against the prose.
+
+1. **Low.** Figures 6 and 8 do not connect what admits the 2,000. In Figure 6 the
+   2,000 is "admitted" with no mechanism. Figure 8 names the per-server slots that do
+   the admitting.
+2. **Low.** In Figure 8, the 500 margin between the allowance and the tested capacity
+   is unlabelled, and the size of the orders band is not given.
+3. **Low.** In Figure 7, the "asked for again" steps are brief, about 0.6 to 1 s each,
+   and a missed step makes the recency order look wrong.
+4. **Low.** At 375 px, Figure 8's result line leaves out "fills passed the allowance".
+5. **Low.** Figure 6 has no key to its marks (orange dot, brown bar, teal dot).
+6. **Low.** Figure 8's database panel uses the unit "card fills a second", but orders
+   are stacked in it.
+7. **Low.** "Redis" first appears unexplained in Figure 6's "Empty cache" title. The
+   prose has used Redis by this point, so this matters only to someone reading the
+   figures alone.
