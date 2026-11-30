@@ -58,6 +58,9 @@ questions, so these are written first, as the plan skill requires.
 - A timeout cached as "not found": Cache keys owns the concept (its question 8),
   because it owns cached absence. Redis question 4 is refocused on how the adapter's code
   tells a cache failure from a source failure, once the Redis researcher has finished.
+- Versioned fills keeps the fill reservation in the card key; only the revision-metadata
+  design needs a second key. Operating a cache question 8 is corrected to match once its
+  researcher has finished.
 - Lookup fan-out: Deciding what and where to cache states the cost of many lookups per
   page; Caching with Redis owns the batched command (`MGET`) in code.
 - Operating a cache recommends the record's primary-with-replica deployment for the

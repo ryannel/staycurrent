@@ -50,7 +50,7 @@ restores revoked state (VF3, VF4). Facebook's memcache uses the token form: "Ver
 can fail if memcached has invalidated the lease token due to receiving a delete request
 for that item" (NSDI 2013 §3.2.1). Uber's CacheFront uses the revision form: Flux
 "writes special invalidation markers" and a Lua script keeps only the newer row
-timestamp (VC5). Signal: does every writer produce a trustworthy, monotonic source
+timestamp (Uber row under Canonical sources). Signal: does every writer produce a trustworthy, monotonic source
 revision? If not, use tokens.
 
 **VD3. How to make compare-and-replace atomic in Redis.** Options on any version: a Lua
@@ -124,17 +124,17 @@ already says so) and cover every field in the cached answer.
   the token's correctness role.
 - **Placeholder**, **stub item**, **vivify on miss**: a record that marks a fill in
   progress. memcached `mg … N<ttl>` creates "a stub item" and returns `W`; Redis's
-  client-side caching guide calls it a `caching-in-progress` entry (VC6).
+  client-side caching guide calls it a `caching-in-progress` entry (client-side caching row under Canonical sources).
 - **Stale set**: Facebook's term; Freshness owns the race (shared vocabulary).
 - **Fencing token** (shared vocabulary; Kleppmann): a monotonically increasing number
   the resource checks. A random fill token is *not* a fencing token: Kleppmann notes a
   "unique random value … does not provide the required monotonicity". It works here
   because the store that issues it is the store that checks it, so equality with the
-  current record suffices (VM-free distinction for Q7).
+  current record suffices. Q7 depends on this distinction.
 - **Tombstone**, **invalidation marker**: a record of deletion that carries a version so
   an older write cannot resurrect the value. Uber CacheFront's "invalidation markers";
   Cassandra's "time-stamped deletion marker called a tombstone". Practitioners search
-  for *tombstone expiry* and *zombie data* (VC7).
+  for *tombstone expiry* and *zombie data* (Cassandra row under Canonical sources).
 - **Generation number**, **epoch**: a counter of cache-side state changes. Distinct from
   the source revision (product state), the token (one attempt) and `v1` (value format).
 - **ABA problem**: a check passes because a value changed and then returned to a
@@ -264,8 +264,8 @@ cache" and compares with the database; Meta's Polaris acts as a client and repor
 "N nines … consistent in M minutes". Neither is a unit test; they are how a team finds
 the races a schedule test did not cover.
 
-**VT8. memcached equivalents** (protocol.txt): `mg <key> N5 c v` → `EN`… with `W` and a
-CAS on a miss (stub created); `ms <key> <len> C<cas> T30` → `HD` if the stub is
+**VT8. memcached equivalents** (protocol.txt): `mg <key> N5 c v` on a miss → `VA 0 c<cas> W`
+(stub created; later callers see `Z`); `ms <key> <len> C<cas> T30` → `HD` if the stub is
 unchanged, `NF` if a delete removed it, `EX` if another write changed its CAS. Not run
 here; no memcached is installed on this host.
 
@@ -373,7 +373,7 @@ delete of a pair costs one fill.
 - **Distributed locks for mutual exclusion, Redlock, consensus-issued fencing tokens:**
   omitted (shared dossier boundary). Named once to separate the token from a lock.
 - **Local in-process caches with server-assisted invalidation (Redis tracking):** one
-  sentence here as the same pattern (VC6); Choosing a cache owns local caches.
+  sentence here as the same pattern (client-side caching row); Choosing a cache owns local caches.
 - **Database MVCC and transaction isolation:** relational collection; not needed.
 - **Tombstones in replicated databases (Cassandra):** analogy only.
 
@@ -390,7 +390,7 @@ delete of a pair costs one fill.
 | VD7 cache decision versus caller decision | versioned-fills (statement); Freshness (caller promise) |
 | VD8 revision from source commit order | versioned-fills; Freshness owns the selector's revision |
 | Vocabulary: CAS, optimistic locking, LL/SC, fill token, placeholder, tombstone, generation, ABA, resurrection, fencing token (as contrast) | versioned-fills |
-| VC rows: Facebook §3.2.1/§5, Meta 2022, Uber CacheFront, Redis scripting/transactions/SET, memcached meta | versioned-fills |
+| Canonical source rows: Facebook §3.2.1/§5, Meta 2022, Uber CacheFront, Redis scripting/transactions/SET, memcached meta | versioned-fills |
 | Redis replication and `EXPIRE` persistence rows | Operating a cache; versioned-fills cites for VF3–VF4 |
 | Redis eviction row | Cache memory and eviction; versioned-fills cites for VD4 |
 | Redis client-side caching row | versioned-fills (one sentence); Choosing a cache for local caches |

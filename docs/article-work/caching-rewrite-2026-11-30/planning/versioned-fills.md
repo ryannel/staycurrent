@@ -8,10 +8,9 @@ Dossier items owned here: the conditional-publication protocol half of D3 (owner
 revision checked atomically at the store), the fencing-token vocabulary, and the
 revision-knowledge eviction case from Meta's "Cache made consistent". The race itself
 (stale set) belongs to Freshness; lease efficiency, waiting, refresh and source admission
-belong to Handling cache misses. The dossier has no separate D/M/F entries for this
-article; its primary sources are those listed in
-`docs/article-work/application-caching-2026-10-28/evidence/versioned.md` plus the Redis
-`SET … IFEQ` (8.4+) note in the dossier's source table.
+belong to Handling cache misses. The article's own research is in
+[`../dossier/versioned-fills.md`](../dossier/versioned-fills.md) (entries prefixed `V`),
+which extends the collection dossier's D3 and fencing-token items.
 
 Example facts used: P7 at GBP 20.00 (`price_pence: 2000`, revision 1) then GBP 22.00
 (`2200`, revision 2); key `product:v1:north:P7:en-GB:GBP`; 30-second insertion TTL;
@@ -31,7 +30,7 @@ question is stated in that question as an assumption.
 2. **Write.** Write the reservation command and the publication step for P7's key, about
    a dozen lines: a fresh token reserved before the source read, and a publish that
    replaces only the matching loading record with the ready card and its TTL (a Lua
-   script, or `SET … IFEQ` on Redis 8.4 or later). Then say what Server A must do when
+   script, or `SET … IFEQ` on Redis 8.4 or Valkey 8.1 or later). Then say what Server A must do when
    the publish call times out after 10 ms, and why it must never fall back to a plain
    `SET`.
 3. **Predict.** A revision-maximum design keeps the newest known revision for P7 in a
@@ -40,7 +39,8 @@ question is stated in that question as an assumption.
    fill is still in flight. Trace the remembered value after each message, then the
    outcome of A's fill under "missing means revision 0" and under "missing means
    unknown". What would have to be true of the metadata's lifetime for the design to
-   hold?
+   hold, and why must the remembered number come from the database's commit order
+   rather than the invalidating server's clock?
 4. **Estimate.** Redis restarts empty at peak. In the revision-maximum design, every key
    now has missing metadata and the correct rule refuses publication. Roughly what hit
    ratio do card requests get, and how many source reads a second are demanded against
@@ -64,10 +64,11 @@ question is stated in that question as an assumption.
    an efficiency mechanism while this check is a correctness one?
 8. **Diagnose.** An implementation reads the record with `GET`, compares the token in
    the application, then writes with `SET … XX`. Another reserves its token only after
-   the source read returns. Both pass a test that fills P7 and reads it back. Give the
-   controlled schedule that exposes each, with the expected source, cache and caller
-   outcomes, and say why the passing test could not tell either from an unconditional
-   write.
+   the source read returns. A third skips the reservation and instead `WATCH`es the
+   missing key during the source read, then publishes with `MULTI`, `SET`, `EXEC`. All
+   three pass a test that fills P7 and reads it back. Give the controlled schedule that
+   exposes each, with the expected source, cache and caller outcomes, and say why the
+   passing test could not tell any of them from an unconditional write.
 9. **Choose and defend.** Compare fill tokens with the parent's authoritative revision
    lookup for P7's card at the production scale. Assume a single-row revision lookup
    costs about a tenth of a card fill's database time. Roughly what source load does
@@ -134,3 +135,24 @@ evidence.
 `Fill.astro` may be the quickest base for Figures 1 and 4 if its rule selector is
 extended; the writer decides whether to build on it or on the `race()` story renderer,
 but should keep one set of lanes and labels across Figures 1, 3, 4 and 5.
+
+## Revisions after research
+
+30 November 2026, after the article dossier (`../dossier/versioned-fills.md`).
+
+- **Q8** gains a third implementation, `WATCH` on the missing key with `MULTI`/`EXEC`.
+  Practitioners reach for `WATCH` as Redis's check-and-set, and the dossier observed it
+  fail on Redis 7.0.15: deleting an absent key modifies nothing, so `EXEC` succeeds and
+  restores revision 1 (VF2). No question covered it.
+- **Q3** adds why the remembered revision must come from the database's commit order.
+  Uber's CacheFront markers used the application clock and blocked fills until they
+  expired; the opposite skew admits old fills (VD8, VF7). An expert needs this before
+  adopting the remembered-maximum design.
+- **Q2** names Valkey 8.1 alongside Redis 8.4 for `SET … IFEQ`. Redis 7.0.15, on this
+  host, rejects it with `ERR syntax error`, so the Lua form remains the portable answer.
+- The header now points to the article dossier instead of saying it has no entries.
+
+The other questions stand: the dossier's observed runs (token, failover, snapshot,
+counter reset, metadata loss) and computed magnitudes (VM2, VM3) support Q1, Q4–Q7, Q9
+and Q10 as written. The visual map needs no change for Q3's addition (prose); Q8's
+`WATCH` case can be a further `Figure 1` schedule or prose, at the writer's choice.
