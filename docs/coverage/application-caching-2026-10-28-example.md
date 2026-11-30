@@ -86,7 +86,7 @@ the same unchanged product. This routing order is an illustrative scenario,
 not a promise about every load-balancing policy.
 
 Figure 1 follows one P7 request through a miss, source read, fill and reply,
-then stops. Figure 2 introduces north's products P8 and P9; no extra prices or
+then a second P7 request that hits the saved copy. Figure 2 introduces north's products P8 and P9; no extra prices or
 product attributes are needed there. P7 is coral, P8 purple, and P9 teal, with
 the key printed on each request.
 Figure 2 sends the same key-and-server trace through local and shared arrangements.

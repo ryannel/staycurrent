@@ -27,6 +27,19 @@ branch is pushed to `main` after review.
 The tree, briefs and article boundaries are unchanged. The eight articles had no exit
 questions, so these are written first, as the plan skill requires.
 
+## Decisions during planning
+
+- The dossier covered only Handling cache misses (its header says so), so the other
+  eight articles had no expert research. A research stage extends the dossier for each
+  article before writing, and may revise that article's exit questions.
+- Introduction, Figure 1: follow the brief and show the second P7 request hitting.
+  The example record is updated to match.
+- Introduction, magnitudes: where it states production magnitudes, use the example
+  record's fleet values (20,000 requests a second, 0.4 ms lookup, 94% hit ratio). Small
+  invented workloads remain where the lesson is arithmetic, labelled as invented.
+- Versioned fills, question 9: the question states its own lookup-cost assumption; it is
+  not added to the example record.
+
 ## Review inputs
 
 - `tools/extract-prose.mjs` extracts an article's prose from the built page with every
