@@ -1,11 +1,11 @@
 // Rendered checks for the Redis article's figures: every variant played to its settled
 // frame in light and dark, desktop and 375 px; keyboard operation; reduced motion;
 // text outside the drawing and overlapping labels inside each SVG.
-// Usage: NODE_PATH=<global node_modules> node render-check.cjs <output dir> (site served on :4407)
+// Usage: NODE_PATH=<global node_modules> node render-check.cjs <output dir> (site served on :4414)
 const { chromium } = require('playwright');
 const fs = require('fs');
 const OUT = process.argv[2];
-const URL = process.argv[3] ?? 'http://127.0.0.1:4407/learn/databases/application-caching/redis/';
+const URL = process.argv[3] ?? 'http://127.0.0.1:4414/learn/databases/application-caching/redis/';
 
 (async () => {
   const browser = await chromium.launch();
@@ -52,24 +52,27 @@ const URL = process.argv[3] ?? 'http://127.0.0.1:4407/learn/databases/applicatio
       run.figures.push(info);
     }
     if (theme === 'light' && width === 1280) {
-      const fig = figs[0];
-      const second = await fig.$('[data-variant-action]:nth-child(2)');
-      await second.focus(); await page.keyboard.press('Enter');
-      const pressed = await second.getAttribute('aria-pressed');
-      await page.waitForTimeout(300);
-      const pause = await fig.$('[data-pause]');
-      await pause.focus(); await page.keyboard.press('Enter');
-      const pausedLabel = (await pause.textContent()).trim();
-      const p1 = await fig.getAttribute('data-progress'); await page.waitForTimeout(600);
-      const p2 = await fig.getAttribute('data-progress');
-      await page.keyboard.press('Enter');
-      const replay = await fig.$('[data-replay]');
-      await page.keyboard.press('Tab');
-      const replayFocused = await replay.evaluate(el => document.activeElement === el);
-      await page.keyboard.press('Enter'); await page.waitForTimeout(150);
-      const p3 = Number(await fig.getAttribute('data-progress'));
-      const outline = await replay.evaluate(el => getComputedStyle(el).outlineStyle);
-      run.keyboard = { variantPressedByEnter: pressed, pausedLabel, heldWhilePaused: p1 === p2, tabReachesReplay: replayFocused, restartedProgress: p3, focusOutline: outline };
+      run.keyboard = [];
+      for (const fig of figs) {
+        await fig.scrollIntoViewIfNeeded();
+        const second = await fig.$('[data-variant-action]:nth-child(2)');
+        await second.focus(); await page.keyboard.press('Enter');
+        const pressed = await second.getAttribute('aria-pressed');
+        await page.waitForTimeout(300);
+        const pause = await fig.$('[data-pause]');
+        await pause.focus(); await page.keyboard.press('Enter');
+        const pausedLabel = (await pause.textContent()).trim();
+        const p1 = await fig.getAttribute('data-progress'); await page.waitForTimeout(600);
+        const p2 = await fig.getAttribute('data-progress');
+        await page.keyboard.press('Enter');
+        const replay = await fig.$('[data-replay]');
+        await page.keyboard.press('Tab');
+        const replayFocused = await replay.evaluate(el => document.activeElement === el);
+        await page.keyboard.press('Enter'); await page.waitForTimeout(150);
+        const p3 = Number(await fig.getAttribute('data-progress'));
+        const outline = await replay.evaluate(el => getComputedStyle(el).outlineStyle);
+        run.keyboard.push({ figure: run.keyboard.length + 1, variantPressedByEnter: pressed, pausedLabel, heldWhilePaused: p1 === p2, tabReachesReplay: replayFocused, restartedProgress: p3, focusOutline: outline });
+      }
     }
     report.runs.push(run);
     await ctx.close();
@@ -83,7 +86,7 @@ const URL = process.argv[3] ?? 'http://127.0.0.1:4407/learn/databases/applicatio
   for (const r of report.runs) {
     console.log(r.theme, r.width, 'errors', r.errors.length, 'overflow', r.horizontalOverflow);
     for (const f of r.figures) for (const v of f.variants) if (v.outside.length || v.overlaps.length) console.log('  fig', f.index, v.variant, JSON.stringify(v.outside), JSON.stringify(v.overlaps));
-    if (r.keyboard) console.log('keyboard', JSON.stringify(r.keyboard));
+    if (r.keyboard) for (const k of r.keyboard) console.log('keyboard', JSON.stringify(k));
   }
   console.log('reduced motion', JSON.stringify(report.reducedMotionProgress));
 })();

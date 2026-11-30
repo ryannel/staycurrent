@@ -35,8 +35,8 @@ Exception MRO: `AuthenticationError`, `AuthorizationError`, `MaxConnectionsError
 Commands (from the checkout, with the scratch venv's Python as `$PY`):
 
 ```sh
-# redis-server on this host is a symlink to redis-check-rdb, and cache_lab.OwnedRedis
-# resolves symlinks, so a copy named redis-server was used: cp /usr/bin/redis-server $SCRATCH/bin/
+# (before the repair) redis-server on this host is a symlink to redis-check-rdb, and cache_lab.OwnedRedis
+# resolved symlinks, so a copy named redis-server was used: cp /usr/bin/redis-server $SCRATCH/bin/
 $PY docs/article-work/application-caching-2026-10-28/practice/adapter_demo.py --redis-server $SCRATCH/bin/redis-server --json …/adapter.json
 $PY …/evidence/redis/client-lab.py --long > …/client-lab.json
 $PY …/evidence/redis/monitor-trace.py docs/article-work/application-caching-2026-10-28/practice $SCRATCH/bin/redis-server
@@ -58,3 +58,47 @@ node docs/article-work/caching-rewrite-2026-11-30/tools/extract-prose.mjs dist r
   connection; this shows only in `INFO errorstats`. Nothing the adapter uses needs Redis 8.
 - Mid-animation frames were inspected for the pool and request figures; the other
   figures were checked at settled frames and by the render script's geometry checks.
+
+## Repair runs (30 November 2026, after review)
+
+The repairs in `../../reviews/redis-repairs.md` changed `cache_adapter.py`, `adapter_demo.py`,
+`cache_lab.py` and `adapter-README.md`. Every run below used the final bytes of those files
+(copied to a scratch directory, compared with `cmp`), redis-py 8.2.0 in a scratch virtual
+environment, and this host's `/usr/bin/redis-server`, a Debian symlink to `redis-check-rdb`,
+with no copied binary. Same host and versions as above.
+
+| File | What | Result |
+| --- | --- | --- |
+| `adapter.json`, `adapter-run.txt` | Driver, default, `redis-server` from PATH | 26 of 26 scenarios pass. Stall: 4 timeouts, 6 pool-full, 3 source reads, at most 2 at once, 7 `Busy`, answers in the order Busy×4, served×3, Busy×3. New: `busy-reply-is-temporary` (real `BUSY`: miss, 1 source read, fill error `server-busy`), `page-mget-failure` (1 error event, 0 miss events; auth fault raises `CacheFault`, 0 source reads), full gate gives `Busy` after 50 ms. Gather counterexample now 17 `Busy`, 3 source calls |
+| `adapter.variation.json` | `--initial-price-pence 1800` | 26 of 26 pass |
+| (not kept) | Six further default runs | 6 of 6 pass (and 8 of 8 earlier, with bytes differing only in a comment) |
+| `repair-probe.py`, `repair-probe.json` | The practitioner's probe, unchanged, against the repaired adapter | `BUSY` now answered from the source (1 source call, `server-busy` read and fill errors). Connection churn over 20 stalled reads: 39 with `Retry(NoBackoff(), 0)`, 39 with `retry=` deleted |
+| `gate-load.py`, `gate-load.json` | **Model.** The adapter's real `Gate` driven by Poisson arrivals and lognormal sleeps (median 20 ms, p99 60 ms), 40 s at 60 misses/s and 5 s at 1,000/s | 60/s: 29.8% refused with no waiting place, 14.5% with one place and a 50 ms wait; p99 wait 22.5 ms. 1,000/s: 91% refused either way; at most 2 reads at once throughout |
+| `gate-model.py`, `gate-model-pooled.py`, `gate-model.txt` | **Model.** Pure simulation of the same gate, and of 40 shared places at 1,200/s | Matches the run above (27.7% / 13.4–14.4%); Erlang B 24.7%. Shared 40 places: 0.36% refused with no wait (Erlang B 0.07%) |
+| `monitor-trace.txt` | MONITOR trace rerun with the repaired adapter | Unchanged: `CLIENT SETNAME`, `GET`, `SET … EX 30`, `GET`; TTL 30 |
+| `render-check.cjs`, `render/` | Six figures, every variant, light and dark, 1280 and 375 px; keyboard now checked on every figure | No page errors, no horizontal overflow, no text outside a drawing or overlapping another label; Enter selects a variant, Pause holds, Tab reaches Replay, Replay restarts, focus outline shown, on all six; reduced motion shows final frames |
+
+`cache_lab.py` and Versioned cache fills: `versioned_lab.py` was run with the original
+`cache_lab.py` (with a copied binary, because the original fails on the symlink) and with the
+repaired one (with the symlink from PATH). Its scenario results, the commands it sent and
+their replies, and its empty-restart check were identical; only `INFO` and `CONFIG` replies
+(process IDs, run IDs, paths) differed. `cache_lab.py` run alone also passes.
+
+```sh
+# from a scratch copy of the practice files; PY is the scratch venv's Python
+$PY adapter_demo.py --json …/evidence/redis/adapter.json            # redis-server from PATH
+$PY adapter_demo.py --initial-price-pence 1800 --json …/adapter.variation.json
+$PY -I …/reviews/redis-practitioner-probe.py <copy dir> /usr/bin/redis-server <empty dir>
+$PY -I …/evidence/redis/gate-load.py <copy dir> 40
+python3 -I gate-model.py; python3 -I gate-model-pooled.py
+$PY -I …/evidence/redis/monitor-trace.py <copy dir> /usr/bin/redis-server
+python3 versioned_lab.py --json …   # before and after the cache_lab.py change
+pnpm build
+pnpm check -- --rule=dense-prose --page=/learn/databases/application-caching/redis/   # ok
+(cd dist && python3 -m http.server 4414) & NODE_PATH=$(npm root -g) node …/render-check.cjs …/render
+```
+
+Limits added by the repair: the normal-load refusal shares are a model, not a measurement of
+a shop. The "Connection reused" variant of the timeout figure illustrates the pre-4.4.4
+failure from the incident report and was not run. `prose.md` and `figures-only.json` were
+regenerated from the repaired build with the two review tools.

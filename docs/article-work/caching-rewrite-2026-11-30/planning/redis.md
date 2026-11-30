@@ -247,3 +247,16 @@ Made 30 November 2026 after the research dossier
   the timeout-saved-as-absence prediction.
 - The writer pins the newest redis-py release it can install and verify, and records
   the version beside the evidence.
+
+## Repair revisions (30 November, after review)
+
+- Question 6: the intended answer's "at the cost of discarded connections" is withdrawn. A
+  timed-out read closes its connection with or without client retries; measured churn was 39
+  new connections over 20 stalled reads either way (`evidence/redis/repair-probe.json`). What
+  the explicit zero changes: calls made outside the adapter's own limit (4.5 s or 58 s waits),
+  hidden replays of writes, and drift between major versions.
+- Questions 1 and 2: the source gate now has two slots and one waiting place with a 50 ms wait,
+  as in Handling cache misses. In the stall run, 3 source reads (never more than 2 at once)
+  and 7 `Busy`. A complete answer to question 2 may add that `Busy` with Redis healthy is a
+  sizing signal (about one ordinary miss in seven, modelled), not the gate protecting the
+  source.
