@@ -160,8 +160,8 @@ Each collection keeps its dossier and one running-example record beside its tree
 require publication authorisation.
 
 The [voice guide](.agents/skills/staycurrent-write/references/voice.md) owns the shared
-prose voice and four Randall Munroe writing references, aligned with the revised
-`ryannel.dev` guidance. Read those essays in full before planning a new explanation or
+prose voice and its Randall Munroe writing reference, aligned with the revised
+`ryannel.dev` guidance. Read that essay in full before planning a new explanation or
 drafting. Reader review records an unaided prose reading before supplying the voice
 guide. Visual review records what a fresh reader understands from the figures before
 supplying the article, learning goals and figure guides; teach-back remains a separate test.

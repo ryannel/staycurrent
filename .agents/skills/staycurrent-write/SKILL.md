@@ -17,8 +17,8 @@ neighbouring articles. A standalone article without a plan starts with
 [staycurrent-plan](../staycurrent-plan/SKILL.md) in its short form. An existing article
 without exit questions gets them first, as that skill describes.
 
-Before drafting, read the [voice guide](references/voice.md) and the four essays it
-names. It describes the writing the owner wants and the problems earlier drafts had.
+Before drafting, read the [voice guide](references/voice.md) and the essay it names. It
+describes the writing the owner wants and the problems earlier drafts had.
 
 A collection also has an example record in `docs/coverage/`, such as
 `application-caching-2026-10-28-example.md` for the caching collection. It keeps
