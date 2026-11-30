@@ -26,8 +26,8 @@ function draw(t, variant, small) {
   const cut = f => u(Math.min(f, reveal));
   // Events as fractions of the timeline.
   const ev = overlap
-    ? { read: 0.1, commit: 0.3, del: 0.45, fill: 0.62, checkout: 0.86 }
-    : { commit: 0.3, del: 0.45, read: 0.58, fill: 0.7, checkout: 0.86 };
+    ? { read: 0.1, commit: 0.3, del: 0.45, fill: 0.62, checkout: 0.92 }
+    : { commit: 0.3, del: 0.45, read: 0.58, fill: 0.7, checkout: 0.92 };
   // Value chips sit above each lane on desktop and below it on a phone, clear of lane names.
   const cy = lane => small ? lanes[lane] + 24 : lanes[lane] - 26;
   // Database: £20 until the commit, £22 after.
@@ -76,7 +76,7 @@ function draw(t, variant, small) {
   // Checkout reads the source in its own transaction.
   if (show(ev.checkout)) {
     s += path(`M${u(ev.checkout)} ${lanes.db + 6}V${lanes.checkout - 14}`, { colour: '--c1', width: 1.6 });
-    s += chip(u(ev.checkout), lanes.checkout, 'charges £22', '--c1', { size: 15 });
+    s += chip(u(ev.checkout) + 12, lanes.checkout, 'charges £22', '--c1', { size: 15, anchor: 'end' });
   }
   // The outcome line.
   if (now >= 8.8) {

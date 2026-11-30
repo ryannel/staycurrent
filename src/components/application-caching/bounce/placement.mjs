@@ -49,7 +49,7 @@ function panel(now, small, isShared, oy) {
   const drawCache = (C, slot) => {
     let c = cache(...C, { r, filled: held[slot].size > 0, label: '' });
     const ks = [...held[slot]].sort();
-    if (isShared) ks.forEach((k, j) => { c += chip(C[0] - (small ? 16 : 0) - (ks.length - 1) * 22 + j * 44, C[1] + r + (small ? 26 : 30), keys[k].key, keys[k].colour, { size: 15 }); });
+    if (isShared) ks.forEach((k, j) => { c += chip(C[0] - (small ? 26 : 0) - (ks.length - 1) * 22 + j * 44, C[1] + r + (small ? 26 : 30), keys[k].key, keys[k].colour, { size: 15 }); });
     else if (ks.length) c += text(C[0] + 30, C[1] + 6, ks.map(k => keys[k].key).join(' '), { size: small ? 16 : 17, weight: 600, anchor: 'start' });
     return c;
   };

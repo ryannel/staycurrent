@@ -33,7 +33,7 @@ function draw(t, _v, small) {
     s += path(`M${X0} ${base}H${X1}`, { colour: '--line', width: 1 });
     if (p.limit) {
       s += path(`M${X0} ${y(p.limit)}H${X1}`, { colour: '--ink', width: 1.4, dash: '6 5' });
-      s += text(X0 + 6, y(p.limit) - 8, small ? 'allowance 2,000' : 'source allowance 2,000', { size: 15, colour: '--ink', anchor: 'start' });
+      s += text(small ? X1 - 70 : X0 + 6, small ? y(p.limit) + 20 : y(p.limit) - 8, small ? 'allowance 2,000' : 'source allowance 2,000', { size: 15, colour: '--ink', anchor: 'start' });
     }
     let d = '';
     for (let k = 0; k <= 60; k++) {
