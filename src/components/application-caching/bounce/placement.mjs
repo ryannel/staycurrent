@@ -64,15 +64,18 @@ function panel(now, small, isShared, oy) {
   }
   s += database(...DB, 'Database');
   // Moving requests and answers.
-  let misses = 0, reads = 0;
+  let misses = 0, reads = 0, lookups = 0;
   for (const q of list) {
     const a = now - start(q.i), { key, colour } = keys[q.k];
     const S = q.target ? SB : SA, C = q.target ? CB : CA, bend = q.target ? bendB : bendA;
     if (a < 0) continue;
+    if (a >= L.look[1]) lookups++;
     if (a >= L.look[1] && !q.hit) misses++;
     if (a >= L.toDb[1] && !q.hit) reads++;
     s += travel(a, ...L.lb, A, LB, key, colour) + travel(a, ...L.srv, LB, S, key, colour) + travel(a, ...L.look, S, C, key, colour);
     s += pulse(a, L.look[1], ...C, q.hit ? '--cache' : '--miss', r, 0.5);
+    // What each lookup costs, shown as it happens: a round trip for the shared cache.
+    if (isShared && a >= L.look[0] && a < L.look[1] + 0.5) s += small ? text(C[0] + 6, C[1] - r - 10, '+0.4 ms', { size: 16, weight: 600, colour: '--muted', anchor: 'start' }) : text(C[0] + r + 10, C[1] + 6, '+0.4 ms', { size: 16, weight: 600, colour: '--muted', anchor: 'start' });
     if (q.hit) {
       s += travel(a, ...L.hitBack, C, S, key, '--cache') + travel(a, ...L.hitLb, S, LB, key, colour) + travel(a, ...L.hitApp, LB, A, key, colour);
     } else {
@@ -83,7 +86,9 @@ function panel(now, small, isShared, oy) {
     }
   }
   const tally = `${misses} ${misses === 1 ? 'miss' : 'misses'} · ${reads} database ${reads === 1 ? 'read' : 'reads'}`;
-  s += text(small ? 24 : 740, small ? oy + 480 : oy + 312, tally, { size: small ? 20 : 21, weight: 600, anchor: small ? 'start' : 'end' });
+  const cost = isShared ? `${lookups} ${lookups === 1 ? 'lookup' : 'lookups'} over the network, 0.4 ms each` : `${lookups} ${lookups === 1 ? 'lookup' : 'lookups'} in memory, under 1 µs each`;
+  s += text(small ? 24 : 740, small ? oy + 458 : oy + 290, tally, { size: small ? 20 : 21, weight: 600, anchor: small ? 'start' : 'end' });
+  s += text(small ? 24 : 740, small ? oy + 486 : oy + 318, cost, { size: 17, colour: '--muted', anchor: small ? 'start' : 'end' });
   return s;
 }
 
@@ -102,6 +107,6 @@ export const placement = makeScene({
   defaultVariant: 'story',
   draw,
   alt: 'Two arrangements receive the same requests for P7, P8 and P9, sent alternately to Server A and Server B. With a local cache inside each server, each server misses each product once: six misses and six database reads. With one shared cache across a network hop, each product misses once: three misses and three reads. Later requests hit in both.',
-  textAlternative: 'The load balancer sends P7 to Server A, then P7 to Server B, then P8 to A and B, then P9 to A and B, then two more requests. Each fill finishes before the same product is asked for again. With a cache inside each server process, A’s copy of P7 cannot answer B, so each server fills each product itself: six misses and six database reads, and each server ends up holding its own P7, P8 and P9. With one shared cache, B finds the copy A saved: three misses and three reads. The shared cache is reached over a network hop; the local copies are not. The final two requests hit in both arrangements.',
-  caption: 'The same six requests reach two servers. A copy inside Server A cannot answer Server B; a shared copy can, at the cost of a network hop on every lookup.',
+  textAlternative: 'The load balancer sends P7 to Server A, then P7 to Server B, then P8 to A and B, then P9 to A and B, then two more requests. Each fill finishes before the same product is asked for again. With a cache inside each server process, A’s copy of P7 cannot answer B, so each server fills each product itself: six misses and six database reads, and each server ends up holding its own P7, P8 and P9. With one shared cache, B finds the copy A saved: three misses and three reads. The final two requests hit in both arrangements. Every one of the eight lookups to the shared cache crosses the network, about 0.4 ms each; a lookup in a server’s own memory takes under a microsecond.',
+  caption: 'The same eight requests reach two servers: each product first at A, then at B, then two repeats. A copy inside Server A cannot answer Server B; a shared copy can, but every lookup, hit or miss, crosses the network.',
 });
