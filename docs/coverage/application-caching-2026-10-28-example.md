@@ -86,16 +86,16 @@ the same unchanged product. This routing order is an illustrative scenario,
 not a promise about every load-balancing policy.
 
 Figure 1 follows one P7 request through a miss, source read, fill and reply,
-then a second P7 request that hits the saved copy. Figure 2 introduces north's products P8 and P9; no extra prices or
-product attributes are needed there. P7 is coral, P8 purple, and P9 teal, with
+then a second P7 request that hits the saved copy. Figure 3 introduces north's products P8 and P9; no extra prices or
+product attributes are needed there. P7 is coral, P8 purple, and P9 blue (teal means a cached copy in the figure style), with
 the key printed on each request.
-Figure 2 sends the same key-and-server trace through local and shared arrangements.
+Figure 3 sends the same key-and-server trace through local and shared arrangements.
 Each completed fill precedes that key's next request. Each local process learns
 all three keys (six total misses); the shared cache learns them once (three).
 No updates, expiry, eviction or concurrent same-key cold fills occur in this
 placement scenario. After warming, all subsequent requests hit in both layouts.
 
-Figure 6 shows one illustrative 8 KiB cache filling from empty. P7 (2 KiB), P8
+Figure 7 shows one illustrative 8 KiB cache filling from empty. P7 (2 KiB), P8
 (1 KiB), P9 (2 KiB) and P10 (2 KiB) arrive in that order and are each requested often:
 7 KiB used, 1 KiB free. Then a 5 KiB answer that will be requested only once arrives (an
 invented price-history export), and the cache saves every result. The illustrated

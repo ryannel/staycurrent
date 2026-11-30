@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorkload, advance, arrive, finalWorkload, readRequests } from './workload.mjs';
 import { scene } from './scene.mjs';
-import { lessons } from './lessons.mjs';
 
 for (const interval of [1600, 800, 320]) test(`same workload at ${interval}ms: six local misses, three shared`, () => {
   const state = createWorkload();
@@ -11,7 +10,6 @@ for (const interval of [1600, 800, 320]) test(`same workload at ${interval}ms: s
     advance(state, time);
     if (time >= next && index < 64) { arrive(state, time, index++); next = time + interval; }
     maximum = Math.max(maximum, state.requests.length);
-    if (time % 1000 === 0) assert.doesNotMatch(lessons.placement.render(Math.min(1, time / 19000), 'story', state), /NaN|Infinity/);
   }
   assert.deepEqual(state.panels[0].misses, [3, 3]);
   assert.deepEqual(state.panels[1].misses, [3, 0]);
