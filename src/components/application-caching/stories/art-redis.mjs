@@ -93,7 +93,7 @@ function drawRequest(t, variant, small) {
   const steps = requestSteps[variant];
   const W = small ? 440 : 760, H = small ? 720 : 520;
   const A = small ? [55, 140] : [60, 215], S = small ? [195, 140] : [205, 215];
-  const C = small ? [355, 70] : [355, 95], D = small ? [355, 235] : [355, 345];
+  const C = small ? [355, 82] : [355, 95], D = small ? [355, 235] : [355, 345];
   const pts = { A, S, C, D };
   const bends = { SC: small ? -8 : -18, SD: small ? 8 : 18, AS: -14 };
   const units = steps.map(s => (s.kind === 'call' ? 2 : 1));
@@ -180,14 +180,14 @@ function drawPool(t, variant, small) {
     const active = holders.find(p => now >= p.at + 0.3 && now < p.end);
     const discarded = stalled && holders.some(p => now >= p.end);
     s += `<rect x="${PX}" y="${slotY(k) - 16}" width="${PW}" height="32" rx="8" fill="var(--color-surface)" stroke="var(${discarded ? '--miss' : active ? '--c0' : '--line'})" stroke-width="1.8"${discarded ? ' stroke-dasharray="5 5"' : ''}/>`;
-    if (active && stalled) s += bar(PX + 6, PX + 6 + (PW - 12) * clamp((now - active.at - 0.3) / 10), slotY(k), '--c0', 8, 0.5);
-    s += text(PX + PW / 2, slotY(k) + 6, discarded ? 'closed' : active ? (stalled ? 'waiting' : 'in use') : 'idle', { size: 16, colour: discarded ? '--miss' : active ? '--ink' : '--muted' });
+    if (active && stalled) s += bar(PX + 8, PX + 8 + (PW - 16) * clamp((now - active.at - 0.3) / 10), slotY(k) + 11, '--c0', 4, 0.7);
+    s += text(PX + PW - 12, slotY(k) + 5, discarded ? 'closed' : active ? (stalled ? 'waiting' : 'in use') : 'idle', { size: 16, colour: discarded ? '--miss' : active ? '--ink' : '--muted', anchor: 'end' });
   }
   for (let k = 0; k < 2; k++) {
     const holder = plan.find(p => p.gate === k && now >= p.at + 0.6 && now < p.end);
     s += `<rect x="${GX}" y="${gateY(k) - 16}" width="${PW}" height="32" rx="8" fill="var(--color-surface)" stroke="var(${holder ? '--db' : '--line'})" stroke-width="1.8"/>`;
-    s += text(GX + PW / 2, gateY(k) + 6, holder ? 'reading' : 'free', { size: 16, colour: holder ? '--ink' : '--muted' });
-    if (holder) s += bar(GX + 6, GX + 6 + (PW - 12) * clamp((now - holder.at - 0.6) / 19.6), gateY(k), '--db', 8, 0.5);
+    s += text(GX + PW - 12, gateY(k) + 5, holder ? 'reading' : 'free', { size: 16, colour: holder ? '--ink' : '--muted', anchor: 'end' });
+    if (holder) s += bar(GX + 8, GX + 8 + (PW - 16) * clamp((now - holder.at - 0.6) / 19.6), gateY(k) + 11, '--db', 4, 0.7);
   }
   let fullShown = false, busy = 0, served = 0, timedOut = 0, noConn = 0, sourceReads = 0;
   plan.forEach((p, i) => {
@@ -209,7 +209,7 @@ function drawPool(t, variant, small) {
         if (age < 0.6) pos = along(poolEdge, curve(poolEdge, g, 30), g, ease((age - 0.12) / 0.48));
         else if (now < p.end) pos = g;
       }
-      if (now >= p.at && now < p.at + 1.2 && !fullShown) { s += chip(PX - 18, slotY(1.5) - 0, 'pool full', '--miss', { anchor: 'end', size: 15 }); fullShown = true; }
+      if (now >= p.at && now < p.at + 1.2 && !fullShown) { s += chip(PX + PW / 2, slotY(3) + 40, 'pool full', '--miss', { size: 15 }); fullShown = true; }
     }
     // A timed-out request is turned away at the full source gate.
     if (p.slot !== null && stalled && now >= p.end && now < p.end + 0.8) {
