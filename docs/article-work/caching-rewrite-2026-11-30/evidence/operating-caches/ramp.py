@@ -21,12 +21,15 @@ def run(schedule, end, warm_v1=True):
         if k%int(1/dt)==0:
             out.append({'t':round(t),'f':f,'v1':round(acc['v1']),'v2':round(acc['v2']),'total':round(acc['v1']+acc['v2'])}); acc={'v1':0.0,'v2':0.0}
     return out
-sched=[(0,0.01),(60,0.05),(120,0.5),(125,0.10),(185,0.25),(245,0.45),(305,1.0)]
-res=run(sched,365)
+# Repair, 30 Nov: after the stop the rollout returns to its last good step (5%), as the change
+# record requires, and the run continues 90 s past the last step to show the settled level.
+sched=[(0,0.01),(60,0.05),(120,0.5),(125,0.05),(185,0.10),(245,0.25),(305,0.45),(365,1.0)]
+END=455
+res=run(sched,END)
 for r in res:
-    if r['t'] in (1,2,3,5,10,30,59,60,61,62,63,65,90,119,120,121,122,123,124,125,126,127,130,150,184,185,186,187,190,244,245,246,247,250,304,305,306,307,310,330,365): print(r)
-json.dump(res,open('ramp.json','w'))
+    if r['t'] in (1,30,60,61,120,121,125,126,155,185,186,215,245,246,275,305,306,335,365,366,370,395,400,425,455): print(r)
+print('totals', [r['total'] for r in res])
 print('max per phase:')
 for i,(a,f) in enumerate(sched):
-    b=sched[i+1][0] if i+1<len(sched) else 365
-    seg=[r['total'] for r in res if a<r['t']<=b]; print(f, a, b, 'peak',max(seg),'end',seg[-1])
+    b=sched[i+1][0] if i+1<len(sched) else END
+    seg=[r['total'] for r in res if a<r['t']<=b]; print(f, a, b, 'peak',max(seg),'end',seg[-1],'last 30 s max',max(seg[-30:]))
