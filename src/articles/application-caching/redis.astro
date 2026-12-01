@@ -1,343 +1,445 @@
 ---
 import { Code } from 'astro:components';
-import StoryFigure from '../../components/application-caching/stories/StoryFigure.astro';
-import adapter from '../../../docs/article-work/application-caching-2026-10-28/practice/cache_adapter.py?raw';
+import RedisFigure from '../../components/application-caching/redis/RedisFigure.astro';
+import source from '../../../docs/article-work/application-caching-2026-10-28/practice/north_cache.py?raw';
 const { hrefFor } = Astro.props;
 const download = (file: string) => `/learn/databases/application-caching/downloads/${file}`;
 
-// Code shown from the download is cut from the file itself, so the two cannot differ.
-const lines = adapter.split('\n');
+// Code shown here is cut from the downloadable file itself, so the two cannot differ.
+const lines = source.split('\n');
 function block(name: string) {
-  const start = lines.findIndex(l => new RegExp(`^\\s*(async )?def ${name}\\(`).test(l));
-  if (start < 0) throw new Error(`cache_adapter.py has no ${name}`);
+  const start = lines.findIndex(l => new RegExp(`^\\s*def ${name}\\(`).test(l));
+  if (start < 0) throw new Error(`north_cache.py has no ${name}`);
   const indent = lines[start].search(/\S/);
   let end = start + 1;
   while (end < lines.length && (lines[end].trim() === '' || lines[end].search(/\S/) > indent)) end++;
   while (lines[end - 1].trim() === '') end--;
-  const body = lines.slice(start, end);
-  return body.map(l => l.slice(indent)).join('\n');
+  return lines.slice(start, end).map(l => l.slice(indent)).join('\n');
 }
 function span(first: string, last: string) {
-  const a = lines.findIndex(l => l.startsWith(first)), b = lines.findIndex(l => l.startsWith(last));
-  if (a < 0 || b < a) throw new Error(`cache_adapter.py has no ${first}…${last}`);
+  const a = lines.findIndex(l => l.startsWith(first));
+  const b = lines.findIndex((l, i) => i >= a && l.startsWith(last));
+  if (a < 0 || b < a) throw new Error(`north_cache.py has no ${first}…${last}`);
   return lines.slice(a, b + 1).join('\n');
 }
-const settings = span('REQUEST_BUDGET', 'UNUSABLE = object()');
-const makeClient = block('make_client');
-const decodeCode = block('decode');
-const lookup = block('lookup') + '\n\n' + block('read_failed');
-const helpers = block('ttl_for') + '\n\n' + block('decoded');
-const readCode = block('read');
-const optionalWrite = block('optional_write');
-const errorKind = span('# A lookup that fails', '    return "command"');
-const readMany = block('read_many');
-const changePrice = block('change_price');
+const limits = span('CARD_DEADLINE = ', 'ERRORS_IN_A_ROW = 5');
+const makeRedis = block('make_redis');
+const scripts = (() => {
+  const a = lines.findIndex(l => l.startsWith('RESERVE = """'));
+  const p = lines.findIndex(l => l.startsWith('PUBLISH = """'));
+  const b = lines.findIndex((l, i) => i > p && l === '"""');
+  if (a < 0 || p < a || b < p) throw new Error('north_cache.py has no RESERVE…PUBLISH');
+  return lines.slice(a, b + 1).join('\n');
+})();
+const readEntry = block('read_entry');
+const cardCode = block('card');
+const callCode = block('call') + '\n\n' + block('failed');
+const fillCode = block('fill');
+const reserveCode = block('reserve_fill') + '\n\n' + block('fill_and_save');
+const saveCode = block('save');
+const waitCode = block('wait_for_fill');
+const cardsCode = block('cards');
+const updateCode = block('forget') + '\n\n' + block('change_price');
+const fetchCode = span('CARD_QUERY = ', ' where pr.shop') + '\n\n' + block('fetch_cards');
 
-const trace = `"CLIENT" "SETNAME" "staycurrent-product-adapter"
-"GET" "product:v1:north:P7:en-GB:GBP"
-"SET" "product:v1:north:P7:en-GB:GBP" "{\\"schema\\":1,…,\\"price_pence\\":2000,…}" "EX" "30"
-"GET" "product:v1:north:P7:en-GB:GBP"`;
-const lifetime = `async def main():
-    redis = make_client(socket_path)      # once, at startup
-    cache = ProductCache(redis, source)
+const sketch = `def mug_card():
+    key = "card:north:mug"
+    saved = cache.get(key)                  # look in the cache first
+    if saved is not None:
+        return saved                        # a hit: done
+    card = build_card(db.read_product("north", "mug"))   # a miss: ask the database
+    cache.set(key, card, expire_seconds=30)  # keep a copy for 30 seconds
+    return card`;
+const trace = `"GET" "card:v1:north:mug:en-GB:GBP:public"
+"EVALSHA" "c61630…" "1" "card:v1:north:mug:en-GB:GBP:public" "7c024f…" "2000"
+    "INFO" "server"
+    "SET" "card:v1:north:mug:en-GB:GBP:public" "filling:7c024f…:937234…" "NX" "PX" "2000"
+"EVALSHA" "e01b07…" "1" "card:v1:north:mug:en-GB:GBP:public" "7c024f…" "{\\"format\\":1,…}" "29997"
+    "INFO" "server"
+    "GET" "card:v1:north:mug:en-GB:GBP:public"
+    "SET" "card:v1:north:mug:en-GB:GBP:public" "{\\"format\\":1,…}" "PX" "29997"
+"GET" "card:v1:north:mug:en-GB:GBP:public"`;
+const value = `{"format": 1,
+ "context": ["north", "mug", "en-GB", "GBP", "public"],
+ "observed_at": 1796167921.933907,
+ "found": true,
+ "card": {"name": "Blue mug", "price": "20.00", "currency": "GBP"}}`;
+const startup = `cache = make_redis("redis.internal", 6379)    # once, when the process starts
+db = make_db("postgresql://…")
+cards = CardCache(cache, db)
+
+def mug_page(request):                          # every request shares cards
+    c = card_context(request)                   # shop, product, locale, currency, audience
     try:
-        await serve(cache)                # every request shares this client
-    finally:
-        await redis.aclose()              # once, at shutdown`;
-const truthy = `cached = decode(raw, ctx)
-if cached:
-    return cached`;
-const envelope = `{
-  "schema": 1,
-  "context": {
-    "shop": "north", "id": "P7",
-    "locale": "en-GB", "currency": "GBP"
-  },
-  "kind": "product",
-  "product": {
-    "id": "P7", "name": "Blue mug", "price_pence": 2000,
-    "currency": "GBP", "revision": 1
-  }
-}`;
-const ttls = `SET product:v1:north:P7:en-GB:GBP v EX 30   ->  TTL 30
-SET product:v1:north:P7:en-GB:GBP v2        ->  TTL -1   (plain SET removed the expiry)
-DEL product:v1:north:P7:en-GB:GBP           ->  TTL -2   (no such key)
-MSET product:v1:north:P10:en-GB:GBP …       ->  TTL -1`;
+        answer = cards.card(c)
+    except Unavailable:
+        return page_with_reduced_card(c)        # Handling cache misses' fallback
+    if isinstance(answer, Absent):
+        return not_found()
+    return page_with_card(answer.card)`;
 const run = `python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python adapter_demo.py
-# Change one source fact and inspect the returned prices and source-call counts:
-.venv/bin/python adapter_demo.py --initial-price-pence 1800`;
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python north_lab.py`;
+const output = `Redis 7.0.15 on 127.0.0.1:56407, PostgreSQL 16.15, redis-py 8.2.0, psycopg 3.3.9, Python 3.13.18
+PASS miss, fill and hit: miss filled £20.00 in 6.2 ms, then a hit in 0.48 ms; saved for 29.8 s
+PASS one client: 50 requests shared 1 connection from the pool
+…
+PASS late save: without a token the late £20.00 was cached; with one the save was refused and the next request filled £22.00
+…
+PASS stalled Redis: lookups gave up at the limit, then the cache was skipped; request times
+     [11.0, 11.1, 10.9, 11.0, 11.1, 0.6, 0.4, 0.8] ms; afterwards every product read its own card
+…
+All 16 cases passed.`;
 ---
-<p>The other articles in this collection draw the cache as a ring between a server and a database. In the shop, that ring is Redis, and the arrows are lines of Python. A request for the blue mug becomes a <code>GET</code>, perhaps a database read, and a <code>SET</code>. Those three calls are easy to write. Most of this article is about what happens around them: where the connection comes from, what the returned bytes mean, and what the code does when Redis is slow or the database fails.</p>
-<p>We will build that code as a small adapter, a class that sits between the shop's request handlers and Redis. It uses the asynchronous client from redis-py, the Python library Redis maintains, pinned at version 8.2.0. The finished adapter and its test driver are downloadable at the end.</p>
-<p>The numbers come from two places. The shop's traffic, timings and limits come from the collection's example: invented, but at a realistic scale. Behaviour described as observed was run against a disposable Redis 7.0.15 that the test script started and removed itself, on one machine with no network between client and server. Those timings show proportions, not production latency.</p>
-<p>Redis is the worked example, not the subject. The application decides the key, the stored format, how long a copy may be used and what to do when the cache fails. The same decisions arise with Valkey, Memcached or a cache inside the process.</p>
+<p>The overview of this collection wrote the mug’s cache in a few lines of Python. Look in the cache; on a miss, read the database, keep a copy for 30 seconds and return it.</p>
 
-<h2 id="product-request">Follow a product request</h2>
-<p>A customer opens the page for P7, the blue mug. One of the shop's 20 application servers receives the request. It asks Redis for the card stored under P7's key, <code>product:v1:north:P7:en-GB:GBP</code>. Nothing is stored yet, so Redis replies with nil, its word for "no such key".</p>
-<p>The server now reads the authoritative source, the shop's PostgreSQL database, and gets the mug at GBP 20.00. It wraps the product in a small JSON document and stores it with <code>SET key value EX 30</code>, which Redis acknowledges with <code>OK</code>. Then it returns the card to the customer. A second request for P7 sends the same <code>GET</code>, and this time the reply is the stored card. The database is not asked again.</p>
-<p>Here is what Redis saw during those two requests. <code>MONITOR</code> prints every command a Redis server receives; this trace was taken from the downloadable adapter on the disposable server, with the stored JSON shortened:</p>
-<pre><code>{trace}</code></pre>
-<p>Every line is a command from the server. Redis has no connection to PostgreSQL and never calls it. If the database must be read, the server reads it; if a copy should be kept, the server writes it. Redis stores bytes under keys and answers the commands it is sent.</p>
-<p>The first line, <code>CLIENT SETNAME</code>, comes from the client library when it opens a connection. The name makes the shop's connections recognisable in Redis's <code>CLIENT LIST</code>. We will come back to what the library does on a connection, because it matters when things go wrong.</p>
-<StoryFigure group="art-redis" kind="request" number={1} />
-<p><code>EX 30</code> gives the copy a lifetime of 30 seconds, counted from when Redis stores it. After that Redis removes the key, and the next request misses and reads the database again. Putting the value and its lifetime in one command matters, for reasons we will see when a key turns up with no lifetime at all.</p>
-<p>The saved copy is useful to later requests only. The request that wrote it already had its answer from the database before it sent the <code>SET</code>. So if Redis refuses the write, that request can still succeed. The cost lands on the next request, which finds nothing and reads the database again.</p>
-<p>The database read is different. Until it returns, the request has no answer. If it fails, the request fails, and nothing should be saved in its place: a timeout says nothing about whether the mug exists.</p>
+<Code code={sketch} lang="python" theme="css-variables" />
 
-<h2 id="client-lifetime">Reuse one client through the application</h2>
-<p>Each command travels over a connection to Redis. Opening a connection takes a network round trip, then a short exchange in which the client names itself and agrees the protocol. On the test machine, a fresh connection plus one <code>GET</code> took about 0.65 to 1.5 milliseconds, against about 0.1 milliseconds for a <code>GET</code> on a connection already open. Across a network, and with TLS, the gap is larger.</p>
-<p>So the client keeps connections open and lends them out. A redis-py client owns a <strong>connection pool</strong>. A command borrows a free connection, sends its request, reads the reply and returns the connection for the next command. The pool belongs to the client, so the client must live as long as the process:</p>
-<Code code={lifetime} lang="python" theme="css-variables" />
-<p>Create the client once at startup and close it once at shutdown. A client created per request pays for a new connection every time, and if it is never closed, its sockets pile up. The asynchronous client's connections belong to the event loop that opened them, so a process running several event loops needs one client for each.</p>
-<p>The adapter's client is built with every setting stated:</p>
-<Code code={makeClient} lang="python" theme="css-variables" />
-<p>Most of these settings replace a default that would be wrong here. <code>decode_responses=False</code> keeps each reply as the bytes Redis sent, because the adapter checks them itself before trusting them. We will take the others in turn, starting with the size of the pool.</p>
+<p>Then it owned up to what those lines leave out. They say nothing about a cache that is slow or unreachable, which is not the same thing as a miss. And they let a slow fill save an old price just after the price changed: the late save. The overview promised the complete version here.</p>
 
-<h3 id="pool-size">How many connections</h3>
-<p>In the shop's example, each server sends about 1,000 card lookups a second, and a lookup takes about 0.4 milliseconds from sending the command to reading the reply. How many are in progress at any moment? Multiply the arrival rate by the time each one takes:</p>
-<p><code>1,000 lookups/second × 0.0004 seconds = 0.4 lookups in flight</code></p>
-<p>This is Little's law, which <a href={hrefFor('cache-misses')}>Handling cache misses</a> uses for database fills. On average less than one connection is busy. A pool of four leaves plenty of room for bursts.</p>
-<p>Now suppose Redis stalls: it stays connected but stops answering. The shop allows any cache command 10 milliseconds, a limit we will place inside the request's budget later, so each lookup now waits the full 10 milliseconds before giving up. The same arithmetic gives <code>1,000 × 0.010 = 10</code> lookups in flight. Four of them hold the four connections. The other six find no connection free.</p>
-<p>What happens to those six depends on the kind of pool. redis-py's ordinary pool raises <code>MaxConnectionsError("Too many connections")</code> at once. Its <code>BlockingConnectionPool</code> makes the command wait for a connection instead, by default for up to 20 seconds, two thousand times the 10-millisecond budget for a lookup. A wait can be reasonable, but only if it fits inside that same 10 milliseconds. The adapter uses the ordinary pool and treats a full pool like any other temporary cache failure.</p>
-<p>A test run produced exactly this. With four warm connections, a 10-millisecond timeout and the Redis process stopped, ten concurrent lookups ended as four <code>TimeoutError</code>s after about 10.7 milliseconds and six <code>MaxConnectionsError</code>s within 0.02 milliseconds.</p>
-<p>State the pool size explicitly. If <code>max_connections</code> is left out, redis-py 8 allows 100 connections per client, and versions before 8.0 allowed 2<sup>31</sup>, which is effectively no limit. A pool that large never says "full" during a stall; it opens more connections to a server that is already in trouble.</p>
+<p>This article writes it: the read path that north’s twenty servers run, and the code you would copy. Several articles in this collection end by handing a decision to this one. The key comes from <a href={hrefFor('cache-keys')}>Cache keys</a>, the lifetimes from <a href={hrefFor('freshness')}>Freshness and invalidation</a>, the guard against the late save from <a href={hrefFor('versioned-fills')}>Versioned cache fills</a>, and the limits on database work from <a href={hrefFor('cache-misses')}>Handling cache misses</a>. Here they meet in one function.</p>
 
-<h3 id="gates">Three different limits</h3>
-<p>A failed lookup is a miss. The adapter goes on to read the database, as it would for any miss. During a stall that means every request on this server wants the database: 1,000 card fills a second, where the 94% hit ratio normally leaves about 60.</p>
-<p>The database cannot take that from all 20 servers. In the shop's load test, PostgreSQL sustained about 2,500 card fills a second before checkout missed its latency objective, so card fills are allowed 2,000 a second across the fleet. At the 20-millisecond median fill time, that is 40 fills in flight, or two on each server.</p>
-<p>The adapter enforces that share with a <strong>source gate</strong>: two slots for database reads, and one waiting place. A request that finds both slots taken may wait in that place, and takes the first slot that frees. It waits at most 50 milliseconds, never past its own deadline, because that is what a 150-millisecond request can spare. A slow database read, at the 99th percentile, takes 60 milliseconds:</p>
-<p><code>10 lookup + 50 wait + 60 read + 10 fill + 5 reserve = 135 ms</code></p>
-<p>A request that finds the waiting place taken too, or waits 50 milliseconds without a slot, gets <code>Busy</code>. That is the adapter's refusal, and the service answers with its fallback instead of a full card. <a href={hrefFor('cache-misses')}>Handling cache misses</a> uses the same two places and one waiting place, and covers what that fallback should be.</p>
-<p>Every way of reaching the database goes through the same gate: ordinary misses, rejected entries, timed-out lookups and lookups that found the pool full. A separate path for cache failures would leave the database unprotected at the moment it most needs protecting.</p>
-<StoryFigure group="art-redis" kind="pool" number={2} />
-<p>The driver ran ten requests through the adapter at once against the stopped Redis, with each database read delayed by 20 milliseconds to stand for a median fill. The order in which they reached the gate decided what happened. Four requests took the four connections and waited for Redis. The other six found no connection within a few hundredths of a millisecond, so they reached the gate first. Two took its slots and one took the waiting place. The last three found it full and got <code>Busy</code>.</p>
-<p>The four lookups timed out at about 10.7 milliseconds. Both database reads were still running and the waiting place was still taken, so all four got <code>Busy</code> as well. At about 20 milliseconds a slot freed and the waiting request read the database. Three requests were answered and seven got <code>Busy</code>. The database never had more than two of these reads at once.</p>
-<p>The gate also refuses work when Redis is healthy. Each server normally needs about 60 fills a second, and at about 20 milliseconds each that keeps a little over one fill in flight against two slots. Misses arrive at random, so a third often arrives while two are running.</p>
-<p>A model with random arrivals and the example's fill times, driving the adapter's own gate, shows how often. About one ordinary miss in seven got <code>Busy</code>. Without the waiting place it was more than one in four. With the same 40 places held as one pool for the whole fleet, the model refused about one in 300. Splitting an allowance into 20 fixed shares leaves each server little room above its average demand.</p>
-<p>So <code>Busy</code> means different things at different times. During a stall it is the gate protecting the database. With Redis healthy it says the per-server shares are too tight for the demand. The settings at the end of this article come back to what to do about each.</p>
-<p>The adapter has a third limit, a request gate of 64 calls on one event loop. It caps how many requests this adapter will hold at once, whatever they are waiting for. The pool limits connections to Redis, the source gate limits work sent to the database, and the request gate limits work held in the process. Each answers a different question, and none of them can stand in for the others.</p>
-<p>The pool also sets how many connections Redis must accept. Twenty servers with one process and four connections each make 80. Redis's default limit, <code>maxclients</code>, is 10,000. If <code>total_connections_received</code> in Redis's <code>INFO stats</code> climbs steadily, connections are being opened and discarded: a client created per request, or timeouts throwing connections away.</p>
+<p>We will follow one request for the blue mug through that function. Then we will break the world around it, one piece at a time. Redis will stall, then disappear. The price will change in the middle of a fill. Five requests will arrive at once, the cache will fill up, and the home page will ask for 24 cards together. Each time the questions are the same: what does the request get, what does the cache keep, and what do the counters say?</p>
 
-<h3 id="protocol">The connection handshake</h3>
-<p>Two smaller settings belong with the pool. From version 8.0, redis-py speaks the newer RESP3 protocol by default and opens every connection with <code>HELLO 3</code>. A server or proxy that rejects <code>HELLO</code> made every connection fail in 8.0 and 8.1; 8.2 falls back to the older RESP2 with a warning. Passing <code>protocol=2</code> or <code>protocol=3</code> removes the guesswork. The adapter uses 2, which every Redis-compatible server accepts.</p>
-<p><code>client_name</code> sends the <code>CLIENT SETNAME</code> seen in the trace. A connection with a name is much easier to find in <code>CLIENT LIST</code> when you are working out who is holding connections open.</p>
+<p>The code is Python. It uses redis-py 8.2, the Python client that Redis maintains, and psycopg 3 for PostgreSQL. It is written for a server that gives each request its own thread, as Django and Flask do; a later section says what changes with asyncio and with clients in other languages. Every branch described here was run against a real Redis and a real PostgreSQL, and the code and its lab are downloadable at the end.</p>
 
-<h2 id="usable-values">Decide whether a value can be used</h2>
-<p>A successful <code>GET</code> returns bytes. Redis neither knows nor checks what they mean. Another version of the application, a backfill script or a mistake in a key could have written them. Before returning them to a customer, the adapter checks that they describe the answer this request asked for.</p>
-<p>To make that check possible, the adapter stores an <strong>envelope</strong>: the product wrapped in a little metadata saying what format it is in and which request it answers.</p>
-<Code code={envelope} lang="json" theme="css-variables" />
-<p><code>schema: 1</code>, like the <code>v1</code> in the key, names the format of the stored value. <code>revision: 1</code> names the version of the product in the database. Raising the mug's price changes the revision; it does not change the format. The context repeats the shop, product, locale and currency the key was built from. <a href={hrefFor('cache-keys')}>Cache keys</a> explains why each part must be there.</p>
-<p>The adapter can now sort every reply into one of four kinds:</p>
+<h2 id="the-request">Following the mug’s request</h2>
+
+<p>A customer in Britain opens the mug’s page. The request reaches one of north’s servers. First, the server works out the card’s context: shop <code>north</code>, product <code>mug</code>, locale <code>en-GB</code> and currency <code>GBP</code>. The audience is <code>public</code>, because the customer is not signed in to a trade account. From that context it builds the key that Cache keys designed: <code>card:v1:north:mug:en-GB:GBP:public</code>.</p>
+
+<p>Then it sends one <code>GET</code> for that key, and one of three things happens.</p>
+
+<p>Usually the card is there. Redis sends it back about 0.4 ms later, and the server is done. That is a hit, and at the busiest time of day it is nearly every request for the mug.</p>
+
+<p>Sometimes the card is not there, because it expired or a price change deleted it. Then the server does what the overview’s sketch did: it reads the mug from the database, saves the card and replies.</p>
+
+<p>But before it reads, it does one thing the sketch never did. It reserves the key, by writing a placeholder there that says “a fill is under way”. That placeholder holds a <strong>fill token</strong>, and it is what stops the late save; it has a section of its own below. A miss costs a lookup, a reservation, a 20 ms build and a save: about 21 ms.</p>
+
+<p>And once in a while, Redis does not answer at all. The server waits 10 ms, gives up, builds the card from the database, and sends it without trying to save it. The customer gets the card at about 30 ms, a little later than after a miss, and nothing breaks.</p>
+
+<RedisFigure kind="path" number={1} />
+
+<p>Here is what Redis itself received for the first two requests after it started, a miss and then a hit, recorded with Redis’s <code>MONITOR</code> command in the lab. The indented lines are commands that ran inside two small scripts, which come up later. Long values are shortened. One step is left out too. The first time each script ran on this new Redis, Redis said it did not know the script, so redis-py loaded it with <code>SCRIPT LOAD</code> and sent it again. That costs one extra round trip, once.</p>
+
+<Code code={trace} lang="text" theme="css-variables" />
+
+<p>The rest of this article is about the code that sends those commands, and about every way a request can go differently.</p>
+
+<h2 id="one-client">One Redis client for the whole application</h2>
+
+<p>Before the first <code>GET</code> can go anywhere, the server needs a connection to Redis. Opening one is not free: a TCP handshake, often a TLS handshake, and a first command in which client and server agree on a protocol. Across a network that is several round trips before any useful work, and doing it for every request would cost more than the lookup it serves.</p>
+
+<p>So a server opens its connections once and reuses them. A <strong>connection pool</strong> keeps a few connections open; a request borrows one for each command and hands it straight back. In redis-py the pool lives inside the client object, so the rule is simple: make one client when the process starts, and share it between every request.</p>
+
+<Code code={makeRedis} lang="python" theme="css-variables" />
+
+<p>Most of those settings are time limits, and they get the next section.</p>
+
+<p>The pool’s size is easier. Little’s law says that the average number of connections in use is the rate of commands times how long each command holds a connection.</p>
+
+<p>At the peak, north’s 2,450 card requests a second, spread over twenty servers, come to about 120 a second on each. Most are hits needing one command, and the rest need three. That is about 140 commands a second, each holding a connection for 0.4 ms. So on average about 0.06 of a connection is busy, and a single connection would sit idle 94% of the time.</p>
+
+<p>The average is not what sizes a pool, though. Requests arrive in bunches, and a pool that is too small makes threads queue. Sixteen connections per server leaves room for bunches, and twenty servers then hold at most 320 connections between them, far below the 10,000 clients a Redis server accepts by default. In the lab, fifty requests in a row used exactly one connection, borrowed and returned fifty times.</p>
+
+<p>Two mistakes here look harmless. Creating a client inside the request handler opens and closes a connection for every request, and under load the server spends its time on handshakes. And a server that runs several worker processes needs one client per process, made after the process starts, because one connection cannot safely be shared by two processes.</p>
+
+<h2 id="time-limits">Time limits that fit the request’s deadline</h2>
+
+<p>The overview showed why a cache call needs a time limit: a timeout is no answer at all, and it spends the request’s time while it waits. So how long does redis-py wait if you don’t say?</p>
+
+<p>In version 8.2, a client made with no settings waits up to 5 seconds for each reply. If none comes, it retries, up to ten more times, pausing between attempts for a random time that grows towards a second.</p>
+
+<p>In the lab, Redis was frozen and such a client sent one <code>GET</code>. It took 59.8 seconds to raise its error, and 59.1 seconds in an earlier run. For a minute, the thread serving that request did nothing else, and every other request that reached the stalled cache joined it.</p>
+
+<RedisFigure kind="defaults" number={2} />
+
+<p>The defaults are not wrong for every program. A nightly batch job would rather wait a minute than fail. But a product page has a deadline, and its limits have to come from that deadline, not from the library.</p>
+
+<p>North gives the card 100 ms of the page’s time. By then, whatever has happened, the page shows the card or shows its fallback. Every limit in the code is chosen so that the slowest path through it still fits:</p>
+
+<Code code={limits} lang="python" theme="css-variables" />
+
+<p>Three of these govern the Redis client, and each answers a different question.</p>
+
 <ul>
-<li><strong>No key.</strong> Redis replied nil. This is a miss: read the database.</li>
-<li><strong>A valid product.</strong> The envelope matches the request and the product passes its checks. Return it.</li>
-<li><strong>An established absence.</strong> An earlier database read found no product P99 and saved that answer as an envelope with <code>kind: "not-found"</code>. Return "not found" without asking the database.</li>
-<li><strong>Anything else.</strong> Broken JSON, an old schema, a card for the south shop, a price stored as <code>true</code>, a value over 4 KiB. A card is about 1,000 bytes, so the adapter will not parse anything four times that size. Record it as unusable, answer from the database, and leave the entry where it is.</li>
+<li><strong>How long to wait for a reply:</strong> <code>socket_timeout</code>, 10 ms. This is the overview’s 10 ms. Strictly, redis-py applies it to each wait for data from the network, not to the whole command, but a reply as small as a card arrives in one piece, so in practice it limits the command.</li>
+<li><strong>How long to wait for a new connection to open:</strong> <code>socket_connect_timeout</code>, 10 ms. New connections are needed only at start-up and after a failure, but a Redis that has just failed is exactly when you would need one.</li>
+<li><strong>How long to wait for a free connection:</strong> the pool’s <code>timeout</code>, 2 ms. redis-py’s default pool never waits: once its 100 connections are in use, the next command fails at once with “Too many connections”. Its <code>BlockingConnectionPool</code> waits instead, for up to 20 seconds by default. North uses the blocking pool, with a wait short enough to fit the budget.</li>
 </ul>
-<StoryFigure group="art-redis" kind="replies" number={3} />
-<p>The decoder returns one of four things: a product, <code>None</code> for a cached absence, <code>MISS</code> when there was no entry, or <code>UNUSABLE</code> for an entry it rejects. The last two both send the request to the database, but only after a miss is the answer saved.</p>
-<Code code={decodeCode} lang="python" theme="css-variables" />
-<p><code>MISS</code> and <code>UNUSABLE</code> are plain <code>object()</code>s that exist only to be compared by identity. Neither can be confused with any value a decoder could produce, which is the point. <code>None</code> already has a meaning here: the database has said the product does not exist.</p>
-<p>That is why the caller tests <code>cached is not MISS</code>, by identity. A shorter test looks harmless:</p>
-<Code code={truthy} lang="python" theme="css-variables" />
-<p>Python treats <code>None</code> as false, so this code takes a cached absence for a miss. The symptom is odd. <code>GET product:v1:north:P99:en-GB:GBP</code> returns the not-found envelope, and <code>TTL</code> shows a few seconds left on it. Yet the database log shows a query for P99 on every request.</p>
-<p>In the driver, three P99 requests through this test made three database reads; through the sentinel test they made none. The same test would also discard any other value that happens to be false: an empty list of search results, an empty string or a count of zero.</p>
-<p>Only a successful database read can establish that P99 does not exist. A timeout or an error establishes nothing, so it is never saved as "not found". The adapter keeps absences for 5 seconds and products for 30. If P99 is created in the meantime, its old absence can still be served until it expires; <a href={hrefFor('cache-keys')}>Cache keys</a> covers what that short lifetime protects against.</p>
-<p>An unusable value is neither deleted nor saved over. Between this request's <code>GET</code> and a <code>DEL</code>, another request might have replaced it with a good value, and the delete would remove that instead. The 4 KiB limit stops the adapter parsing a huge value; it does not stop Redis sending one.</p>
-<p>Saving over it does harm in a rolling deploy. If a new release writes a format the old one rejects under the same key, each release would replace the other's cards, and fills would climb on both sides; <a href={hrefFor('cache-keys')}>Cache keys</a> works through that case. Left alone, the entry keeps serving the release that wrote it until its own TTL ends it. Until then, every read of it from this release goes to the database, which is why the adapter records each unusable value.</p>
 
-<h2 id="fill-failures">Keep the source result when a fill fails</h2>
-<p>Here is the adapter's complete read path. It takes the request's deadline, which we will come to in the next section:</p>
-<Code code={readCode} lang="python" theme="css-variables" />
-<p>The shape follows from the two kinds of work. Everything up to the database read is needed to produce an answer. Everything after it is optional. After an unusable value nothing follows: the adapter returns the database's answer and leaves the entry alone.</p>
-<p><code>encode</code> checks the database's result before it is either returned or saved; a product that fails the same checks as a cached one raises an error, so a bad result is neither cached nor served. Two small helpers choose the lifetime and record each decoded reply:</p>
-<Code code={helpers} lang="python" theme="css-variables" />
-<p>The fill runs through <code>optional_write</code>, which records a failure and returns:</p>
-<Code code={optionalWrite} lang="python" theme="css-variables" />
-<p>The driver checked this with a real refusal. With Redis limited to one byte of memory and told not to evict anything, it rejected the <code>SET</code> with an <code>OOM</code> error. The request still returned GBP 20.00, and the key stayed absent.</p>
+<p>The database read has its own limit, 50 ms, which PostgreSQL enforces with <code>statement_timeout</code>. Add up the worst case for every step, and even the slowest path the code allows finishes inside the deadline.</p>
 
-<h3 id="cache-or-source">A cache failure or a source failure</h3>
-<p>Suppose a minute of one server's logs shows two errors. A <code>GET</code> for P7 raised <code>TimeoutError</code>. Later, the database read for P8 failed with a statement timeout. They look alike, but they call for opposite responses.</p>
-<p>The cache timeout costs a copy, not an answer. The adapter treats it as a miss, reads the database through the source gate within the remaining deadline, and tries the fill as usual. Because the fill is optional, a cache that keeps failing slows the service down without stopping it.</p>
-<p>The database timeout costs the answer. The adapter lets the exception reach the caller and writes nothing. The service returns its fallback or an error, and the failure stays visible in the logs and metrics.</p>
-<p>Mixing them up goes wrong in either direction. If a cache timeout were treated like a database failure, a Redis stall would turn into an error on every request, although the database was healthy and could have answered within the gate. If a database failure were caught like a cache problem, it would disappear into the miss path. At worst it would be saved as "not found", although a timeout says nothing about whether P8 exists.</p>
-<p>So the adapter catches errors around cache commands only, and never around the database read. Here is the lookup that <code>read</code> calls, and the function that decides what a failed lookup means:</p>
-<Code code={lookup} lang="python" theme="css-variables" />
-<p>Around the <code>GET</code> it catches two families: <code>RedisError</code>, the base of everything redis-py raises, and Python's built-in <code>TimeoutError</code>, which <code>asyncio.timeout</code> raises when the adapter's own limit runs out. Everything else propagates, including cancellation.</p>
-<p><code>read_failed</code> records the error and sorts it. A temporary failure returns <code>MISS</code>, and the request carries on to the database through the gate. Any other kind raises <code>CacheFault</code>, an exception of the adapter's own. It reaches the caller as an error, as a database failure does, instead of sending every request to the database. The sorting is done by <code>error_kind</code>:</p>
-<Code code={errorKind} lang="python" theme="css-variables" />
+<RedisFigure kind="budget" number={3} />
+
+<p>Check the last bar whenever you change a limit. No request is likely to take that path, but it is the promise: if every wait runs to its limit, the card still arrives on time. A change that breaks it, such as a database limit of 80 ms, turns the deadline into a hope.</p>
+
+<h3 id="no-retries">No retries on the read path</h3>
+
+<p>The client is also told not to retry. That can look careless, so think about what a retry would do. If Redis is stalled, every attempt fails the same way, and each takes another 10 ms from the request. If the network lost one packet, a retry might succeed, but the request can simply read the database instead, as it would after a miss.</p>
+
+<p>A cache lookup is an optimisation. When it fails, the request has a perfectly good way to carry on without it, so time spent retrying is time taken from the database read that would have produced the answer. That is why <code>retry=Retry(NoBackoff(), 0)</code> is in the client, and why nothing above it retries either. If you do keep a retry somewhere, it has to fit inside the same 10 ms, and only one layer should own it, because retries at several layers multiply.</p>
+
+<h2 id="what-came-back">Hit, miss, absence, and an entry you cannot use</h2>
+
+<p>The overview’s sketch asked one question of what came back: is it <code>None</code>? In the real code, a <code>GET</code> can end in six different ways, and only two of them are a finished answer.</p>
+
+<p>A card’s key holds one of two things. While a fill is under way it holds a placeholder, the text <code>filling:</code> followed by a token, which a later section explains. Otherwise it holds the answer as JSON. The JSON carries the format version, the context the card was built for, the time its data was read from the database, and the card itself:</p>
+
+<Code code={value} lang="text" theme="css-variables" />
+
+<p>The code that reads a value sorts those bytes into one of five kinds, and a sixth covers a cache that gave no answer at all:</p>
+
+<RedisFigure kind="answers" number={4} />
+
+<Code code={readEntry} lang="python" theme="css-variables" />
+
+<p>Each kind applies a decision made in an earlier article.</p>
+
+<ul>
+<li><strong>A hit</strong> is a value in the current format, built for this exact context, that found the product. Only then is the card returned.</li>
+<li><strong>An absence</strong> is a value saying the product does not exist: <code>"found": false</code>. Cache keys explained why north remembers absence, for the teapot it stopped selling years ago, and why for 10 seconds rather than 30. In the lab, two requests for the teapot reached the database once.</li>
+<li><strong>A miss</strong> is no value at all. Only a miss leads to a reservation and a fill that is saved.</li>
+<li><strong>Filling</strong> means the key holds another request’s placeholder. This request waits for that fill instead of starting its own, as a later section shows.</li>
+<li><strong>Unusable</strong> covers everything else: a value this code cannot read, a format it does not know, or a card whose stored context differs from the request’s. The request builds its own card from the database, returns it, and leaves the entry exactly where it is.</li>
+</ul>
+
+<p>That last rule is Cache keys’ answer to rolling deploys. While old and new code run side by side, an entry in the new format is unusable to the old code. If the old code saved its own format over it, the two releases would replace each other’s entries for the whole deploy, and nearly every request would miss. In the lab, an entry in format 2 was refused, the card was built from the database, and the format 2 entry was still there afterwards, untouched.</p>
+
+<p>The context check is the last line of defence for keys. If two different contexts ever build the same key, the stored context will not match, and the entry is refused rather than shown to the wrong customer. In the lab, an entry holding south’s context under north’s key was refused. Outside deploys the count of unusable entries should stay near zero, and a rise is worth an alert.</p>
+
+<h2 id="failures">When Redis does not answer: errors are not misses</h2>
+
+<p>The sixth kind is the one the overview warned about. A miss is a quick, definite answer: the key is not there. A timeout is no answer at all. It says nothing about the key, and it has already used 10 ms of the request’s time.</p>
+
+<p>So the code keeps them apart from the start. Every cache call goes through one method, which returns the result, or a special value, <code>FAILED</code>, that cannot be mistaken for any reply Redis could send:</p>
+
+<Code code={callCode} lang="python" theme="css-variables" />
+
+<p>A failed lookup does not lead to a reservation, because a cache that could not answer a <code>GET</code> is not going to take a reservation either. The request builds the card from the database, within the limits on fill work in a later section, and returns it without trying to save it.</p>
+
+<p>Keeping the two apart matters for the counters as much as for the code. If timeouts were counted as misses, a stalled Redis would show up as a falling hit ratio, which looks like a problem with lifetimes or memory. Counted separately, it shows up as what it is: <code>cache timeout</code>, rising from zero. The counters here are deliberately plain; export them to whatever your servers already use for metrics.</p>
+
+<h3 id="cool-off">A short cool-off after repeated failures</h3>
+
+<p>One refinement saves a lot of waiting. If Redis has stopped answering, every request pays 10 ms to find that out again. So after five failures in a row, the code stops asking for one second, and requests go straight to the database. After that second, the next call tries Redis again. If it succeeds, the cache is back in use; if it fails, another second of rest begins. This is a small version of what is usually called a <strong>circuit breaker</strong>.</p>
+
+<p>In the lab, Redis was frozen and eight requests followed. The first five each waited out the limit and took about 11 ms. The other three skipped the cache and took under a millisecond.</p>
+
+<RedisFigure kind="cooloff" number={5} />
+
+<p>The cool-off is not only for the requests’ sake. A Redis that is struggling, rather than stopped, gets a second’s rest from twenty servers’ worth of timed-out commands and new connections, and that may be what lets it recover.</p>
+
+<h3 id="no-mix-ups">After a timeout, throw the connection away</h3>
+
+<p>A timeout hides a quieter danger. Suppose a request sends a <code>GET</code>, gives up after 10 ms and returns its connection to the pool. Redis then wakes up and sends the reply. The next request to borrow that connection sends its own <code>GET</code> and reads the previous request’s reply as its own. A customer looking at the mug is shown the bowl.</p>
+
+<p>This has happened. In March 2023, OpenAI traced a ChatGPT incident to this kind of fault in redis-py’s asyncio client. Some users saw the titles of other users’ conversations. A request cancelled at the wrong moment had left its reply on the connection, for the next request to read. It was recorded as CVE-2023-28859 and fixed in redis-py 4.4.4 and 4.5.4.</p>
+
+<p>redis-py 8.2 closes a connection when a read times out, so a late reply has nowhere to go. The lab checks this rather than trusting it: after Redis was frozen and woken again, it read back every product’s card and checked that each name matched the product asked for. If you use another client, check the same thing the same way.</p>
+
+<h2 id="fill-limits">A limit on fill work</h2>
+
+<p>Every path that misses, fails or refuses an entry ends in the same place: a database read. Normally that is about one request in ten. With Redis down it is every request, and the overview warned what follows. The database receives ten times its usual load and answers slowly, fills time out before they can be saved, and the cache cannot help even after it comes back.</p>
+
+<p>So fills go through a gate. Each server has a fixed number of <strong>fill slots</strong>, and a fill holds a slot for as long as it reads the database. <a href={hrefFor('cache-misses')}>Handling cache misses</a> set north’s limit: one fill at a time on each server, with at most two more waiting behind it, each for no more than 10 ms. A request that cannot get a slot gets <code>Unavailable</code>, and the page shows the fallback that article chose, a reduced card made from the mug’s name and price alone.</p>
+
+<RedisFigure kind="limit" number={6} />
+
+<Code code={fillCode} lang="python" theme="css-variables" />
+
+<p>The slots limit how many fills run at once, not how many start each second, and that difference is what makes them protective. While the database is quick, a slot is free again after 20 ms. One slot on each of twenty servers then allows 20 fills at a time, or 1,000 a second. That is the limit Handling cache misses chose, just below the 1,200 builds a second the database can run.</p>
+
+<p>If the database slows to 100 ms a fill, the same 20 slots allow only 200 fills a second, and the other requests get the fallback. The limit tightens by itself exactly when the database is struggling.</p>
+
+<p>How many slots, and what the fallback should be, are Handling cache misses’ decisions, made from what the database can carry. This code only applies them. That article also explains why the limit lives in each server rather than in Redis: one of the cases it guards against is Redis being unreachable. In the lab, with the slot busy, the next fill waited its 10 ms and was refused; with two fills already waiting, the one after was refused at once.</p>
+
+<p>Inside a slot, the database read has its own limit. The query runs in one <code>REPEATABLE READ</code> transaction, so that every part of it sees the database at one moment, as Freshness and invalidation recommended. Its <code>statement_timeout</code> is whatever is left of the deadline:</p>
+
+<Code code={fetchCode} lang="python" theme="css-variables" />
+
+<p>The code is strict about what a failure means. A product is <code>Absent</code> only when the query ran and returned no row for it. A timeout, a refused connection or any other error raises an exception instead. Cache keys showed what happens otherwise: one slow query saves “not found” for the shop’s most popular product. In the lab, with the prices table locked, a request for the spoon got <code>Unavailable</code> after 50 ms, and nothing was saved under the spoon’s key.</p>
+
+<h2 id="fill-token">The guarded fill: a token against the late save</h2>
+
+<p>Now the price changes in the middle of a fill. This is the race the overview called the late save. A request misses and reads the mug at £20. While it is still building its card, the price commits at £22 and the update deletes the card, but there is nothing to delete yet. Then the request saves its £20 card, with a fresh 30 seconds to live.</p>
+
+<p>Nothing in the overview’s sketch can prevent this, and nor can Redis’s ordinary commands, each of which is atomic on its own. The trouble is the order in which they ran. <a href={hrefFor('versioned-fills')}>Versioned cache fills</a> works through why, and builds the guard. Here it is in the form this code uses.</p>
+
+<p>Before the fill reads the database, it reserves the card’s key by writing a placeholder there with <code>SET … NX</code>, which writes only if the key is empty. The placeholder is <code>filling:</code>, then a random token, then the Redis process’s <code>run_id</code>, for example <code>filling:7c024f…:937234…</code>, and it lasts 2 seconds. When the fill comes back, it saves only if its own placeholder is still there. The check and the save run together in one small Lua script, which Redis runs with nothing else in between.</p>
+
+<p>The update needs no change at all. It deletes the card’s key, as it always did. If a fill is under way, that delete removes its placeholder, and when the fill tries to save, its token is gone and the save is refused. The token works because it lives in the very key the update deletes.</p>
+
+<RedisFigure kind="late" number={7} />
+
+<Code code={scripts} lang="python" theme="css-variables" />
+
+<Code code={reserveCode} lang="python" theme="css-variables" />
+
+<p>In the lab, the race was scheduled exactly, by running the price change in the middle of a fill. Without a token, the late £20 was saved after the delete and stayed for 30 seconds. With one, the save was refused, and the next request read £22 and saved it. The request caught in the middle still returned £20, which is right for a request that read the database before the change committed.</p>
+
+<h3 id="unknown-means-refuse">When Redis cannot vouch for a token, refuse</h3>
+
+<p>Notice what the save checks. It does not look for evidence that the token was revoked; it insists that the token is still there. Anything that makes it disappear means the save is refused, whether a delete, an expiry or a restart. That is the safe direction to fail. A refused save costs one more fill later, but a wrongly accepted one serves an old price for 30 seconds.</p>
+
+<p>Two cases make that matter.</p>
+
+<ul>
+<li><strong>A fill slower than its token.</strong> A placeholder lasts 2 seconds, the lifetime Versioned cache fills chose: a hundred times the 20 ms build, and short enough that a request dying in the middle of a fill holds up the next fill for at most 2 seconds. A fill that outlives its token cannot tell whether a delete came in the meantime, so its save is refused. In the lab, with a 20 ms token and a 40 ms fill, the card was returned and not saved.</li>
+<li><strong>A restart or a failover.</strong> A Redis restored from a snapshot can bring back a placeholder that a delete had removed, and a replica promoted in a failover may never have received the delete. Either way an old token is back. That is why the placeholder records the <code>run_id</code>, an identifier Redis gives each process when it starts, and why the save checks it. A restarted or promoted Redis has a different <code>run_id</code>, so the old token no longer matches. Versioned cache fills runs both cases on real servers.</li>
+</ul>
+
+<p>Newer servers offer part of this as a single command. Redis 8.4 and Valkey 8.1 accept <code>SET … IFEQ</code>, which writes only if the current value equals a given one. That can replace the token check without a script, but not the <code>run_id</code> check, which still needs one.</p>
+
+<h2 id="waiting">Waiting on someone else’s fill</h2>
+
+<p>The placeholder does a second job. While it is there, any other request for the mug finds <code>filling:</code> instead of nothing, and knows that someone is already filling this card.</p>
+
+<p>The overview counted what happens at the mug’s expiry. Requests keep arriving every 4 ms, the refill takes 20 ms, and about five requests miss before the new card is back. Each one reads the database for the same answer, possibly on five different servers. With the token in the shared cache, only the first request fills. The others find the placeholder, wait, and pick up the card when it appears.</p>
+
+<RedisFigure kind="crowd" number={8} />
+
+<Code code={waitCode} lang="python" theme="css-variables" />
+
+<p>A waiting request looks again every 5 ms for up to 50 ms, but never for so long that it could not still fill the card itself within the deadline. If the card appears, the request returns it and counts <code>waited for a fill</code>. If the wait ends without one, perhaps because the filling request died, the request builds the card itself. It stays inside the same fill limits, and it does not save the card, because it holds no token.</p>
+
+<p>In the lab, a first request held the token through a 30 ms fill, and a second arrived during it. The second found the placeholder, waited 32 ms and returned the first request’s card. The database was read once.</p>
+
+<p>This is how <a href={hrefFor('cache-misses')}>Handling cache misses</a> refines the overview’s “short-lived lock on the key”. Used for waiting, the token is a <strong>lease</strong>: it saves work, but correctness never depends on it. If it expires early, two requests fill, and that is all.</p>
+
+<p>Correctness comes from the delete revoking it, which is the guard in the previous section. One token does both jobs, as the leases in Facebook’s memcache did, and that is the reason to keep it as one token.</p>
+
+<p>So, to be plain about it: the lease that Handling cache misses describes and the fill token from Versioned cache fills are one key and one value. The key is the card’s own, <code>card:v1:north:mug:en-GB:GBP:public</code>. The value is <code>filling:</code>, the token and the <code>run_id</code>. It lasts 2 seconds, and the delete removes it. There is no second lock key.</p>
+
+<p>A separate stampede lock, with its own name or lifetime, would stop the crowd without stopping the late save. Worse, if waiters watched one key while the save checked the other, every save would be refused.</p>
+
+<h2 id="saves">A save that can fail without failing the request</h2>
+
+<p>By the time the code tries to save a card, the request already has its answer. So a save may fail for any reason at all without affecting the request. The code only counts why.</p>
+
+<Code code={saveCode} lang="python" theme="css-variables" />
+
+<p>A save can end without a copy in the cache in four ways, and each tells you something different.</p>
+
+<ul>
+<li><strong>Token gone.</strong> The key was deleted, the token expired, or Redis restarted. This is the guard at work. A steady trickle follows price changes; a flood means fills are too slow for their tokens.</li>
+<li><strong>Too old to save.</strong> Freshness and invalidation limited a card’s age to 30 seconds from its database read, not from its save. So the save’s lifetime is whatever remains of those 30 seconds, and a card already older than that is returned but not kept.</li>
+<li><strong>Out of memory.</strong> A Redis with a memory limit and the <code>noeviction</code> policy refuses writes once it is full. In the lab, with the limit forced down, first the reservation and then, in a second request, the save were refused with <code>OOM</code>, and both requests still returned the plate’s card. A cache in this state stops learning, as the overview showed, so this count should wake someone up. <a href={hrefFor('cache-memory')}>Cache memory and eviction</a> chooses the policy that avoids it.</li>
+<li><strong>The cache did not answer.</strong> A timeout or a lost connection, counted like every other cache call.</li>
+</ul>
+
+<h2 id="many-cards">Many cards in one round trip: MGET and pipelines</h2>
+
+<p>North’s home page lists 24 products under £21. Built with the code so far, the page would call the read path 24 times, one card after another. Each lookup is a round trip of 0.4 ms, so the lookups alone take about 10 ms. If three cards are missing, three separate fills follow, each about 21 ms.</p>
+
+<p>Redis can answer many lookups in one round trip. <code>MGET</code> takes a list of keys and returns their values in the same order, with nothing where a key is missing. A <strong>pipeline</strong> sends several commands without waiting for each reply, then reads all the replies together. With both, the home page needs just four trips. One looks up all 24 cards, and one reserves the three missing ones. One database query reads those three, and one more trip saves them.</p>
+
+<RedisFigure kind="batch" number={9} />
+
+<Code code={cardsCode} lang="python" theme="css-variables" />
+
+<p>Each card is read, reserved and saved by the same rules as before; only the trips are shared. A batch does not wait for other requests’ fills, because its missing cards cost one query together and waiting would save little. The whole query takes one fill slot, which undercharges a large batch, since 24 cards cost the database more than one; Handling cache misses discusses charging a batch more.</p>
+
+<p>In the lab, five cards were asked for at once, two of them already cached and one of them the teapot. One <code>MGET</code> found the two, one query read the other three, including the teapot’s absence, and one pipeline saved them. Asking for the same five again was all hits.</p>
+
+<p>One limit applies if north’s Redis is ever split into a cluster. A cluster spreads keys across slots on several servers, and a command naming several keys, such as <code>MGET</code>, must keep to one slot or it fails with a <code>CROSSSLOT</code> error. Cluster clients get around this by splitting a batch by slot, at one round trip per server. This code assumes a single Redis, and <a href={hrefFor('operating-caches')}>Operating a cache</a> covers when north would need a cluster.</p>
+
+<h2 id="update">The update: commit, then delete</h2>
+
+<p>The write side is short, because the guard needed nothing from it. The price changes in a database transaction, and after the commit the code deletes every card the mug has.</p>
+
+<Code code={updateCode} lang="python" theme="css-variables" />
+
+<p>“Every card” is more than one key. Cache keys gave the mug a card for each locale, currency and audience, eight keys in all. One <code>DEL</code> removes them all, and because every one of them is a key that a fill might have reserved, the same <code>DEL</code> revokes any fill under way for any of them. In the lab, all eight of the mug’s cards were cached; after the price change there were none, and the next request read £22.</p>
+
+<p>This is the overview’s bare commit-then-delete, and it keeps the gaps the overview listed. If the server crashes between the commit and the delete, or the delete times out, the old card lasts until its lifetime ends. The code counts a failed delete, but on its own it cannot do better. <a href={hrefFor('freshness')}>Freshness and invalidation</a> makes the delete reliable with a transactional outbox or change data capture, and either can sit behind this function without any change to the read path.</p>
+
+<h2 id="read-path">The whole read path</h2>
+
+<p>Here is the function every request calls. Each line of it has been through a section above.</p>
+
+<Code code={cardCode} lang="python" theme="css-variables" />
+
+<p>And this is how a request uses it. The client, the database pool and the card cache are made once, when the process starts:</p>
+
+<Code code={startup} lang="python" theme="css-variables" />
+
+<p>Put together, everything that can happen to a request has one outcome for the customer, one for the cache, and one counter.</p>
+
 <div class="cache-table-scroll"><table>
-<caption>What the adapter does with each kind of cache error</caption>
-<thead><tr><th scope="col">Kinds</th><th scope="col">Examples</th><th scope="col">What the adapter does</th></tr></thead>
+<thead><tr><th>What happened</th><th>The request gets</th><th>The cache keeps</th><th>Counted as</th></tr></thead>
 <tbody>
-<tr><th scope="row">Temporary: <code>timeout</code>, <code>connection</code>, <code>pool-exhausted</code>, <code>loading</code>, <code>server-busy</code></th><td>Timeout, lost connection, pool full, a restarted Redis still loading its data, a <code>BUSY</code>, <code>MASTERDOWN</code> or <code>TRYAGAIN</code> reply</td><td>On a lookup, treat as a miss and read the database through the source gate</td></tr>
-<tr><th scope="row">Needs repair: <code>access</code>, <code>command</code></th><td>Wrong password, missing ACL permission, <code>WRONGTYPE</code>, unknown command, any reply not listed</td><td>On a lookup, raise <code>CacheFault</code></td></tr>
-<tr><th scope="row">Writes only: <code>read-only</code>, <code>memory-rejected</code></th><td><code>READONLY</code> from a former primary after a failover, <code>OOM</code> when Redis is full</td><td>Record it and keep the database's answer, as for every error on a fill or an invalidation</td></tr>
+<tr><td>The card was there</td><td>The card, in 0.4 ms</td><td>The card</td><td><code>hit</code></td></tr>
+<tr><td>Nothing was there</td><td>The card, from the database</td><td>The new card, if its token survived</td><td><code>miss</code>, <code>fill</code>, <code>saved</code></td></tr>
+<tr><td>The price changed during the fill</td><td>The card it read</td><td>Nothing; the next request fills</td><td><code>save refused: token gone</code></td></tr>
+<tr><td>Another request was filling</td><td>That request’s card</td><td>That request’s card</td><td><code>filling</code>, <code>waited for a fill</code></td></tr>
+<tr><td>“Not found” was cached</td><td>Not found</td><td>The absence, for 10 s</td><td><code>absent</code></td></tr>
+<tr><td>An entry it cannot use</td><td>The card, from the database</td><td>The entry, untouched</td><td><code>unusable</code></td></tr>
+<tr><td>Redis did not answer</td><td>The card, from the database</td><td>Nothing</td><td><code>cache timeout</code> or <code>cache connection</code></td></tr>
+<tr><td>Five failures in a row</td><td>The card from the database, sooner</td><td>Nothing</td><td><code>cache skipped</code></td></tr>
+<tr><td>Redis was full</td><td>The card</td><td>Nothing</td><td><code>… refused: out of memory</code></td></tr>
+<tr><td>No fill slot came free</td><td>The page’s fallback</td><td>Nothing</td><td><code>fill refused: no slot</code> or <code>queue full</code></td></tr>
+<tr><td>The database timed out</td><td>The page’s fallback</td><td>Nothing, and never “not found”</td><td><code>fill failed</code></td></tr>
 </tbody>
 </table></div>
-<p>A wrong password will not fix itself, and sending every request to the database while it persists would only add a database problem to a configuration problem. <code>CacheFault</code> makes it loud instead.</p>
-<p>Three of the temporary kinds are replies from Redis itself. <code>BUSY</code> means a script or function has run past Redis's busy threshold, five seconds by default. Until the script ends or is killed, Redis replies <code>BUSY</code> to almost every other command.</p>
-<p><code>MASTERDOWN</code> comes from a replica that has lost its primary and is set not to serve possibly stale data. <code>TRYAGAIN</code> comes from a Cluster node while the keys of a multi-key command are moving between nodes. Each passes on its own, and the database is healthy throughout. Redis starts every error reply with a code like these, and redis-py keeps it as the error's <code>status_code</code>, which <code>error_kind</code> checks.</p>
-<p>The driver ran a script past a 100-millisecond threshold. The lookup got <code>BUSY</code>, the request read the database and was answered, and the fill failed the same way and was recorded. Had <code>BUSY</code> fallen into the needs-repair row, every card request would have failed while the database sat idle.</p>
-<p>Where an unrecognised reply goes is a choice with a cost either way. The adapter treats it as needing repair, so a new kind of fault is loud and does not quietly send every request to the database. The price is that a temporary reply nobody listed fails requests until someone adds it to the list.</p>
-<p>The order of the tests in <code>error_kind</code> matters. In redis-py, <code>AuthenticationError</code>, <code>MaxConnectionsError</code> and <code>BusyLoadingError</code> are all subclasses of redis-py's <code>ConnectionError</code>, while redis-py's <code>TimeoutError</code> is not. The adapter imports that class as <code>RedisConnectionError</code>, so it cannot be mistaken for Python's built-in <code>ConnectionError</code>.</p>
-<p>The error-handling example in Redis's own redis-py guide is a short illustration, and it catches <code>ConnectionError</code> and falls back to the database. In production that would catch a wrong password and miss a timeout, the opposite of what we want. The same example tests <code>if cached_value:</code> and sends every failure to the database with no limit.</p>
 
-<h2 id="deadlines">Fit the cache inside the request deadline</h2>
-<p>A product-card request has 150 milliseconds at the server. Whatever the cache does comes out of that time, and so does everything after it. The adapter therefore works from one deadline, an absolute time on the event loop's clock, passed in by the request:</p>
-<p><code>deadline = asyncio.get_running_loop().time() + 0.150</code></p>
-<p>A request handler computes this once when the request arrives and passes the same value to every call. If an earlier step has used 40 milliseconds, the adapter gets 110. Giving the cache a fresh 150 milliseconds would let the request overrun its budget without anyone choosing to.</p>
-<p>Inside that deadline, each cache command has its own smaller limit, collected at the top of the file with the other settings:</p>
-<Code code={settings} lang="python" theme="css-variables" />
-<p>A lookup gets 10 milliseconds, including getting a connection. A request that has to wait for the source gate waits at most 50 milliseconds. The database read gets whatever remains of the deadline. The fill gets at most 10 milliseconds, and less if that would eat into the last 5 milliseconds, which are kept for sending the answer. If less than 5 milliseconds are left, the fill is skipped.</p>
-<StoryFigure group="art-redis" kind="deadline" number={4} />
-<p>The 10-millisecond limit appears twice in the code, and both are needed. <code>socket_timeout</code> limits each wait for a reply on the socket. It does not cover getting a connection, opening one, or anything the client does between attempts. <code>asyncio.timeout(COMMAND_TIMEOUT)</code> around the command limits the whole call, and the request's <code>timeout_at(deadline)</code> limits everything together.</p>
+<p>Only in the last two rows does the customer go without the card, and in both it is the database saying it cannot do more. Everything that goes wrong with the cache costs time or a copy, never the answer.</p>
 
-<h3 id="retries">Retries spend the same deadline</h3>
-<p>A teammate notices timeouts during a Redis stall and enables three client retries with 10-millisecond backoff, raising the lookup limit so the retries have room to run. Each failed attempt now costs its 10-millisecond timeout plus 10 milliseconds of waiting before the next. Four attempts and three waits come to 70 milliseconds; on the test machine the stalled lookup gave up after 75. Only then does the database read start.</p>
-<p>If the database takes its 99th-percentile 60 milliseconds, the read ends at about 135 milliseconds. Fifteen milliseconds remain. After the 5-millisecond reserve, the fill has about 10, and with the same retry setting a fill against the stalled Redis could try to take 70. If the database slows to 100 milliseconds, the read would end at 175 milliseconds, so the deadline ends the request at 150 with no answer. With no retries, the same read would have started at 10 milliseconds and finished at 110.</p>
-<p>Retries in the cache client do not make the cache more available. During a stall, every attempt fails the same way, and the time they use is taken from the database read that would have produced the answer. If any cache retry is kept, it has to fit inside the lookup's own 10 milliseconds. <a href={hrefFor('cache-misses')}>Handling cache misses</a> shows how retries at several layers multiply, and why one layer should own them.</p>
-<p>Another teammate goes the other way and deletes the <code>retry=</code> argument, on the grounds that the library's defaults must be sensible. In redis-py 8.2.0, an asynchronous client created without <code>retry=</code> retries failed commands ten times, with randomised exponential backoff starting at 10 milliseconds and capped at 1 second. Its default socket timeouts are 5 seconds. Against the stopped Redis, a <code>GET</code> from such a client with a 10-millisecond socket timeout took 4.5 seconds to fail. With every default, it took 58 seconds.</p>
-<p>These defaults have changed in each major version. Versions 5 and earlier waited for ever and never retried. Versions 6 and 7 waited for ever and retried three times. Read the defaults in the source of the version you pin; the redis-py production guide still described older values when this article was written.</p>
-<p>In the adapter, deleting <code>retry=</code> would not stall a request for seconds. The <code>asyncio.timeout</code> around the lookup still ends it at 10 milliseconds: the driver ran this case, and the database read started about 10 milliseconds after the request. It does not change how many connections a stall costs either. A timed-out read closes its connection with or without retries, as the next section explains. Against the stopped Redis, 20 reads opened 39 new connections with the explicit zero, and 39 without it.</p>
-<p>The explicit zero matters elsewhere. Any call made without the adapter's own limit, such as a health check, an administrative script or a test's own housekeeping, gets the library's waits of 4.5 or 58 seconds. A retried write is a replay, which the next section shows going wrong. Inside a 10-millisecond window there is rarely time for one, but nothing in the code would tell that to a teammate who widens a window. And the default changes with the major version.</p>
-<p>Stating <code>Retry(NoBackoff(), 0)</code> puts the client's behaviour in the code, where the next reader can see it. The adapter does that, keeps one deadline through every call and skips the fill when time runs short.</p>
+<h2 id="testing">Testing every branch</h2>
 
-<h3 id="cancellation">What a timeout does to the command</h3>
-<p>When the adapter's limit cancels a <code>GET</code>, the client stops waiting. Redis does not know. If the command has already reached Redis, Redis runs it and writes a reply onto the connection. A timeout tells the client nothing about whether the command ran.</p>
-<p>For a <code>GET</code>, the unread reply is the danger. If that connection went back to the pool, the next command to borrow it would read the waiting reply as its own answer: possibly another request's card. This happened to ChatGPT in March 2023. A burst of cancelled requests left Redis replies on pooled redis-py connections, and some users were shown other users' data, including partial payment details. The fix, in redis-py 4.4.4 and 4.5.4, was to close a connection whenever a read is interrupted.</p>
-<p>redis-py 8.2.0 does the same. If reading a reply fails for any reason, including a timeout or cancellation, the client closes that connection. In a separate run, one <code>GET</code> was cancelled after 10 milliseconds on a pool of one connection. The next <code>GET</code>, for P8, opened a fresh connection and received P8's own value. The adapter's envelope check adds a second defence, because it rejects a card for the wrong product. OpenAI added a similar check afterwards.</p>
-<StoryFigure group="art-redis" kind="timeout" number={5} />
-<p>Each timeout therefore costs a new connection, about 0.65 to 1.5 milliseconds on the test machine and a full TLS handshake where TLS is used. If the 10-millisecond limit sits below Redis's normal latency under load, ordinary slowness becomes a stream of timeouts, each throwing away a connection and making Redis set up another while it is already busy. Choose the limit from Redis's measured latency at peak, then watch <code>total_connections_received</code> to see whether timeouts are causing churn.</p>
-<p>For a <code>SET</code>, the danger is the reverse: the write may still happen. In the driver, Redis was stopped after the lookup and before the fill. The client gave up on the <code>SET</code> after 10 milliseconds and recorded a failed fill. When Redis resumed, it read the command waiting on the socket, ran it, and the card was stored with a TTL of 30 seconds.</p>
-<p>That is one reason the adapter never queues a failed fill to send again after reconnecting. By the time the replay arrives, the price may have changed and the key been deleted. The replay would put back the old price with a fresh 30-second lifetime.</p>
-<p>A client retry is the same replay, hidden inside the library. In a separate run, a slow <code>SET</code> of revision 1 was applied late and then removed by another connection's <code>DEL</code>. The client's single retry wrote revision 1 again, with a new TTL of 30 seconds. The application saw one successful call.</p>
-<p>The adapter also starts no background task to finish a fill after the request has gone. If a fill does not fit, it is dropped, and a later miss fills the cache from a fresh database read.</p>
-<p>Every limit in this section works by cancelling whatever the request is waiting on, and Python's cancellation is cooperative. It interrupts code that is waiting on <code>await</code>. It cannot interrupt a blocking call, or code that catches and ignores cancellation. A real database adapter has to let cancellation through and release its own connections, or the deadline is only advice.</p>
+<p>Most of those rows never happen in a test that fills one card and reads it back. They need a stalled server, a full one, or a price change at exactly the wrong moment. So the lab makes each of them happen on purpose, against real servers it starts for the purpose, and checks what the request got, what the cache kept and what was counted.</p>
 
-<h2 id="source-updates">Change the source, then invalidate</h2>
-<p>The mug's price rises to GBP 22.00. The update commits in the database as revision 2, and only then does the adapter delete the cached card:</p>
-<Code code={changePrice} lang="python" theme="css-variables" />
-<p>The next read misses, reads revision 2 from the database and caches GBP 22.00. The second value returned, <code>invalidation_confirmed</code>, says whether the <code>DEL</code> succeeded.</p>
-<StoryFigure group="art-redis" kind="invalidate" number={6} />
-<h3 id="failed-invalidation">When the DEL times out</h3>
-<p>Suppose the <code>DEL</code> times out and the call returns <code>invalidation_confirmed = false</code>. The price change is committed; nothing in Redis can undo it. What the caller does not know is whether the <code>DEL</code> ran.</p>
-<p>Retry the <code>DEL</code>. It is safe to repeat: if the key has already gone, <code>DEL</code> removes nothing and returns 0. Do not retry the price update. A database write that times out may or may not have committed, and repeating it as though it certainly failed can apply it twice. That uncertainty belongs to the database adapter, which needs its own way to find out what happened.</p>
-<p>Until a <code>DEL</code> succeeds, readers can get GBP 20.00. The adapter wrote that card with <code>EX 30</code>, so it disappears at most 30 seconds after it was stored.</p>
-<h3 id="no-expiry">A key with no expiry</h3>
-<p>Now suppose a backfill script loaded the cards before the price change, and <code>TTL product:v1:north:P7:en-GB:GBP</code> returns -1. That means the key exists and has no expiry. If the <code>DEL</code> now times out, nothing will remove GBP 20.00 on its own. It stays until a <code>DEL</code> succeeds, until Redis evicts it under memory pressure with an eviction policy that allows it, or until something overwrites it with a value that does expire.</p>
-<p>The script probably used a plain <code>SET</code> with no <code>EX</code>. A plain <code>SET</code> also removes any expiry the key already had. <code>MSET</code>, which sets several keys at once, cannot set an expiry at all. These readings come from the disposable server:</p>
-<pre><code>{ttls}</code></pre>
-<p>Following the <code>SET</code> with a separate <code>EXPIRE</code> does not close the gap. Between the two commands the key exists with no expiry, and if the process stops or the second command fails, it stays that way. <code>SET … EX</code> sets both in one command. <code>KEEPTTL</code>, which keeps the old expiry, is the wrong choice for a fill, whose new copy should get its own 30 seconds. To find such keys, look for <code>TTL</code> -1 on card keys, or an <code>expires</code> count below <code>keys</code> in <code>INFO keyspace</code>.</p>
-<h3 id="late-fill">What a successful DEL cannot prevent</h3>
-<p>Even a successful <code>DEL</code> leaves a gap. Reader A misses, reads revision 1 from the database and pauses before its <code>SET</code>. The price update commits revision 2 and the <code>DEL</code> succeeds, removing nothing because the key is empty. Then reader A resumes and stores GBP 20.00 with a fresh 30-second TTL.</p>
-<p>The TTL measures time since this copy was stored. It cannot tell how old the data inside it is. <a href={hrefFor('freshness')}>Freshness and invalidation</a> works out what the shop can promise about the age of a card, and <a href={hrefFor('versioned-fills')}>Versioned cache fills</a> shows how a fill can be refused when a newer revision exists. Checkout already reads the price from the database inside its own transaction. Any read that needs the current state should do the same.</p>
+<p>It starts its own Redis and PostgreSQL in a temporary directory, checks that it is talking to those servers and no others, and removes them when it finishes. To freeze Redis it pauses the process with a signal, and to take Redis away it stops it. To schedule a race, it runs the price change from inside the fill, between the database read and the save, so the order is exact rather than left to two threads and luck.</p>
 
-<h2 id="mget">Read a page of cards with MGET</h2>
-<p>The north home page shows 24 product cards. Reading them one at a time costs 24 round trips. At 0.4 milliseconds each, that is about 9.6 milliseconds, nearly the whole 10-millisecond budget of a single lookup, spent waiting on the network.</p>
-<p>Sending all 24 lookups at once with <code>asyncio.gather</code> looks like the fix, but the pool has four connections. The first four lookups take them, and the other 20 raise <code>MaxConnectionsError</code> immediately, with Redis perfectly healthy. Through the adapter, those 20 became misses, and most of them got <code>Busy</code> at the source gate. Raising the pool to 24 would only move the problem to the next busy page.</p>
-<p><code>MGET</code> takes many keys and returns one reply per key, in order, with nil for each missing key. One command, one round trip, one connection. On the test machine, with client and Redis on one host, 24 sequential <code>GET</code>s took a median of 1.6 to 2.6 milliseconds, depending on the transport. That is about a tenth of a millisecond each, against the shop's 0.4 across a network. One <code>MGET</code> of the same keys took 0.14 to 0.28 milliseconds. The adapter's <code>read_many</code> uses it:</p>
-<Code code={readMany} lang="python" theme="css-variables" />
-<p>Each reply is decoded separately, so one unusable card is one database read, not a failed page. In the driver's page, only P7 was cached and usable; P8's key held a card for the south shop. The other 23 cards went to the database in one call, which took one slot of the source gate.</p>
-<p>That single slot undercharges the batch, because a query for 23 cards costs the database more than a query for one. If large batches are common, give each one more slots, or a separate allowance. <a href={hrefFor('cache-misses')}>Handling cache misses</a> charges a batch for its expected cost.</p>
-<p>The batch shares a single 10-millisecond limit, and it succeeds or fails as a unit. If <code>MGET</code> times out, all 24 cards are misses, and the whole page goes to the database through the same gate. The failure is recorded once, as one cache error, not as 24 misses. An error that needs repair raises <code>CacheFault</code>, exactly as it does for a single lookup.</p>
-<p>The fill needs care. <code>MSET</code> cannot set an expiry. redis-py's <code>pipeline()</code> sends several commands without waiting for each reply, but by default it also wraps them in a <code>MULTI</code>/<code>EXEC</code> transaction, which makes Redis hold the commands and run them together. Nothing depends on the cards being stored together, and a fill that stores only some cards is still useful.</p>
-<p>So the adapter passes <code>transaction=False</code> and sends one <code>SET … EX</code> per card it missed, each with its own 30 or 5 seconds. The rejected P8 card is not among them. In the driver's run, Redis counted one <code>MGET</code>, 22 <code>SET</code>s and no <code>MULTI</code> or <code>EXEC</code>. The products had TTLs of 30 seconds, the absent P99 had 5, and the south card was still there afterwards.</p>
-<p><code>MGET</code> also behaves differently from <code>GET</code> in two ways worth knowing before you rely on it.</p>
-<p>First, it hides a wrong type. If a list has somehow been stored under a card's key, <code>GET</code> fails with <code>WRONGTYPE</code> and the adapter raises <code>CacheFault</code>. <code>MGET</code> returns nil for that key instead. The adapter sees an ordinary miss, and its refill <code>SET</code> silently replaces the list. In the driver, that is exactly what happened. If the list belonged to another feature, its data is gone and no error was raised.</p>
-<p>Second, Redis Cluster splits keys across hash slots, and a multi-key command such as <code>MGET</code> must name keys in one slot or fail with a <code>CROSSSLOT</code> error. A cluster client either splits the batch by slot, as redis-py's <code>mget_nonatomic</code> does, or the keys share a hash tag that places them together. <a href={hrefFor('cache-keys')}>Cache keys</a> covers hash tags and <a href={hrefFor('operating-caches')}>Operating a cache</a> covers when the shop would need a cluster.</p>
+<p>Download these four files into one directory:</p>
 
-<h2 id="practice">Run the adapter and choose its settings</h2>
-<h3 id="run-it">Run the adapter</h3>
-<p>Download these files into one directory: <a href={download('cache_adapter.py')}>cache_adapter.py</a>, <a href={download('adapter_demo.py')}>adapter_demo.py</a>, <a href={download('cache_lab.py')}>cache_lab.py</a> and <a href={download('requirements.txt')}>requirements.txt</a>. The <a href={download('adapter-README.md')}>practice instructions</a> describe each exercise and its limits. You need Python 3.11 or later and a local <code>redis-server</code>:</p>
-<Code code={run} lang="bash" theme="css-variables" />
-<p>The driver uses the <code>redis-server</code> on your path, including the one Debian and Ubuntu packages install; add <code>--redis-server /path/to/redis-server</code> to use another.</p>
-<p>It starts its own Redis on a private Unix socket with TCP disabled, checks that it is talking to that process before writing anything, and removes it afterwards. It never accepts the address of an existing server. Add <code>--json adapter-results.json</code> to keep the versions, file hashes and outcomes of your run. Its checks expect 10-millisecond limits to hold, so on a heavily loaded machine one can fail; the driver says so, and a rerun on a quieter machine passes.</p>
-<p>The database is a labelled Python dictionary, so the driver can make it slow or make it fail on demand. Some failures are injected at the client; everything else runs against the real Redis:</p>
-<div class="cache-table-scroll"><table>
-<caption>What the driver checks</caption>
-<thead><tr><th scope="col">Exercise</th><th scope="col">How it runs</th><th scope="col">Expected result</th></tr></thead>
-<tbody>
-<tr><th scope="row">Miss, hit and expiry</th><td>Real Redis; expiry shortened with <code>PEXPIRE</code></td><td>Two reads make one database read; after expiry, a second</td></tr>
-<tr><th scope="row">Unusable values</th><td>Seven bad values stored in real Redis</td><td>Each causes one database read and stays in Redis unchanged; zero price and empty name stay valid</td></tr>
-<tr><th scope="row">Entry from a newer release</th><td>A schema 2 card stored in real Redis</td><td>Three reads make three database reads and no <code>SET</code>; once the entry expires, a miss saves a schema 1 card</td></tr>
-<tr><th scope="row">Cached absence</th><td>Real Redis; <code>if cached</code> test as a counterexample</td><td>Sentinel: no database reads for P99; truthiness: one per request</td></tr>
-<tr><th scope="row">Database failure</th><td>Injected in the dictionary</td><td>The error propagates; no not-found entry is written</td></tr>
-<tr><th scope="row">Cache failures</th><td>Injected connection and password errors; real <code>WRONGTYPE</code>; real <code>BUSY</code> from a long script</td><td>Connection error and <code>BUSY</code> fall back through the gate; the others raise <code>CacheFault</code></td></tr>
-<tr><th scope="row">Full source gate</th><td>Both slots held by the driver</td><td><code>Busy</code> after waiting 50 ms</td></tr>
-<tr><th scope="row">Rejected fill</th><td>Real <code>OOM</code> from Redis</td><td>The answer survives; nothing is stored</td></tr>
-<tr><th scope="row">Redis stall</th><td>Redis process stopped; 20 ms injected database delay</td><td>4 timeouts, 6 pool-full, 3 database reads (never more than 2 at once), 7 <code>Busy</code></td></tr>
-<tr><th scope="row">Client defaults</th><td>Redis stopped; client built without <code>retry=</code></td><td>The database read starts after about 10 ms</td></tr>
-<tr><th scope="row">Timed-out fill</th><td>Redis stopped between <code>GET</code> and <code>SET</code></td><td>The client records a timeout; Redis stores the card on resuming</td></tr>
-<tr><th scope="row">Deadlines</th><td>Injected slow <code>GET</code>, <code>SET</code> and database</td><td>Slow lookup falls back; slow fill is cut off or skipped; slow database read propagates</td></tr>
-<tr><th scope="row">Cancellation</th><td>Real blocked command, then cancelled</td><td>No fill is left running; the client reconnects and answers correctly</td></tr>
-<tr><th scope="row">Page of 24 cards</th><td>Real <code>MGET</code> and pipeline; injected <code>MGET</code> errors</td><td>One <code>MGET</code>, one database call, 22 <code>SET … EX</code>, no transaction; the rejected south card left in place; a lost connection is one error, not 24 misses</td></tr>
-<tr><th scope="row">Price change</th><td>Real <code>DEL</code>; injected <code>DEL</code> timeout</td><td>GBP 22.00 after a successful <code>DEL</code>; GBP 20.00 after a failed one</td></tr>
-</tbody>
-</table></div>
-<p>The injected failures test the adapter's branches. They do not reproduce packet loss, a real database failure or load across a fleet. Change one condition, such as the initial price, and compare the returned prices and database-call counts with the first run.</p>
+<ul>
+<li><a href={download('north_cache.py')}>north_cache.py</a>, the read path shown in this article;</li>
+<li><a href={download('north_lab.py')}>north_lab.py</a>, the lab;</li>
+<li><a href={download('requirements.txt')}>requirements.txt</a>, the three Python packages;</li>
+<li><a href={download('README.md')}>README.md</a>, the practice instructions, which list every case and its limits.</li>
+</ul>
 
-<h3 id="settings">Settings to supply before operating</h3>
-<p>The adapter's numbers come from the shop's example. Each has an owner, and each must be replaced for a real service:</p>
-<div class="cache-table-scroll"><table>
-<caption>Where each adapter setting comes from</caption>
-<thead><tr><th scope="col">Setting</th><th scope="col">Value</th><th scope="col">Comes from</th></tr></thead>
-<tbody>
-<tr><th scope="row">Deadline</th><td>150 ms</td><td>The request's budget, passed in by the handler; the constant is only a default</td></tr>
-<tr><th scope="row">Cache command timeout</th><td>10 ms</td><td>The agreed limit for a cache command, checked against Redis's latency at peak</td></tr>
-<tr><th scope="row">Client retries</th><td>0</td><td>Policy: a cache failure becomes a miss inside the same deadline</td></tr>
-<tr><th scope="row">Pool size</th><td>4</td><td>Lookups in flight: 0.4 normally, 10 in a stall</td></tr>
-<tr><th scope="row">Source gate</th><td>2 slots, 1 waiting place, 50 ms wait</td><td>The database's allowance: 2,000 fills a second at 20 ms is 40 in flight, shared by 20 servers. The wait is what the budget can spare</td></tr>
-<tr><th scope="row">TTLs</th><td>30 s and 5 s</td><td>The agreed freshness policy for products and absences</td></tr>
-<tr><th scope="row">Request gate and reserve</th><td>64 calls, 5 ms</td><td>Local choices for this process</td></tr>
-</tbody>
-</table></div>
-<p>The source gate is the setting most likely to be changed in the wrong direction. Suppose a teammate sees too many <code>Busy</code> responses and raises it to 8 on all 20 servers. The fleet can now run 160 fills at once against an allowance of 40, four times over. At 20 milliseconds a fill, that is up to 8,000 fills a second, well past the 2,500 at which checkout missed its latency objective in the load test.</p>
-<p>First ask when the <code>Busy</code> responses came. During a Redis stall they are the gate doing its job. The remedy is needing fewer database reads: a better hit ratio, or one fill shared among the requests that want the same card, as <a href={hrefFor('cache-misses')}>Handling cache misses</a> describes.</p>
-<p>With Redis healthy, they are the sizing signal from earlier: about one ordinary miss in seven with two slots and one waiting place per server. Shared fills help there too. So does a limit the whole fleet shares, enforced at the database or in a service in front of it, which gives the same 40 places to whichever servers need them at that moment. Raising every server's share past the allowance fixes neither.</p>
-<p>To adapt the code, supply a database adapter that returns the agreed representation, commits changes with its own transaction rules and respects cancellation. Choose the freshness allowance, the source allowance and the pool size from your own measurements. The endpoint, authentication and TLS settings come from your deployment, which <a href={hrefFor('operating-caches')}>Operating a cache</a> covers.</p>
-<p>Then count each outcome separately: hits, unusable values, cache errors by kind, skipped and failed fills, and database reads. A request that succeeded from the database can still be the first sign of a cache that has stopped saving any work.</p>
+<p>You need Python 3.11 or later, <code>redis-server</code> and PostgreSQL’s server programs on your machine, and an ordinary user account, because PostgreSQL will not run as root. Then:</p>
 
-<section aria-labelledby="numbers">
-<h2 id="numbers">Where the numbers come from</h2>
-<p>The shop's traffic, latencies and allowances come from the collection's example record. They are invented figures at a realistic scale, not measurements of a running service. That covers the fleet and its request rate, the lookup time and hit ratio, the fill times, the load test and the database allowance, and the request budget with its cache timeout. The waiting place, the 50-millisecond wait, the request gate of 64 and the 5-millisecond reserve are this adapter's own choices.</p>
-<p>Observed results come from runs on 30 November 2026 on one shared Linux machine. They used Redis 7.0.15, Python 3.13.18 and redis-py 8.2.0, against Redis servers the scripts started and removed themselves.</p>
-<p>A stall was modelled by stopping the Redis process with <code>SIGSTOP</code>. The slow write in the retry run used <code>DEBUG SLEEP</code> on another connection, and the <code>BUSY</code> reply came from a Lua script looping past a busy threshold lowered to 100 milliseconds. Timings varied by up to a factor of three between runs. The stalls with default retries depend on random backoff, so their length also varies.</p>
-<p>The source gate's refusals in normal service come from a model, not from a running shop. Misses arrived at random at 60 a second, and each admitted read slept for a time drawn from a distribution with the example's 20-millisecond median and 60-millisecond 99th percentile. These drove the adapter's own gate for 40 seconds with and without the waiting place, and a simple simulation of the same arrivals gave the same shares. The fleet-wide comparison simulates 1,200 misses a second against 40 shared places.</p>
-<p>Library defaults and behaviour were read from the redis-py 8.2.0 source; where Redis's documentation for redis-py disagrees with it, the source is cited. The driver's database is a dictionary, and its delays are injected. The figures draw these runs and the example's numbers, and the timing of their animations is illustrative. A reused connection handing one request another's reply is drawn from the incident report, not from a run.</p>
-</section>
+<Code code={run} lang="sh" theme="css-variables" />
+
+<p>The lab runs sixteen cases in a few seconds and prints a line for each. Here is part of the output from the run behind this article:</p>
+
+<Code code={output} lang="text" theme="css-variables" />
+
+<p>Add <code>--library-defaults</code> to repeat the minute-long wait of a client left at its defaults. When you change the code, change the lab with it, and give any new branch a case before trusting it.</p>
+
+<h2 id="other-stores">Other stores and other clients</h2>
+
+<p>Nothing in the design depends on Redis in particular, but the details do.</p>
+
+<ul>
+<li><strong>Valkey</strong> accepts every command used here, scripts included. Since version 8.1 it also has <code>SET … IFEQ</code>, which Redis gained in 8.4.</li>
+<li><strong>Memcached</strong> has no scripts, but its meta protocol has the same token built in. A lookup with the <code>N</code> flag creates an empty placeholder on a miss and tells exactly one caller, with a <code>W</code> flag, that it has won the right to fill; later callers see a <code>Z</code> flag and can wait. The save can compare the placeholder’s CAS value, so a delete in between makes it fail.</li>
+<li><strong>An in-process cache</strong>, such as Caffeine in Java, has no network to time out, and its loader can share one fill among the threads waiting for a key. Within one server, that replaces the token’s waiting. It cannot stop the late save across servers, because it hears nothing of the other servers’ deletes.</li>
+<li><strong>redis-py’s asyncio client</strong> takes the same settings. Use a recent version, for the cancellation fix above; wrap each call in <code>asyncio.timeout</code> if you want one limit to cover the whole command; and use <code>asyncio.Semaphore</code> for the fill slots.</li>
+<li><strong>Clients in other languages</strong> have their own defaults for timeouts, retries and pools, and some retry without being asked. Before trusting one, freeze a Redis and time a lookup, as the lab does.</li>
+</ul>
+
+<h2 id="leaves">What this code leaves to Operating a cache</h2>
+
+<p>The read path is finished, but a Redis in service needs more than code. The connection here has no password and no encryption, which is fine for a lab and not for a shop. The counters exist, but nothing yet watches them. And the single Redis has to be deployed somewhere, with a plan for when it fails. Choosing that deployment, limiting who can reach the cache, and turning the counters into alerts are the work of <a href={hrefFor('operating-caches')}>Operating a cache</a>.</p>
 
 <section class="essay-sources" aria-labelledby="sources">
 <h2 id="sources">Sources and further reading</h2>
+<p id="numbers"><strong>About the numbers.</strong> North, its products and its prices are invented and shared across this collection, and so are the round numbers this article uses for a request: the 0.4 ms lookup and save, the 20 ms card build, the 30-second card lifetime, the 10-second absence lifetime, the overview’s 10 ms limit on a cache call, and the 2,450 card requests a second from Deciding what and where to cache. The fill limit, one fill at a time per server with two waiting, and the 1,000 and 1,200 builds a second, come from Handling cache misses, and the 2-second placeholder from Versioned cache fills. The 100 ms deadline, the other limits and the 100 ms slow fill are this article’s illustrations. The times in Figures 1, 3, 8 and 9 add up those round numbers, and the figures’ clocks show order, not measured durations.</p>
+<p>Observed in runs of the downloadable lab on 1 December 2026, the last of them using the files as downloaded from the built site, on a shared virtual machine, with Redis 7.0.15, PostgreSQL 16.15, redis-py 8.2.0, psycopg 3.3.9 and Python 3.13: the commands Redis received for a miss and a hit; one connection for fifty requests; the outcome of every case described as “in the lab”; the request times while Redis was frozen, 10.9 to 11.1 ms and then 0.4 to 0.8 ms; and the 59.8 seconds a client left at redis-py’s defaults took over one <code>GET</code> to a frozen Redis, 59.1 seconds in an earlier run. The lab’s database was local, so its reads took well under a millisecond rather than north’s 20 ms. redis-py’s defaults were read from the source of version 8.2.0. The script, its output and the record of the runs are kept with this article’s working files.</p>
 <ul>
-<li>Redis commands: <a href="https://redis.io/docs/latest/commands/get/">GET</a>, <a href="https://redis.io/docs/latest/commands/set/">SET</a> (expiry options, <code>KEEPTTL</code>, and a plain <code>SET</code> discarding the expiry), <a href="https://redis.io/docs/latest/commands/mget/">MGET</a>, <a href="https://redis.io/docs/latest/commands/del/">DEL</a>, <a href="https://redis.io/docs/latest/commands/ttl/">TTL</a> and <a href="https://redis.io/docs/latest/commands/expire/">EXPIRE</a>.</li>
-<li>Redis, <a href="https://redis.io/docs/latest/develop/using-commands/pipelining/">Pipelining</a> and <a href="https://redis.io/docs/latest/develop/using-commands/multi-key-operations/">Multi-key operations</a>: round trips, and why multi-key commands need one hash slot in a cluster.</li>
-<li>Redis, <a href="https://redis.io/docs/latest/develop/clients/pools-and-muxing/">Connection pools and multiplexing</a>, and the redis-py guides to <a href="https://redis.io/docs/latest/develop/clients/redis-py/connect/">connecting</a>, <a href="https://redis.io/docs/latest/develop/clients/redis-py/produsage/">production usage</a> and <a href="https://redis.io/docs/latest/develop/clients/redis-py/error-handling/">error handling</a>. Their stated defaults predate redis-py 8.</li>
-<li>redis-py 8.2.0 source: <a href="https://github.com/redis/redis-py/blob/v8.2.0/redis/_defaults.py">_defaults.py</a>, <a href="https://github.com/redis/redis-py/blob/v8.2.0/redis/asyncio/client.py">asyncio/client.py</a>, <a href="https://github.com/redis/redis-py/blob/v8.2.0/redis/asyncio/connection.py">asyncio/connection.py</a>, <a href="https://github.com/redis/redis-py/blob/v8.2.0/redis/asyncio/retry.py">asyncio/retry.py</a> and <a href="https://github.com/redis/redis-py/blob/v8.2.0/redis/exceptions.py">exceptions.py</a>: defaults, the retry loop, closing a connection after an interrupted read, pool behaviour and exception classes.</li>
-<li>Redis, <a href="https://github.com/redis/redis/blob/7.0/redis.conf">redis.conf for 7.0</a>: <code>busy-reply-threshold</code>, five seconds by default, after which Redis answers <code>BUSY</code>, and <code>replica-serve-stale-data</code> with its <code>MASTERDOWN</code> reply; the <a href="https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/">Redis Cluster specification</a> for <code>TRYAGAIN</code>.</li>
-<li>redis-py release notes: <a href="https://github.com/redis/redis-py/releases/tag/v6.0.0">6.0.0</a> (retries by default) and <a href="https://github.com/redis/redis-py/releases/tag/v8.0.0">8.0.0</a> (5-second timeouts, ten retries, a pool of 100, RESP3).</li>
-<li>OpenAI, <a href="https://openai.com/index/march-20-chatgpt-outage/">March 20 ChatGPT outage: here's what happened</a>, 2023; redis-py <a href="https://github.com/redis/redis-py/issues/2624">issue 2624</a> and <a href="https://nvd.nist.gov/vuln/detail/CVE-2023-28859">CVE-2023-28859</a>.</li>
-<li>Python, <a href="https://docs.python.org/3/library/asyncio-task.html#timeouts">asyncio timeouts</a>: absolute deadlines and cooperative cancellation.</li>
-<li>Valkey, <a href="https://valkey.io/commands/set/">SET</a>: the same commands for everything used here.</li>
-<li>On this site: <a href={hrefFor('cache-misses')}>Handling cache misses</a> for fleet-wide limits, fallbacks and retry budgets, <a href={hrefFor('cache-keys')}>Cache keys</a> for key identity and cached absence, <a href={hrefFor('freshness')}>Freshness and invalidation</a> and <a href={hrefFor('versioned-fills')}>Versioned cache fills</a> for the late-fill race, and <a href={hrefFor('operating-caches')}>Operating a cache</a> for deployment and diagnosis.</li>
+<li>redis-py <a href="https://pypi.org/project/redis/8.2.0/">8.2.0</a>, source files <code>_defaults.py</code> (5-second timeouts, ten retries and their backoff), <code>retry.py</code> (the errors retried by default) and <code>connection.py</code> (the default pool of 100, <code>BlockingConnectionPool</code>’s 20-second wait, and closing a connection after a read times out).</li>
+<li>Redis, <a href="https://redis.io/docs/latest/develop/clients/pools-and-muxing/">Connection pools and multiplexing</a> and the redis-py guide to <a href="https://redis.io/docs/latest/develop/clients/redis-py/produsage/">production usage</a>: sharing a client, timeouts and retries.</li>
+<li>Redis commands: <a href="https://redis.io/docs/latest/commands/get/">GET</a>, <a href="https://redis.io/docs/latest/commands/set/">SET</a> (<code>NX</code>, <code>PX</code>, and <code>IFEQ</code> from 8.4), <a href="https://redis.io/docs/latest/commands/mget/">MGET</a>, <a href="https://redis.io/docs/latest/commands/del/">DEL</a>, <a href="https://redis.io/docs/latest/commands/evalsha/">EVALSHA</a>, <a href="https://redis.io/docs/latest/commands/info/">INFO</a> (<code>run_id</code>) and <a href="https://redis.io/docs/latest/commands/monitor/">MONITOR</a>.</li>
+<li>Redis, <a href="https://redis.io/docs/latest/develop/programmability/eval-intro/">Scripting with Lua</a> (scripts run atomically), <a href="https://redis.io/docs/latest/develop/using-commands/pipelining/">Pipelining</a>, <a href="https://redis.io/docs/latest/develop/reference/eviction/">Key eviction</a> (<code>noeviction</code> and its out-of-memory errors), the <a href="https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/">Cluster specification</a> (hash slots and <code>CROSSSLOT</code>) and <a href="https://redis.io/docs/latest/develop/reference/clients/">Client handling</a> (<code>maxclients</code>, 10,000 by default).</li>
+<li>Nishtala et al., <a href="https://www.usenix.org/system/files/conference/nsdi13/nsdi13-final170_update.pdf">Scaling Memcache at Facebook</a>, NSDI 2013, §3.2.1: leases, which stop stale sets because a delete invalidates the lease token, and which also let other clients wait instead of filling.</li>
+<li>OpenAI, <a href="https://openai.com/index/march-20-chatgpt-outage/">March 20 ChatGPT outage: Here’s what happened</a>, 2023, and <a href="https://nvd.nist.gov/vuln/detail/CVE-2023-28859">CVE-2023-28859</a>: a cancelled request in redis-py’s asyncio client leaving its reply for an unrelated request.</li>
+<li>PostgreSQL 16: <a href="https://www.postgresql.org/docs/16/runtime-config-client.html">statement_timeout</a> and <a href="https://www.postgresql.org/docs/16/transaction-iso.html">transaction isolation</a>. psycopg 3: <a href="https://www.psycopg.org/psycopg3/docs/advanced/pool.html">connection pools</a>.</li>
+<li>Valkey, <a href="https://valkey.io/commands/set/">SET</a>: <code>IFEQ</code> from 8.1. Memcached, <a href="https://github.com/memcached/memcached/blob/master/doc/protocol.txt">protocol.txt</a>: the meta commands’ <code>N</code>, <code>W</code> and <code>Z</code> flags and CAS comparison.</li>
+<li>Little, “A Proof for the Queuing Formula L = λW”, <em>Operations Research</em> 9(3), 1961: the average number in a system as arrival rate times time spent, used here to size the pool.</li>
+<li>Amazon Builders’ Library, <a href="https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/">Timeouts, retries and backoff with jitter</a>: setting timeouts, and how retries at several layers multiply.</li>
+<li>On this site: <a href={hrefFor('cache-keys')}>Cache keys</a> for the key, cached absence and unusable entries; <a href={hrefFor('freshness')}>Freshness and invalidation</a> for lifetimes, the age limit and the reliable delete; <a href={hrefFor('versioned-fills')}>Versioned cache fills</a> for the fill token; <a href={hrefFor('cache-misses')}>Handling cache misses</a> for waiting, fill limits and fallbacks; <a href={hrefFor('cache-memory')}>Cache memory and eviction</a> for the memory policy; and <a href={hrefFor('operating-caches')}>Operating a cache</a> for running it all.</li>
 </ul>
 </section>
-<style is:global>
-.cache-story[data-group="art-redis"] {
-  --ink: var(--color-text); --muted: var(--color-text-secondary); --line: var(--color-rule-strong);
-  --c0: #c4603f; --c1: #4f7ea3; --c2: #b07d22; --c3: #8b6e98;
-  --cache: #277a73; --miss: #b4523a; --db: #9a6b1f;
-}
-:where(:root[data-theme="dark"]) .cache-story[data-group="art-redis"] {
-  --c0: #e08a6c; --c1: #93b4cd; --c2: #d6ac67; --c3: #b39cc2;
-  --cache: #8ac7bb; --miss: #ee9a7e; --db: #d6ac67;
-}
-@media (prefers-color-scheme: dark) {
-  :where(:root:not([data-theme])) .cache-story[data-group="art-redis"] {
-    --c0: #e08a6c; --c1: #93b4cd; --c2: #d6ac67; --c3: #b39cc2;
-    --cache: #8ac7bb; --miss: #ee9a7e; --db: #d6ac67;
-  }
-}
-</style>

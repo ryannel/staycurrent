@@ -1,0 +1,242 @@
+// Data-register figures for Caching with Redis: the time budget (budget), what a lookup
+// can return (answers), a stalled cache with and without a cool-off (cooloff), and many
+// cards in one round trip (batch). Values are the article's: its limits, its round
+// numbers, and the request times measured in its lab run.
+import { axis, bar, chip, makeScene, path, pulse, svg, text, ease, phase } from '../bounce/ink.mjs';
+
+const REQ = '--c0', GOOD = '--cache', STALE = '--miss', DB = '--db', MUTED = '--muted', WAIT = '--c2';
+const outcome = (now, at, W, H, lines, small) => now >= at ? text(W / 2, H - 18, lines[small ? 1 : 0], { size: small ? 19 : 20, weight: 600 }) : '';
+
+// ---- The time budget ---------------------------------------------------------------
+const SLOT = '--c3';
+const PARTS = { lookup: [REQ, 'lookup'], reserve: [REQ, 'reserve'], slot: [SLOT, 'slot'], db: [DB, 'database'], save: [REQ, 'save'], wait: [STALE, 'no reply'] };
+const LEGEND = [[REQ, 'cache call', 1], [STALE, 'no reply', 0.45], [SLOT, 'fill slot', 1], [DB, 'database read', 1]];
+const ROWS = [
+  { name: 'Hit', total: '0.4 ms', parts: [['lookup', 0.4]] },
+  { name: 'Usual miss', total: '21.2 ms', parts: [['lookup', 0.4], ['reserve', 0.4], ['db', 20], ['save', 0.4]] },
+  { name: 'Cache stalled', total: '30 ms', parts: [['wait', 10], ['db', 20]] },
+  { name: 'Every limit reached', total: '96 ms', parts: [['lookup', 12], ['reserve', 12], ['slot', 10], ['db', 50], ['save', 12]] },
+];
+const BD = 11;
+function drawBudget(t, variant, small) {
+  const now = t * BD;
+  const W = small ? 440 : 760;
+  const X0 = small ? 24 : 210, X1 = small ? 410 : 730;
+  const gap = small ? 112 : 84, top = small ? 100 : 100;
+  const H = top + ROWS.length * gap + (small ? 180 : 130);
+  const u = ms => X0 + (X1 - X0) * ms / 100;
+  let s = '';
+  const ly = top + ROWS.length * gap + (small ? 30 : 22);
+  LEGEND.forEach(([colour, label, opacity], i) => {
+    const x = X0 + (i % 2) * 170, y = small ? ly + Math.floor(i / 2) * 30 : ly;
+    const lx = small ? x : [40, 190, 330, 560][i];
+    s += bar(lx, lx + 22, y, colour, 12, opacity) + text(lx + 30, y + 5, label, { size: 15, colour: MUTED, anchor: 'start' });
+  });
+  const axisY = top + ROWS.length * gap - (small ? 30 : 34);
+  s += axis(X0, X1, axisY, [0, 25, 50, 75, 100], u, v => `${v} ms`, { size: small ? 15 : 16 });
+  s += path(`M${u(100)} ${top - 54}V${axisY}`, { colour: STALE, width: 1.6, dash: '4 4' });
+  s += text(u(100), top - 62, 'deadline', { size: 15, colour: STALE, anchor: 'end' });
+  ROWS.forEach((row, r) => {
+    const y = top + r * gap + (small ? 28 : 0);
+    const start = 0.4 + r * 2.2, span = 1.8;
+    if (now < start) {
+      s += small ? text(X0, y - 30, row.name, { size: 17, anchor: 'start', colour: MUTED }) : text(X0 - 16, y + 6, row.name, { size: 18, anchor: 'end', colour: MUTED });
+      return;
+    }
+    s += small ? text(X0, y - 30, row.name, { size: 17, anchor: 'start' }) : text(X0 - 16, y + 6, row.name, { size: 18, anchor: 'end' });
+    const sum = row.parts.reduce((a, [, ms]) => a + ms, 0);
+    const shown = sum * ease(phase(now, start, start + span));
+    let at = 0;
+    row.parts.forEach(([kind, ms]) => {
+      const [colour, label] = PARTS[kind];
+      const visible = Math.max(0, Math.min(ms, shown - at));
+      if (visible > 0) s += bar(u(at), Math.max(u(at) + 3, u(at + visible)), y, colour, 18, kind === 'wait' ? 0.45 : 1);
+      if (visible >= ms && ms >= 10 && u(ms) - u(0) > label.length * 7.5) s += text(u(at + ms / 2), y + (small ? 36 : 36), label, { size: small ? 14 : 15, colour: MUTED });
+      at += ms;
+    });
+    if (shown >= sum - 1e-6) {
+      s += chip(X1 - 8, y - 30, row.total, GOOD, { size: 16, anchor: 'end' });
+      s += pulse(now, start + span, u(sum), y, GOOD, 10);
+    }
+  });
+  return svg(s + outcome(now, 9.6, W, H, ['Even with every wait at its limit, the card is ready inside 100 ms', 'Every path fits inside 100 ms'], small), small, W, H);
+}
+const budgetAlt = 'Four bars on a scale from 0 to 100 milliseconds, the card’s deadline. A hit takes one 0.4 ms lookup. A usual miss takes a lookup, a reservation, a 20 ms database read and a save: 21.2 ms. With the cache stalled, the lookup gives up at 10 ms and the database read brings the total to 30 ms. With every wait at its limit (12 ms for each cache call, 10 ms for a fill slot and 50 ms for the database), the total is 96 ms, inside the deadline.';
+export const budget = makeScene({
+  title: 'Where the card’s 100 ms go',
+  duration: BD * 1000,
+  draw: drawBudget,
+  alt: budgetAlt,
+  textAlternative: budgetAlt,
+  caption: 'The card has 100 ms. Each path through the read path, drawn to scale. The last bar is the slowest the code allows: every wait runs to its limit, and the card is still on time.',
+});
+
+// ---- What a lookup can return ------------------------------------------------------
+const KINDS = [
+  { raw: 'nil', kind: 'miss', act: 'reserve a token, fill, save', colour: MUTED },
+  { raw: 'filling:67b2…', kind: 'filling', act: 'wait for that fill', colour: MUTED },
+  { raw: '{"format":1,…,"found":true,…}', short: '{…"found":true…}', kind: 'hit', act: 'return the card', colour: GOOD },
+  { raw: '{"format":1,…,"found":false}', short: '{…"found":false}', kind: 'absent', act: 'answer “not found”', colour: GOOD },
+  { raw: '{"format":2,…}', kind: 'unusable', act: 'fill, leave the entry alone', colour: '--c3' },
+  { raw: 'no reply in 10 ms', kind: 'failed', act: 'fill, don’t save', colour: STALE },
+];
+const AD = 11;
+function drawAnswers(t, variant, small) {
+  const now = t * AD;
+  const W = small ? 440 : 760;
+  const gap = small ? 84 : 62, top = small ? 70 : 76;
+  const H = top + KINDS.length * gap + (small ? 50 : 50);
+  let s = small ? '' : text(30, 34, 'GET returned', { size: 16, colour: MUTED, anchor: 'start' }) + text(420, 34, 'so the code', { size: 16, colour: MUTED, anchor: 'start' });
+  KINDS.forEach((k, i) => {
+    const y = top + i * gap, start = 0.5 + i * 1.3;
+    if (now < start) return;
+    const p = ease(phase(now, start, start + 0.7));
+    const raw = small ? (k.short ?? k.raw) : k.raw;
+    if (small) {
+      s += chip(24, y, raw, k.colour, { anchor: 'start', size: 15, dash: k.kind === 'failed' || k.kind === 'filling' ? '3 4' : '', opacity: p });
+      if (now >= start + 0.7) {
+        s += text(24, y + 38, `→ ${k.kind}: ${k.act}`, { size: 16, anchor: 'start' });
+        s += pulse(now, start + 0.7, 30, y + 32, k.colour, 6);
+      }
+    } else {
+      s += chip(30, y, raw, k.colour, { anchor: 'start', size: 15, dash: k.kind === 'failed' || k.kind === 'filling' ? '3 4' : '', opacity: p });
+      if (now >= start + 0.7) {
+        s += path(`M330 ${y}H${400}`, { colour: '--line', width: 1.4 });
+        s += chip(420, y, k.kind, k.colour, { anchor: 'start', size: 16 });
+        s += text(530, y + 6, k.act, { size: 17, anchor: 'start' });
+        s += pulse(now, start + 0.7, 450, y, k.colour, 12);
+      }
+    }
+  });
+  return svg(s + outcome(now, 9.6, W, H, ['Six kinds of answer; only a hit or an absence is a finished answer', 'Only hit and absent are finished'], small), small, W, H);
+}
+const answersAlt = 'Six things a GET for the mug’s key can return, and what the code does with each. Nothing (nil) is a miss: reserve a fill token, fill and save. A placeholder (filling) means another request is filling: wait for it. A value in the current format with found true is a hit: return the card. With found false it is a cached absence: answer not found. A value in format 2 is unusable: build the card from the database and leave the entry alone. No reply within 10 milliseconds is a failure: build the card, and do not save it.';
+export const answers = makeScene({
+  title: 'What came back from GET',
+  duration: AD * 1000,
+  draw: drawAnswers,
+  alt: answersAlt,
+  textAlternative: answersAlt,
+  caption: 'Six answers to one GET for the mug’s key. The overview’s sketch saw only two of them: a card, or None.',
+});
+
+// ---- A stalled cache, with and without a cool-off ----------------------------------
+const MEASURED = [11.0, 11.1, 10.9, 11.0, 11.1, 0.6, 0.4, 0.8];   // lab run, ms per request
+const CO = 11;
+function drawCooloff(t, variant, small) {
+  const now = t * CO;
+  const cool = variant === 'cool';
+  const times = cool ? MEASURED : MEASURED.map((m, i) => (i < 5 ? m : 11.0));
+  const W = small ? 440 : 760;
+  const X0 = small ? 110 : 200, X1 = small ? 416 : 720;
+  const gap = small ? 46 : 40, top = 64;
+  const H = top + times.length * gap + (small ? 90 : 84);
+  const u = ms => X0 + (X1 - X0) * ms / 15;
+  let s = axis(X0, X1, top + times.length * gap - 12, [0, 5, 10, 15], u, v => `${v} ms`, { size: 15 });
+  s += text(X1, top - 34, 'time each request took', { size: 15, colour: MUTED, anchor: 'end' });
+  let waited = 0;
+  times.forEach((ms, i) => {
+    const y = top + i * gap, start = 0.4 + i * 1.0;
+    s += text(X0 - 14, y + 6, small ? `${i + 1}` : `Request ${i + 1}`, { size: small ? 16 : 17, anchor: 'end', colour: now >= start ? '--ink' : MUTED });
+    if (now < start) return;
+    const p = ease(phase(now, start, start + 0.8));
+    const skipped = ms < 5;
+    const waitMs = skipped ? 0 : ms - 0.6;
+    const shown = ms * p;
+    if (waitMs > 0) s += bar(u(0), u(Math.min(shown, waitMs)), y, STALE, 16, 0.45);
+    if (shown > waitMs) s += bar(u(waitMs), Math.max(u(waitMs) + 3, u(shown)), y, DB, 16);
+    if (p >= 1) {
+      s += text(u(ms) + 10, y + 6, `${ms} ms${skipped ? ', skipped' : ''}`, { size: 15, anchor: 'start', colour: skipped ? GOOD : '--ink' });
+      if (!skipped) waited += waitMs;
+    }
+  });
+  if (cool && now >= 5.4) s += path(`M${X0 - 4} ${top + 4.5 * gap}H${X1}`, { colour: GOOD, width: 1.4, dash: '4 4' }) + text(X1, top + 4.5 * gap + 17, small ? 'cool-off' : 'five failures in a row: skip the cache for 1 s', { size: 14, colour: GOOD, anchor: 'end' });
+  const outcomes = {
+    plain: ['Every request spends 10 ms waiting on a cache that will not answer', 'Every request waits 10 ms'],
+    cool: ['After five timeouts, requests skip the cache and take under a millisecond', 'After five, the cache is skipped'],
+  };
+  return svg(s + outcome(now, 9.4, W, H, outcomes[variant] ?? outcomes.plain, small), small, W, H);
+}
+const coolAlts = {
+  plain: 'Redis has stopped answering. Eight requests for the mug in a row each wait about 10 milliseconds for the cache, then read the database, taking about 11 milliseconds each.',
+  cool: 'Redis has stopped answering. Measured in the lab: the first five requests each waited about 10 milliseconds and took 10.9 to 11.1 milliseconds. After five failures in a row the code skipped the cache for a second, so requests six to eight went straight to the database and took 0.4 to 0.8 milliseconds.',
+};
+export const cooloff = makeScene({
+  title: 'Eight requests while Redis is stalled',
+  duration: CO * 1000,
+  defaultVariant: 'plain',
+  actions: [{ value: 'plain', label: 'Wait every time' }, { value: 'cool', label: 'Cool-off after five' }],
+  draw: drawCooloff,
+  alt: coolAlts.plain,
+  altFor: v => coolAlts[v] ?? coolAlts.plain,
+  textAlternative: `Wait every time: ${coolAlts.plain} Cool-off after five: ${coolAlts.cool}`,
+  caption: 'Eight requests for the mug while Redis is stalled. Coral is time spent waiting for the cache, amber the database read. The cool-off times are the lab’s, against a local database whose read takes well under a millisecond.',
+});
+
+// ---- Many cards in one round trip --------------------------------------------------
+const MISSING = new Set([5, 13, 20]);
+const BA = 12;
+function drawBatch(t, variant, small) {
+  const now = t * BA;
+  const mget = variant === 'mget';
+  const W = small ? 440 : 760;
+  const cols = small ? 6 : 12, cell = small ? 56 : 52, cgap = small ? 10 : 8;
+  const gx = (W - (cols * cell + (cols - 1) * cgap)) / 2, gy = 70;
+  const rows = Math.ceil(24 / cols);
+  const X0 = small ? 24 : 40, X1 = small ? 416 : 720;
+  const ty = gy + rows * (cell + cgap) + 70;
+  const H = ty + (small ? 170 : 150);
+  const u = ms => X0 + (X1 - X0) * ms / 80;
+  // The round trips, as segments on one clock (ms).
+  const segs = [];
+  if (mget) {
+    segs.push(['MGET', 0, 0.4, REQ], ['reserve 3', 0.4, 0.8, REQ], ['one query', 0.8, 20.8, DB], ['save 3', 20.8, 21.2, REQ]);
+  } else {
+    for (let i = 0; i < 24; i++) segs.push(['GET', i * 0.4, (i + 1) * 0.4, REQ]);
+    let at = 9.6;
+    for (const _ of MISSING) { segs.push(['fill', at, at + 20.8, DB]); at += 20.8; }
+  }
+  const total = segs[segs.length - 1][2];
+  const clock = Math.max(0, Math.min(total, (now - 0.6) / 7.5 * total));
+  // Cells: lit when their lookup has come back.
+  let s = text(W / 2, gy - 30, 'The cheap-products list: 24 cards', { size: 17, colour: MUTED });
+  for (let i = 0; i < 24; i++) {
+    const x = gx + (i % cols) * (cell + cgap), y = gy + Math.floor(i / cols) * (cell + cgap);
+    const back = mget ? clock >= 0.4 : clock >= (i + 1) * 0.4;
+    const miss = MISSING.has(i);
+    const filled = miss && (mget ? clock >= 20.8 : clock >= 9.6 + ([...MISSING].indexOf(i) + 1) * 20.8);
+    const colour = !back ? MUTED : miss && !filled ? STALE : GOOD;
+    s += `<rect x="${x}" y="${y}" width="${cell}" height="${cell * 0.62}" rx="6" fill="var(--color-surface)" stroke="var(${colour})" stroke-width="1.6"${back ? '' : ' stroke-dasharray="3 4"'}/>`;
+    if (back) s += text(x + cell / 2, y + cell * 0.31 + 5, miss ? (filled ? 'filled' : 'miss') : 'hit', { size: 13, colour: miss && !filled ? STALE : '--ink' });
+  }
+  // The timeline.
+  s += axis(X0, X1, ty + 50, [0, 20, 40, 60, 80], u, v => `${v} ms`, { size: 15 });
+  let label = '';
+  for (const [name, a, b, colour] of segs) {
+    if (clock <= a) break;
+    s += bar(u(a), Math.max(u(a) + 1.5, u(Math.min(b, clock))), ty + 22, colour, 16);
+    label = name;
+  }
+  if (clock > 0) s += text(X0, ty - 4, mget ? 'MGET, reserve 3, one query, save 3' : '24 GETs, then three fills one after another', { size: 14, colour: MUTED, anchor: 'start' });
+  if (clock >= total) s += chip(Math.min(u(total) + 10, X1 - 80), ty + 22, `${total.toFixed(1)} ms`, mget ? GOOD : STALE, { size: 16, anchor: 'start' });
+  const outcomes = {
+    each: ['24 round trips and three separate fills: about 72 ms', '24 trips, 3 fills: 72 ms'],
+    mget: ['One MGET, one query for the three misses: about 21 ms', 'One MGET, one query: 21 ms'],
+  };
+  return svg(s + outcome(now, 9.2, W, H, outcomes[variant] ?? outcomes.each, small), small, W, H);
+}
+const batchAlts = {
+  each: 'The home page needs 24 cards, and three of them are missing. Asking for each card in turn takes 24 lookups of 0.4 milliseconds, then three fills of about 21 milliseconds one after another: about 72 milliseconds.',
+  mget: 'The same 24 cards with one MGET: one round trip returns all 24 answers. The three missing cards are reserved in one pipeline, read from the database in one query and saved in one pipeline: about 21 milliseconds.',
+};
+export const batch = makeScene({
+  title: 'Twenty-four cards for the home page',
+  duration: BA * 1000,
+  defaultVariant: 'each',
+  actions: [{ value: 'each', label: 'One card at a time' }, { value: 'mget', label: 'One MGET' }],
+  draw: drawBatch,
+  alt: batchAlts.each,
+  altFor: v => batchAlts[v] ?? batchAlts.each,
+  textAlternative: `One card at a time: ${batchAlts.each} One MGET: ${batchAlts.mget}`,
+  caption: 'North’s home page lists 24 products under £21, and three of their cards are missing. The lookups and fills, drawn on one clock with the collection’s round numbers.',
+});
