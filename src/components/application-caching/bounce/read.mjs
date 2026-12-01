@@ -1,5 +1,5 @@
 // Figure 1: one request for the mug misses, reads the database, saves a copy and replies;
-// a second request for the mug then hits the copy. The source-read counter stays at 1.
+// a second request for the mug then hits the copy. The database-read counter stays at 1.
 import { app, cache, chip, curve, database, makeScene, pulse, server, svg, text, travel } from './ink.mjs';
 
 const D = 12; // seconds of choreography
@@ -20,7 +20,7 @@ function draw(t, _v, small) {
   const bendSC = small ? -30 : -25, bendSD = small ? 0 : 25;
   let s = '';
   s += curve(A, S, small ? -20 : -20) + curve(S, C, bendSC) + curve(S, DB, bendSD);
-  s += app(...A) + server(...S);
+  s += app(...A, 'Customer') + server(...S);
   s += cache(...C, { filled: saved, label: small ? '' : 'Cache' });
   if (small) s += text(C[0], C[1] - 52, 'Cache');
   s += database(...DB, 'Database', '', read && now < leg.fromD[1]);
@@ -30,7 +30,7 @@ function draw(t, _v, small) {
   // Counters: what the cache saw and what reached the source.
   const cy = small ? C[1] + 75 : C[1] + 105;
   s += text(C[0], small ? cy + 12 : cy - 40 + 40, `${misses} ${misses === 1 ? 'miss' : 'misses'} · ${hits} ${hits === 1 ? 'hit' : 'hits'}`, { size: 18, colour: '--muted' });
-  s += text(DB[0], DB[1] + (small ? 98 : 100), `${read ? 1 : 0} source ${read ? 'read' : 'reads'}`, { size: 18, colour: '--muted' });
+  s += text(DB[0], DB[1] + (small ? 98 : 100), `${read ? 1 : 0} database ${read ? 'read' : 'reads'}`, { size: 18, colour: '--muted' });
   // First request: a miss, a source read, a save, a reply.
   s += travel(now, ...leg.in1, A, S, K, '--c0', { bend: -20 });
   s += travel(now, ...leg.toC1, S, C, K, '--c0', { bend: bendSC });
@@ -51,7 +51,7 @@ function draw(t, _v, small) {
   s += travel(now, ...leg.hit, C, S, V, '--cache', { bend: bendSC });
   s += travel(now, ...leg.out2, S, A, V, '--c0', { bend: -20 });
   // The outcome, stated once.
-  if (now >= leg.out2[1]) s += text(W / 2, H - 22, 'Two answers, one source read', { size: small ? 21 : 23, weight: 600 });
+  if (now >= leg.out2[1]) s += text(W / 2, H - 22, 'Two answers, one database read', { size: small ? 21 : 23, weight: 600 });
   return svg(s, small, W, H);
 }
 
@@ -60,7 +60,7 @@ export const read = makeScene({
   duration: 12000,
   defaultVariant: 'story',
   draw,
-  alt: 'The app asks the server for the mug’s card. The empty cache misses, so the server reads the mug at £20 from the database, saves a copy in the cache and replies. A second request for the mug then hits the saved copy. The counters end at one miss, one hit and one source read.',
-  textAlternative: 'The first request for the mug’s card goes from the app to the server, which looks in the cache and finds nothing: a miss. The server reads the mug at £20 from the database, saves a copy of the card in the cache and returns £20 to the app. The second request for the mug finds the saved copy: a hit. It returns £20 without asking the database, so after two answers the database has served one read.',
+  alt: 'A customer asks the server for the mug’s card. The empty cache misses, so the server reads the mug at £20 from the database, saves a copy in the cache and replies. A second request for the mug then hits the saved copy. The counters end at one miss, one hit and one database read.',
+  textAlternative: 'The first request for the mug’s card goes from the customer to the server, which looks in the cache and finds nothing: a miss. The server reads the mug at £20 from the database, saves a copy of the card in the cache and returns £20 to the customer. The second request for the mug finds the saved copy: a hit. It returns £20 without asking the database, so after two answers the database has served one read.',
   caption: 'Cache-aside: the server looks in the cache first, reads the database only on a miss, and saves what it read. The second request reuses that copy.',
 });

@@ -76,9 +76,11 @@ export function axis(x0, x1, y, ticks, toX, label = v => v, { size = 18 } = {}) 
 export const app = (x, y, label = 'App') => appIcon(x, y, label);
 export const server = (x, y, label = 'Server') => serverIcon(x, y, label);
 export const database = (x, y, label = 'Database', value = '', active = false) => databaseIcon(x, y, label, value, active ? '--db' : '--color-text-secondary');
-// The cache is a ring; teal once it holds a useful copy.
-export function cache(x, y, { label = 'Cache', r = 37, filled = false, labelBelow = true } = {}) {
-  return `<circle cx="${x}" cy="${y}" r="${r}" fill="var(--color-surface)" stroke="var(${filled ? '--cache' : '--muted'})" stroke-width="1.8"${filled ? '' : ' stroke-dasharray="3 5"'}/>`
+// The cache is a ring; teal once it holds a copy that matches the database, coral
+// (the stale colour in the price-change figure's key) while that copy no longer does.
+export function cache(x, y, { label = 'Cache', r = 37, filled = false, stale = false, labelBelow = true } = {}) {
+  const ring = filled ? (stale ? '--miss' : '--cache') : '--muted';
+  return `<circle cx="${x}" cy="${y}" r="${r}" fill="var(--color-surface)" stroke="var(${ring})" stroke-width="1.8"${filled ? '' : ' stroke-dasharray="3 5"'}/>`
     + (label ? text(x, labelBelow ? y + r + 30 : y - r - 14, label) : '');
 }
 // The load balancer: a circle with one input fanning to two outputs.

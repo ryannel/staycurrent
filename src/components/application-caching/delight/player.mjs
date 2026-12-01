@@ -25,6 +25,13 @@ export function mountScene(root, scene) {
     pause.setAttribute('aria-label', `${paused ? 'Resume' : 'Pause'} animation: ${scene.title}`);
   };
   const stop = () => { cancelAnimationFrame(frame); frame = 0; last = 0; };
+  // Hiding a focused Pause would drop keyboard focus to the top of the page, so hand it
+  // to Replay, which takes Pause's place in the controls.
+  const hidePause = () => {
+    const focused = document.activeElement === pause;
+    pause.hidden = true;
+    if (focused && replay && !replay.hidden) replay.focus({ preventScroll: true });
+  };
   const tick = now => {
     if (last) elapsed = Math.min(traffic ? Infinity : duration(), elapsed + Math.min(now - last, 100));
     last = now;
@@ -37,7 +44,7 @@ export function mountScene(root, scene) {
     }
     paint(Math.min(1, elapsed / duration()));
     if (traffic || elapsed < duration()) frame = requestAnimationFrame(tick);
-    else { stop(); finished = true; pause.hidden = true; }
+    else { stop(); finished = true; hidePause(); }
   };
   const start = () => {
     if (!frame && visible && !document.hidden && !paused && !finished && !motion.matches) frame = requestAnimationFrame(tick);
@@ -50,8 +57,8 @@ export function mountScene(root, scene) {
   };
   const preference = () => {
     stop();
-    pause.hidden = motion.matches || finished;
     replay.hidden = motion.matches;
+    if (motion.matches || finished) hidePause(); else pause.hidden = false;
     if (trafficControl) trafficControl.hidden = motion.matches;
     paint(motion.matches || finished ? 1 : Math.min(1, elapsed / duration()));
     start();
@@ -89,7 +96,7 @@ export function mountScene(root, scene) {
     output.textContent = `${variant} ${scene.range.unit}`;
     slider.setAttribute('aria-valuetext', output.textContent);
     drawing.setAttribute('aria-label', scene.altFor?.(variant) ?? scene.alt);
-    elapsed = duration(); finished = true; pause.hidden = true; paint(1);
+    elapsed = duration(); finished = true; hidePause(); paint(1);
   };
   slider?.addEventListener('input', adjust);
   const adjustTraffic = () => {

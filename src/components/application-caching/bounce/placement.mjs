@@ -42,7 +42,7 @@ function panel(now, small, isShared, oy) {
   s += curve(SA, CA, 0) + curve(SB, CB, 0);
   const bendA = small ? (isShared ? -95 : 60) : -150, bendB = small ? (isShared ? 95 : -60) : 150;
   s += curve(SA, DB, bendA) + curve(SB, DB, bendB);
-  s += app(...A) + balancer(...LB) + server(...SA, 'Server A') + server(...SB, 'Server B');
+  s += app(...A, 'Customers') + balancer(...LB) + server(...SA, 'Server A') + server(...SB, 'Server B');
   // What each cache holds at this moment.
   const held = [new Set(), new Set()];
   for (const q of list) if (!q.hit && now >= start(q.i) + L.save[1]) held[q.slot].add(q.k);
@@ -92,7 +92,7 @@ function panel(now, small, isShared, oy) {
     }
   }
   const tally = `${misses} ${misses === 1 ? 'miss' : 'misses'} · ${reads} database ${reads === 1 ? 'read' : 'reads'}`;
-  const cost = isShared ? `${lookups} ${lookups === 1 ? 'lookup' : 'lookups'} over the network, 0.4 ms each` : `${lookups} ${lookups === 1 ? 'lookup' : 'lookups'} in memory, under 1 µs each`;
+  const cost = isShared ? `${lookups} ${lookups === 1 ? 'lookup' : 'lookups'} over the network, 0.4 ms each` : `${lookups} ${lookups === 1 ? 'lookup' : 'lookups'} in memory, no network trip`;
   s += text(small ? 24 : 740, small ? oy + 458 : oy + 290, tally, { size: small ? 20 : 21, weight: 600, anchor: small ? 'start' : 'end' });
   s += text(small ? 24 : 740, small ? oy + 486 : oy + 318, cost, { size: 17, colour: '--muted', anchor: small ? 'start' : 'end' });
   return s;
@@ -113,6 +113,6 @@ export const placement = makeScene({
   defaultVariant: 'story',
   draw,
   alt: 'Two arrangements receive the same requests for the mug, the spoon and the bowl, sent alternately to Server A and Server B. With a local cache inside each server, each server misses each product once: six misses and six database reads. With one shared cache across a network hop, each product misses once: three misses and three reads. Later requests hit in both.',
-  textAlternative: 'The load balancer sends the mug to Server A, then the mug to Server B, then the spoon to A and B, then the bowl to A and B, then two more requests. Each fill finishes before the same product is asked for again. With a cache inside each server process, A’s copy of the mug cannot answer B, so each server fills each product itself: six misses and six database reads, and each server ends up holding its own mug, spoon and bowl. With one shared cache, B finds the copy A saved: three misses and three reads. The final two requests hit in both arrangements. Every one of the eight lookups to the shared cache crosses the network, about 0.4 ms each; a lookup in a server’s own memory takes under a microsecond.',
+  textAlternative: 'The load balancer sends the mug to Server A, then the mug to Server B, then the spoon to A and B, then the bowl to A and B, then two more requests. Each fill finishes before the same product is asked for again. With a cache inside each server process, A’s copy of the mug cannot answer B, so each server fills each product itself: six misses and six database reads, and each server ends up holding its own mug, spoon and bowl. With one shared cache, B finds the copy A saved: three misses and three reads. The final two requests hit in both arrangements. Every one of the eight lookups to the shared cache crosses the network, about 0.4 ms each; a lookup in a server’s own memory makes no network trip and costs around a microsecond or less.',
   caption: 'The same eight requests reach two servers: each product first at A, then at B, then two repeats. A copy inside Server A cannot answer Server B; a shared copy can, but every lookup, hit or miss, crosses the network.',
 });
