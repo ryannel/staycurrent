@@ -1,5 +1,5 @@
 title: Application caching
-status: replanned 2026-12-01 for the collection rewrite; plan review pending
+status: replanned 2026-12-01 for the collection rewrite; plan review findings repaired
 commission: docs/article-work/caching-collection-rewrite-2026-12-01/README.md
 example: docs/coverage/application-caching-2026-10-28-example.md
 reading_order:
@@ -40,20 +40,23 @@ articles:
     build, 90% shop-wide) without deriving them again, and turns them into measurements
     on a real request path. Covers finding the part of a request a hit would remove, by
     tracing the mug's card build and choosing what to cache: rows, the assembled card or
-    a computed result. Measures reuse from request logs, where skewed popularity, the long
-    tail and each copy's lifetime set the hit ratio a cache can reach, and shows why a few
-    hits on a costly answer can save more than many on a cheap one. Reads the latency
+    a computed result. Owns the collection's model of reuse: measured from request logs,
+    skewed popularity, the long tail and each copy's lifetime set the hit ratio a cache
+    can reach, and hits are weighed by the work they save, so a few hits on a costly
+    answer can save more than many on a cheap one. Cache memory and eviction starts from
+    this model. Reads the latency
     distribution as well as the mean, including a page that fans out to many lookups.
     Chooses between an in-process cache, a shared store and a local layer in front of a
     shared one, counting fills, memory, cold starts and invalidation across north's
-    servers, conditional hit ratios across layers, and server-assisted client-side
-    caching as one option; and chooses a shared store among Redis, Valkey and Memcached
-    on the properties that decide it. Tests the design against an uncached baseline with
-    realistic load, a cold start and the cache disabled, and ends with a decision that
-    names what would overturn it. Leaves key design to Cache keys, how each copy hears of
-    a change to Freshness and invalidation, protecting the database through a cold start
-    to Handling cache misses, sizing memory to Cache memory and eviction, and running the
-    chosen store to Operating a cache.
+    servers, the cost of each placement's cold start, conditional hit ratios across
+    layers, and server-assisted client-side caching as one option; and chooses a shared store among Redis, Valkey and Memcached
+    on the properties that decide it. Checks the design against an uncached baseline
+    with realistic load before rollout, and ends with a decision that names what would
+    overturn it. Leaves key design to Cache keys, how each copy hears of a change to
+    Freshness and invalidation, refilling an empty cache without overloading the database
+    to Handling cache misses, memory as a second limit on reuse to Cache memory and
+    eviction, and the standing test with the cache disabled, with running the chosen
+    store, to Operating a cache.
   replanned: 2026-12-01
 - key: cache-keys
   parent: index
@@ -89,13 +92,15 @@ articles:
     late save) and making the delete reliable with a transactional outbox or change data
     capture; finding every cached answer a change affects, such as north's cheap-products
     list, through tags, dependencies or short lifetimes; local copies on each server and
-    how they hear of a change; refills from a lagging replica; cached absence and changes
+    how they hear of a change; refills from a lagging replica; caches in more than one
+    region, where every region's copy must hear of a change and a region can refill from
+    a remote replica that has not caught up (Facebook's remote markers); cached absence and changes
     of access; putting a source revision in the key; and a customer reading their own
     change. Explains why deleting beats writing the new value when updates race, and why
     a second, delayed delete only narrows the gap. Hands the guard that refuses a late
     save to Versioned cache fills, and serving an old copy while a new one is built to
     Handling cache misses, having said here when that is acceptable. Leaves measuring
-    staleness in service to Operating a cache.
+    staleness in service, and regional deployment and failover, to Operating a cache.
   replanned: 2026-12-01
 - key: versioned-fills
   parent: freshness
@@ -111,8 +116,11 @@ articles:
     missing metadata or a restart or failover that loses a revocation, where unknown must
     mean refuse; where the revision comes from; and testing the competing orders
     deterministically rather than by filling one card and reading it back. Worked in
-    Redis. Leaves how many callers may fill at once, and what waiting callers do, to
-    Handling cache misses, and the rest of the read path to Caching with Redis.
+    Redis, where it builds the collection's one fill token. Handling cache misses extends
+    that same token so that other callers can see a fill in progress and wait on it, and
+    Caching with Redis puts the guard into the complete read path. This article hands
+    both over explicitly, saying the guard protects nothing until it is in the code
+    readers copy.
   replanned: 2026-12-01
 - key: cache-misses
   parent: index
@@ -122,16 +130,21 @@ articles:
     stampede at the mug's expiry, its one fill per server, the empty cache's tenfold load
     and the overload that stops the cache refilling. Covers how large a stampede grows
     with arrival rate, fill time and the number of servers; sharing one fill within a
-    server and across servers through the shared cache, as a lease that saves work rather
-    than a lock that guarantees correctness, and bounding how long callers wait; refreshing
+    server and across servers through the shared cache, and bounding how long callers
+    wait. Across servers it refines the overview's "short-lived lock on the key": that
+    lock is a lease, which saves work rather than guaranteeing correctness, and it is the
+    same fill token Versioned cache fills built, extended so that other callers wait on
+    it. This article explains how the two uses relate, and why a stampede lock that a
+    delete does not revoke would not stop the late save. Covers refreshing
     a popular entry before it expires, and spreading expiry times with jitter; limiting
     fill work across all keys so the database stays within its capacity, and what callers
-    receive when work is refused; what the application does when the cache is unavailable
-    instead of sending every lookup to the database; retries on the read path; and bringing
-    an empty cache back gradually. Uses Freshness and invalidation's decision on when an
-    old copy may be served. Leaves refusing a late save to Versioned cache fills, the
-    client code to Caching with Redis, and rollout and failover procedure to Operating a
-    cache.
+    receive when work is refused, a limit that also protects the database when the cache
+    is unreachable; and the mechanism for refilling an empty cache gradually. Uses
+    Freshness and invalidation's decision on when an old copy may be served. Leaves
+    refusing a late save to Versioned cache fills; how the read path treats a slow or
+    failed cache (timeouts, errors kept apart from misses, retries, fallback) to Caching
+    with Redis; and the cold-start runbook, the standing test with the cache disabled and
+    failover to Operating a cache.
   replanned: 2026-12-01
 - key: cache-memory
   parent: index
@@ -139,13 +152,15 @@ articles:
   brief: >-
     Takes over a cache that runs out of room. Starts from the overview's distinction
     between eviction and expiry and the Redis defaults it showed: no memory limit, and
-    refusing writes once a limit is set. Covers the working set against the whole
-    catalogue, and the share of requests a memory budget can serve; what one entry costs
+    refusing writes once a limit is set. Starts from the reuse model in Deciding what and
+    where to cache, where lifetime limits reuse, and adds memory as the second limit: the
+    working set against the whole catalogue, and the share of requests a memory budget
+    can serve; what one entry costs
     beyond its value, and the room the process needs beyond its data; why a TTL does not
     reserve a place, and why expired entries can hold memory until they are reclaimed;
     eviction and admission policies compared on the same request trace, from least
     recently and least frequently used to an admission filter such as Caffeine's, judged
-    by the database work each saves rather than by hits; a large value that displaces many
+    by the database work each saves, as that model weighs hits; a large value that displaces many
     cards; and setting the budget and policy in Redis, including its sampled approximation
     of least recently used, the allkeys and volatile policies, and measuring entries and
     the process separately. Ends by checking the choice as traffic shifts. Leaves whether
@@ -158,19 +173,24 @@ articles:
   parent: index
   title: Caching with Redis
   brief: >-
-    Takes over turning the overview's bare cache-aside sketch into code that copes when
-    the cache does not answer. Builds north's card cache in Python against a real Redis,
-    following the mug's request: one client shared across the application, with
-    connection, command and pool limits that fit the request's deadline; telling a hit, a
-    miss, a cached absence and an unusable entry apart; keeping cache errors separate from
-    misses in both code and counts, without retries that spend the request's time; a save
-    that can fail without failing the request; fetching many cards in one round trip; the
-    commit-then-delete update; and exercising every branch against a local Redis,
-    including a stalled one. Applies the decisions earlier articles make rather than
-    making them: the key and the handling of unusable entries from Cache keys, lifetimes
-    from Freshness and invalidation, limits on fill work from Handling cache misses.
-    Says where Valkey or another client differs. Leaves deployment, access control and
-    monitoring to Operating a cache.
+    Takes over turning the overview's bare cache-aside sketch into the complete read
+    path, the version readers will copy. Builds north's card cache in Python against a
+    real Redis, following the mug's request: one client shared across the application,
+    with connection, command and pool limits that fit the request's deadline; telling a
+    hit, a miss, a cached absence and an unusable entry apart; and owning what the read
+    path does when the cache is slow or fails, as the overview promises: time limits on
+    cache calls, errors kept apart from misses in code and counts, no retries that spend
+    the request's time, a fallback that stays inside Handling cache misses' limits on
+    fill work, and a save that can fail without failing the request. Assembles the guarded
+    fill: the fill token from Versioned cache fills, which refuses a late save, with the
+    waiting Handling cache misses adds to it, so one token does both jobs. Also covers
+    fetching many cards in one round trip and the commit-then-delete update, saying
+    plainly that it is the overview's bare delete and that the reliable delete (outbox or
+    change data capture) is in Freshness and invalidation. Exercises every branch against
+    a local Redis, including a stalled one and a late save. Applies the key and handling
+    of unusable entries from Cache keys and lifetimes from Freshness and invalidation
+    rather than deciding them. Says where Valkey or another client differs. Leaves
+    deployment, access control and monitoring to Operating a cache.
   replanned: 2026-12-01
 - key: operating-caches
   parent: index
@@ -186,8 +206,11 @@ articles:
     traffic; checking answers as well as speed by sampling cached values against the
     source; choosing a deployment by the failure you can recover from, a single
     replaceable instance or a primary with a replica, and what persistence and failover
-    do and do not keep warm; limiting who can reach the cache; scaling, including a hot
-    key that sharding cannot spread; rolling out a format or key change; testing with the
-    cache disabled; and bringing a cold cache back as a procedure. Earlier articles own
-    the mechanisms; this one joins their evidence into actions and checks the result.
+    do and do not keep warm; caches in more than one region as a deployment, and failing
+    over between regions, using Freshness and invalidation's account of keeping each
+    region's copy current; limiting who can reach the cache; scaling, including a hot key
+    that sharding cannot spread; and rolling out a format or key change. Owns the standing
+    test with the cache disabled and the runbook for bringing a cold cache back, using
+    the refill mechanism from Handling cache misses. Earlier articles own the mechanisms;
+    this one joins their evidence into actions and checks the result.
   replanned: 2026-12-01
