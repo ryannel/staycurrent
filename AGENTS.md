@@ -33,8 +33,7 @@ commission's stages and stopping point, and resolve routine choices within that 
 The coordinator is whoever assigned the work: the orchestrator in a collection,
 otherwise the owner.
 
-Check consequential technical claims against primary sources, and keep illustrative
-models distinct from observed execution.
+Check technical claims against primary sources.
 
 ## Delivery
 
