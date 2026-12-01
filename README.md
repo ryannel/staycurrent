@@ -145,8 +145,7 @@ through articles that are a comfortable read with plenty of supporting animation
 skills describe the intent, the outcome and the context, and leave the method to the
 agents doing the work. The plan decides only what ground each article covers and how
 the articles fit together; how each article is written is the writer's decision. Each
-new or rewritten article is read by separate fresh reviewers: a reader, a teach-back
-check against the exit questions, a senior practitioner, and someone checking the
+new or rewritten article is read by separate fresh reviewers: a reader, a teach-back check against the article's brief, a senior practitioner, and someone checking the
 animations on the rendered page. Earlier versions of the skills are in git history.
 
 Each collection keeps its plan, in `docs/coverage/<collection>.yaml`, and a shared

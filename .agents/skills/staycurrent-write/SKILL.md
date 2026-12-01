@@ -12,11 +12,10 @@ article gets there is your judgement.
 
 ## What you start from
 
-The plan gives the ground the article covers, the questions a reader should be able to
-answer afterwards, and where it hands over to its neighbours. A collection also has a
-shared example in `docs/coverage/`, so that every article uses the same shop and the
-same products; if you need something it doesn't have, propose it to the coordinator,
-because other writers use the same example. A standalone article without a plan gets
+The plan gives the ground the article covers and where it hands over to its
+neighbours. A collection also has a shared example in `docs/coverage/`, so that every
+article uses the same shop and the same products; if you need something it doesn't
+have, propose it to the coordinator, because other writers use the same example. A standalone article without a plan gets
 one first, from [staycurrent-plan](../staycurrent-plan/SKILL.md).
 
 The [voice guide](references/voice.md) describes the reader and the writing the owner
@@ -44,10 +43,10 @@ reads best, without starting a wider restyle.
 
 ## Done
 
-The article is done when a reader could answer the plan's questions from the article
-alone, `pnpm build` passes, and new or changed figures pass the checks in the figure
-guide. A prose-only draft records the rendered checks as pending rather than integrating
-just to run them.
+The article is done when it covers its ground for a reader who has only the article,
+`pnpm build` passes, and new or changed figures pass the checks in the figure guide. A
+prose-only draft records the rendered checks as pending rather than integrating just to
+run them.
 
 Return the article on its branch, previewed on a `/review/` route as the repository's
 instruction file describes under Delivery. With it, give the check results and the

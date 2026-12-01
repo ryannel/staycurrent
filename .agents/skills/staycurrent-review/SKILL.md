@@ -7,8 +7,8 @@ description: Review a Stay Current plan, article or collection, or confirm a rep
 
 Review finds out, before the owner sees an article, whether it gives readers what Stay
 Current promises: a really comfortable read, with plenty of supporting animations, that
-leaves a newcomer able to answer the article's exit questions and make the decisions an
-expert makes. Reviewers report problems and what works; they don't edit. The
+leaves a newcomer able to make the decisions an expert makes in the ground the article
+covers. Reviewers report problems and what works; they don't edit. The
 coordinator, meaning whoever assigned the review, decides which findings to accept,
 arranges repairs and decides when the work is done.
 
@@ -36,12 +36,11 @@ fact they didn't yet need, or lose the thread, and where did it carry them along
 first impressions are the evidence, so they read without the plan or any notes about how
 the article was made.
 
-**Teach-back.** A reviewer with only the article's prose and its exit questions answers
-each question from the article, quoting the passages it relied on, and says where it had
-to guess or use knowledge the article didn't give. The coordinator, or a second reviewer
-given the sources, then judges whether the answers are right. This shows whether the
-article teaches what the plan promised; an answer the reader could only reach with
-outside knowledge is a gap.
+**Teach-back.** A reviewer with only the article's prose and its brief explains the
+ground back, in its own words, as it would to a colleague, and says where it had to
+guess or use knowledge the article didn't give. The coordinator, or a second reviewer
+given the sources, then judges whether the explanation is right. This shows whether the
+article teaches what the plan promised.
 
 **A senior practitioner.** An engineer who runs this technology in production and would
 recommend the article to new hires. Are the claims right against primary sources, and is
@@ -70,8 +69,8 @@ finding:
 
 - **Critical:** the reader comes away with a false understanding or would take a wrong
   action, or a figure contradicts the text.
-- **Medium:** the reader stalls, rereads or has to supply something missing, cannot
-  answer an exit question, or spends time on something they didn't need.
+- **Medium:** the reader stalls, rereads or has to supply something missing, can't
+  explain part of the article's ground, or spends time on something they didn't need.
 - **Low:** optional polish.
 
 A review that finds nothing at Critical or Medium says so; that is a complete review.
@@ -87,7 +86,6 @@ typographical fix needs only its own check.
 
 A review-only assignment stops with its findings. For an article going to the owner,
 review is done when every accepted Critical and Medium finding has been repaired and
-confirmed. If an exit question still can't be answered from the article after one
-repair, the coordinator decides whether to repair again, change the question or accept
-the gap, and records why. Finishing review doesn't authorise publication; that is the
-owner's decision.
+confirmed. If part of the ground still isn't taught after one repair, the coordinator
+decides whether to repair again, change the brief or accept the gap, and records why.
+Finishing review doesn't authorise publication; that is the owner's decision.

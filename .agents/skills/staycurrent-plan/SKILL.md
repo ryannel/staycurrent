@@ -1,6 +1,6 @@
 ---
 name: staycurrent-plan
-description: Plan a Stay Current collection or standalone article: decide what ground the articles cover and how they fit together. Use before writing new articles, or when replanning or adding exit questions to existing ones.
+description: Plan a Stay Current collection or standalone article: decide what ground the articles cover and how they fit together. Use before writing new articles, or when replanning existing ones.
 ---
 
 # Plan articles
@@ -22,21 +22,17 @@ The plan records:
   order a reader would meet them. A subject stays inside another article when a page of
   its own wouldn't save the reader effort.
 - **Each article's ground:** a short brief saying what the article covers and where it
-  hands over to its neighbours, and the questions a reader should be able to answer
-  after reading it. Reviewers use these exit questions to check the ground was covered.
+  hands over to its neighbours. Reviewers use it to check the ground was covered.
 - **A shared example,** for a collection: the people, products and names the articles
   use, so that the same shop has the same mug in every article. It goes in
   `docs/coverage/<collection>-example.md`.
 
 A collection's plan goes in `docs/coverage/<collection>.yaml`, in the
-[tree format](references/tree.md). A standalone article only needs its brief and exit
-questions, settled against the articles it sits beside, in `docs/article-work/<slug>/`.
-An existing article with no exit questions gets them, written from its brief, before it
-is repaired or reviewed.
+[tree format](references/tree.md). A standalone article only needs its brief, settled
+against the articles it sits beside, in `docs/article-work/<slug>/`.
 
 ## Done
 
-The plan is ready when every part of the ground has one owning article and every
-article has a brief and exit questions. Return the paths, with any open questions about
-scope, to the coordinator. In a collection, the coordinator has the plan reviewed before
-writing starts.
+The plan is ready when every part of the ground has one owning article with a brief.
+Return the paths, with any open questions about scope, to the coordinator. In a
+collection, the coordinator has the plan reviewed before writing starts.

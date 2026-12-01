@@ -22,8 +22,7 @@ Articles aim to take an intelligent newcomer to expert practitioner, at the leas
 in reading time and effort. Editorial work uses the skills in `.claude/skills/`;
 ordinary site maintenance does not need them.
 
-- `staycurrent-plan`: research what an expert knows, then outline articles and exit
-  questions.
+- `staycurrent-plan`: decide what ground the articles cover and how they fit together.
 - `staycurrent-write`: write, rewrite or repair an article and its figures.
 - `staycurrent-review`: review a plan, article or collection, or confirm a repair.
 - `staycurrent-orchestrate`: run a multi-article commission from plan to delivery.
