@@ -29,3 +29,7 @@ articles:
 
 A parent is useful without its children, and its brief says which ground it leaves to
 each child; the child's brief says what it takes over.
+
+Collections planned before December 2026 use an older layout with `topic`, nested
+`heading` lists and `optional` articles. Read them as they are; their article keys,
+parents, briefs and exit questions mean the same.

@@ -1,6 +1,7 @@
---- name: staycurrent-review description: Review a Stay Current plan, article or
-collection, or confirm a repair. Use when a draft or plan needs review, or when assigned
-a single review perspective. ---
+---
+name: staycurrent-review
+description: Review a Stay Current plan, article or collection, or confirm a repair. Use when a draft or plan needs review, or when assigned a single review perspective.
+---
 
 # Review
 

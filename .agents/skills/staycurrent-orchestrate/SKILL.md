@@ -1,6 +1,7 @@
---- name: staycurrent-orchestrate description: Run a commissioned Stay Current
-collection from plan to delivery. Use when a commission covers more than one article; a
-single article uses plan, write and review directly. ---
+---
+name: staycurrent-orchestrate
+description: Run a commissioned Stay Current collection from plan to delivery. Use when a commission covers more than one article; a single article uses plan, write and review directly.
+---
 
 # Run a collection
 
