@@ -18,9 +18,9 @@ is fixed and the others build on it.
 
 | Stage | State |
 | --- | --- |
-| Plan | In progress |
-| Plan review | Not started |
-| Writing | Not started |
+| Plan | Done (replanned, then revised after review) |
+| Plan review | Done: `plan-review.md`; Critical and six Mediums accepted, splitting Freshness and Operating not accepted |
+| Writing | Wave 1 running (cache-benefits, cache-keys, freshness, versioned-fills); wave 2 to follow (cache-misses, cache-memory, redis, operating-caches) |
 | Review and repair | Not started |
 | Collection read | Not started |
 
@@ -29,3 +29,6 @@ is fixed and the others build on it.
 - The overview's choices are the collection's: key `card:north:mug` (shop, product, and
   further parts where an article needs them), the mug at about 99.9% hits, the shop-wide
   card cache at 90%, a 0.4 ms lookup and save, a 20 ms card build, a 30-second TTL.
+- Writers work in separate git worktrees, two waves of four, with their own figure folders
+  and database and preview ports (PostgreSQL 5540n, Redis 5640n, preview 450n), and the
+  coordinator merges their branches.
