@@ -50,7 +50,7 @@ writer may rely on the same record.
 
 For a new article or substantial rewrite, develop the figures alongside the prose,
 following the plan's visual coverage. The [figure guide](references/figures.md) owns
-their learning target, design and checks;
+what they are for, how to build them and how to check them;
 [Figure style: ink and tokens](../../../docs/figure-style.md) owns their appearance. An
 older article without a visual map gets one derived from its brief and exit questions.
 

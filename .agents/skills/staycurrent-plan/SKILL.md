@@ -54,15 +54,10 @@ text for readers. A standalone article keeps its example facts with its own work
 
 ## 5. Visual coverage
 
-Plan the visual explanation alongside the written one, using the brief and exit
-questions. Follow the [figure guide's learning target](../staycurrent-write/references/figures.md).
-Keep a short map with the article's work record: the main mechanisms, consequential
-failures and practical choices, and the figures that will explain them. Several lessons
-may share one evolving example; another may need several views. Choose the number from
-the understanding needed.
-Identify detail left to prose and any unresolved gap. A missing major lesson is a gap
-to solve, not an automatic exception because it is difficult to draw. The writer may
-revise this map as the explanation develops.
+Sketch the animations alongside the written plan, as the
+[figure guide](../staycurrent-write/references/figures.md) describes: plenty of them,
+each letting the reader watch a step the prose explains. Keep a short map with the
+article's work record. The writer will change it as the article develops.
 
 ## Done
 

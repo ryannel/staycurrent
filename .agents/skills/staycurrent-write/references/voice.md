@@ -1,8 +1,8 @@
 # Voice
 
 The reader is a curious engineer: intelligent and interested, but possibly new to the
-subject. The owner wants them to finish able to reason about it and make good decisions,
-and to have enjoyed getting there.
+subject. The owner wants a really comfortable read: one the reader enjoys, that leaves
+them able to reason about the subject and make good decisions.
 
 ## The writing reference
 

@@ -3,35 +3,22 @@
 The house style is [Figure style: ink and tokens](../../../../docs/figure-style.md). This
 guide covers when to draw, how to build and how to check.
 
-## The learning target
+## What the figures are for
 
-A reader following only the figures, their visible labels, captions and controls should
-understand the article's main mechanisms, consequential failure cases and practical
-choices. Each figure explains its own setup, cause and outcome without the article body.
-The sequence builds a connected explanation, with consistent identities and terms.
-Detailed code, derivations and supporting evidence can remain in the prose. The prose
-also remains independently complete; these are two ways to learn the same subject.
+The owner wants each article to be a comfortable read, with plenty of animations that
+make it easy to digest. The prose carries the explanation; the figures sit beside it
+and let the reader watch what the prose is describing, so each step is seen as well as
+read. Wherever something happens over time, moves between parts, piles up or competes,
+an animation will usually help. How many figures an article has, and what they show,
+is your judgement.
 
-Use the plan's visual coverage to choose what to draw. State briefly what the viewer
-should understand from each figure and what the visual form contributes. Revisit the
-map as figures develop: individually clear examples can still leave major gaps in the
-article's explanation. Do not substitute a figure quota for that judgement.
+Use the plan's visual coverage as a starting point and change it as the article
+develops. Keep the identities, colours and terms consistent from one figure to the next,
+so a reader recognises the same parts each time.
 
-## Design the explanation
-
-Draw when seeing something saves the reader real effort. That means timing and order,
-who waits for whom, accumulation and contention, scale, or values changing in a
-structure. Choose example variation and counters that expose the mechanism being taught.
-In a comparison, keep the common setup recognisable and make only the relevant difference
-change. Show enough starting conditions, readable values and intermediate changes for
-the viewer to see why the outcome follows. Let motion reveal timing, order or change;
-use a still drawing or table where that explains the relationship more directly.
-
-Captions may establish context and interpret the result, but the visual must do
-substantial explanatory work. A long caption or text alternative cannot rescue an
-unintelligible animation. If the viewer must guess a connection, simplify, split,
-reorder or change the visual form. Settle on a useful final view and allow replay
-without requiring elaborate instructions.
+A good animation shows enough of the starting state for the outcome to make sense,
+settles on a useful final view, and can be replayed. If its caption has to explain
+what the drawing should have shown, change the drawing.
 
 ## Building
 
@@ -70,5 +57,6 @@ A change to a shared layout, player or drawing primitive needs these checks acro
 affected figures. Unchanged figures keep their earlier checks. Without browser access,
 report the rendered checks as not done; do not infer them from source.
 
-The independent [visual lens](../../staycurrent-review/lenses/first-visual-reading.md) tests the
-learning target. Rendering checks establish legibility and operation, not comprehension.
+Rendering checks establish legibility and operation; the
+[visual lens](../../staycurrent-review/lenses/first-visual-reading.md) tests whether the
+figures help a reader understand.
