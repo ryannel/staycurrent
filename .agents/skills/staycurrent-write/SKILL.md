@@ -35,8 +35,9 @@ writer may rely on the same record.
   not about the figure.
 - **Claims are checked.** Check consequential technical claims against primary sources,
   and list them under "Sources and further reading". A claim that an engine behaves a
-  certain way, presented as something seen, needs a run on a disposable instance you
-  started yourself; see [database verification](references/database-verification.md).
+  certain way, presented as something seen, needs a recorded run on a disposable
+  instance: one in the dossier or work record, with its version and commands, or one you
+  start yourself; see [database verification](references/database-verification.md).
   Never present an illustrative value as a measurement. Where it matters that something
   is illustrative, say so once, where it matters.
 - **Parent and child.** Give a useful answer at this article's level, and leave the
