@@ -15,7 +15,7 @@ def change_price(shop, product, price):
     db.commit_price(shop, product, price)   # change the source first
     cache.delete(f"card:{shop}:{product}")  # then remove the old copy`;
 ---
-<p>North, an online shop, sells a blue mug for £20. The mug’s page shows a small product card with its name and its price. To build the card, one of the shop’s servers asks the database about the mug, puts the answer together and sends it back. Call that 20 milliseconds of work.</p>
+<p>North, an online shop, sells a blue mug for £20. The mug’s page shows a small product card with its name and its price. To build the card, one of the shop’s servers asks the database about the mug, puts the answer together and sends it back. Call that 20 milliseconds of work; a later section looks at what goes into it.</p>
 
 <p>At the busiest time of day, about 250 people a second open the mug’s page. Every one of them gets exactly the same card. So 250 times a second, a server asks the database the same question, gets the same answer and builds the same card.</p>
 
@@ -27,7 +27,7 @@ def change_price(shop, product, price):
 
 <p>This article follows the mug through that bargain. It shows how the shop reads and updates its copy, what the copy saves, when a cache is the wrong tool, and what keeping a copy commits you to. Each commitment has an article of its own, and the links say which.</p>
 
-<p>The shop is invented, and its timings are round numbers at a realistic scale; the end of the article says where each comes from. Its cache is Redis, an in-memory store that all the shop’s servers reach over the network. Valkey, Memcached or a library that keeps the copy inside the application’s own memory would do the same job. Where the difference changes a decision, the article says so.</p>
+<p>North’s cache is Redis, an in-memory store that all the shop’s servers reach over the network. Valkey, Memcached or a library that keeps the copy inside the application’s own memory would do the same job. Where the difference changes a decision, the article says so.</p>
 
 <h2 id="cache-aside">Cache-aside: reading through a copy</h2>
 
@@ -47,9 +47,9 @@ def change_price(shop, product, price):
 
 <Code code={cacheAside} lang="python" theme="css-variables" />
 
-<p>In Redis, <code>cache.get</code> is the <code>GET</code> command. Saving with an expiry is <code>SET</code> with its <code>EX</code> option, which stores the value and its lifetime in one command. Sending them as two commands would leave a moment when the card has no expiry at all.</p>
+<p>In Redis, <code>cache.get</code> is the <code>GET</code> command. Saving with an expiry is <code>SET</code> with its <code>EX</code> option, which stores the value and its lifetime in one command. Sending them as two commands, <code>SET</code> and then <code>EXPIRE</code>, would leave a moment when the card has no expiry at all. A plain <code>SET</code> without <code>EX</code> is worse still: it replaces any expiry the key had with none, so the card would never expire.</p>
 
-<p>The sketch is deliberately bare. It does not say what to do when the cache is slow or unreachable, and that is not the same as a miss. <a href={hrefFor('redis')}>Caching with Redis</a> builds the complete version.</p>
+<p>The sketch is deliberately bare. It does not say what to do when the cache is slow or unreachable, and that is not the same as a miss. The complete version is built in <a href={hrefFor('redis')}>Caching with Redis</a>.</p>
 
 <h2 id="source-of-truth">The source of truth and a disposable copy</h2>
 
@@ -75,17 +75,21 @@ def change_price(shop, product, price):
 
 <p>The order of the two steps matters. Suppose the code deletes the card first and commits second. A request that arrives in between misses, reads the database before the change has landed, and saves £20 again. The delete has been undone, and the old price is good for another 30 seconds.</p>
 
-<p>Commit first and delete second, and every request that misses after the delete reads £22. Microsoft’s description of cache-aside gives the same order for the same reason. It is the order in the code above.</p>
+<p>Commit first and delete second, and a request that misses after the delete reads £22. Microsoft’s description of cache-aside gives the same order for the same reason. It is the order in the code above.</p>
 
-<BounceFigure kind="change" number={4} />
+<p>That promise assumes the refill reads the database that took the commit. Many shops send reads to a <strong>read replica</strong>, a copy of the database that applies the primary’s changes a moment later. A refill that reads a replica which has not caught up still fetches £20, and saves it after the delete. Facebook’s engineers built extra machinery for exactly this case.</p>
 
 <p>Why delete the old card rather than write the new one? A delete is simple, and repeating it does no harm. Whatever happens, the next reader builds its card from the database. Facebook’s engineers chose deletes over updates for their memcache tier for that reason: deletes are idempotent. Writing the new value into the cache is a different pattern, write-through, which comes up below.</p>
 
-<p>Commit-then-delete narrows the gap, but it does not close it. Between the commit and the delete, a lookup can still hit the old card, as the figure’s first view shows. If the server crashes after committing and before deleting, the old card stays until it expires.</p>
+<p>Commit-then-delete narrows the gap, but it does not close it. Between the commit and the delete, a lookup can still hit the old card. If the server crashes after committing and before deleting, the old card stays until it expires. And other cached answers may contain the price: a cached list of products under £21, like the cheap-products list on north’s home page, still offers the mug.</p>
 
-<p>A slower race is possible too. A read that fetched £20 just before the commit, and saves it just after the delete, puts the old price back. And other cached answers may contain the price: a cached list of products under £21 still offers the mug.</p>
+<p>The subtlest gap is a <strong>late save</strong>. A request misses and reads £20 from the database just before the commit. While it is still building its card, the price commits and the delete runs, finding nothing to delete. Then the request saves its £20 card, and the old price is back.</p>
 
-<p>Notice what the TTL promises. Thirty seconds limits how long a saved entry is reused, counted from its save. It does not limit how old the data inside it is. <a href={hrefFor('freshness')}>Freshness and invalidation</a> chooses how old each answer may be and works through these gaps. <a href={hrefFor('versioned-fills')}>Versioned cache fills</a> builds the usual guard against the late save.</p>
+<BounceFigure kind="change" number={4} />
+
+<p>How long does that late £20 last? Thirty seconds, counted from the late save, so readers see the old price for more than 30 seconds after it changed. A TTL limits how long a saved entry is reused. It does not limit how old the data inside it is.</p>
+
+<p>How old each answer may be, and how to close these gaps, is the business of <a href={hrefFor('freshness')}>Freshness and invalidation</a>. The usual guard against the late save refuses a save when the entry was invalidated after the read began; <a href={hrefFor('versioned-fills')}>Versioned cache fills</a> builds it.</p>
 
 <h2 id="hit-ratio">Hit ratio: what a hit saves and a miss costs</h2>
 

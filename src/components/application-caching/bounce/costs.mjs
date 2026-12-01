@@ -74,5 +74,5 @@ export const costs = makeScene({
   alt: 'Twenty card requests drawn as bars of their duration.',
   altFor: v => alts[v] ?? alts[90],
   textAlternative: `Each bar is one card request, drawn to the height of its duration. ${alts.none} ${alts[50]} ${alts[90]} ${alts[95]} The misses stay as slow as before at every hit ratio.`,
-  caption: 'Each bar is one request. Hits are almost flat; every miss is a little slower than no cache at all. Choose a hit ratio to see the mean and the work left for the database.',
+  caption: 'Each bar is one card request from across the shop. Hits are almost flat; every miss is a little slower than no cache at all. Choose a hit ratio to see the mean and the work left for the database.',
 });
