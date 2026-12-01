@@ -17,11 +17,12 @@ their scopes. Shared example: `docs/coverage/application-caching-2026-10-28-exam
 | Stage | State |
 | --- | --- |
 | Plan | Done (index brief replanned) |
-| Write and build animations | In progress |
-| Review | Not started |
-| Repairs | Not started |
+| Write and build animations | Done (commit 475d7c7a) |
+| Review | Done: reader, teach-back, practitioner and animations in `reviews/` |
+| Repairs | In progress: accepted findings in `findings.md` |
 
 ## Findings
 
-| Finding | Decision | Fixed in | Confirmed by |
-| --- | --- | --- | --- |
+The accepted findings, and what was not accepted, are in `findings.md`. One Critical
+(the mug's hit ratio) and the reviewers' Medium findings were accepted, with a few Low
+ones. Repairs and their confirmation will be recorded here.
