@@ -14,7 +14,7 @@ const RESTART = 0.22, BACK = 0.3; // fractions of the time axis
 const variants = {
   headroom: { capacity: 11, load: f => f < RESTART ? 1 : 1 + 9 * Math.exp(-(f - RESTART) / 0.09), hit: f => f < RESTART ? 90 : 90 * (1 - Math.exp(-(f - RESTART) / 0.09)),
     outcome: ['The database carries the burst while the cache refills', 'Burst carried; the cache refills'] },
-  scaled: { capacity: 2, load: f => f < RESTART ? 1 : 10, hit: f => f < RESTART ? 90 : 0,
+  scaled: { capacity: 3, load: f => f < RESTART ? 1 : 10, hit: f => f < RESTART ? 90 : 0,
     outcome: ['Still overloaded long after the restart: fills time out', 'Still overloaded after the restart'] },
 };
 
@@ -70,7 +70,7 @@ function draw(t, variant, small) {
 
 const alts = {
   headroom: 'With the cache working at a 90% hit ratio, the database does its usual card work. The cache restarts empty and every lookup misses, so the database’s card work jumps to ten times the usual. The database can carry that much, so its answers stay quick, the cache refills, the hit ratio climbs back to 90% and the load falls back to normal.',
-  scaled: 'The database has been scaled down to about twice its usual card work, because the cache was taking the rest. The cache restarts empty and the load jumps to ten times the usual, far above capacity. The database slows down, fills time out before they can be saved, and the cache stays empty, so the overload continues long after the restart itself is over.',
+  scaled: 'The database has been scaled down to about three times its usual card work, because the cache was taking the rest. The cache restarts empty and the load jumps to ten times the usual, far above capacity. The database slows down, fills time out before they can be saved, and the cache stays empty, so the overload continues long after the restart itself is over.',
 };
 
 export const coldstart = makeScene({
