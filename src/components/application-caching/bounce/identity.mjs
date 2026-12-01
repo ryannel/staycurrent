@@ -7,21 +7,22 @@ const D = 8;
 function row(now, small, good, oy) {
   const W = small ? 440 : 760;
   const N = small ? [60, oy + 80] : [90, oy + 70], So = small ? [60, oy + 230] : [90, oy + 200];
-  const C = small ? [330, oy + 155] : [520, oy + 135];
+  const C = small ? [304, oy + 155] : [520, oy + 135];
+  const R = small ? 106 : 96; // on a phone the ring grows so the keys can be set at a readable size
   let s = text(small ? 24 : 30, oy + 4, good ? 'Key names the shop' : 'Key names only the product', { size: small ? 20 : 22, weight: 600, anchor: 'start' });
   s += curve(N, [C[0] - 60, C[1] - 30], -10) + curve(So, [C[0] - 60, C[1] + 30], 10);
   s += app(...N, 'north') + app(...So, 'south');
   s += text(24, So[1] + 82, 'south’s price is £18', { size: 17, colour: '--muted', anchor: 'start' });
-  s += cache(...C, { r: small ? 84 : 96, filled: true, label: '' });
-  s += text(C[0], C[1] - (small ? 98 : 110), 'Cache', { size: 19 });
+  s += cache(...C, { r: R, filled: true, label: '' });
+  s += text(C[0], C[1] - R - 14, 'Cache', { size: 19 });
   const entries = good ? [['card:north:mug £20', -26], ['card:south:mug £18', 26]] : [['card:mug £20', 0]];
-  entries.forEach(([label, dy]) => { s += chip(C[0], C[1] + dy, label, '--cache', { size: small ? 14 : 16 }); });
+  entries.forEach(([label, dy]) => { s += chip(C[0], C[1] + dy, label, '--cache', { size: small ? 17 : 16 }); });
   // South asks; the lookup hits either way.
   const key = good ? 'card:south:mug' : 'card:mug';
   const target = [C[0] - 60, C[1] + (good ? 26 : 0)];
-  s += travel(now, 0.6, 2.2, [So[0] + 50, So[1]], target, key, "--c1", { bend: 10, size: 15 });
-  s += pulse(now, 2.2, C[0], C[1] + (good ? 26 : 0), '--cache', small ? 60 : 70);
-  if (now >= 2.2 && now < 3.2) s += text(C[0], C[1] + (small ? 116 : 132), 'hit', { size: 19, weight: 600, colour: '--cache' });
+  s += travel(now, 0.6, 2.2, [So[0] + 50, So[1]], target, key, '--c1', { bend: 10, size: small ? 17 : 15 });
+  s += pulse(now, 2.2, C[0], C[1] + (good ? 26 : 0), '--cache', small ? 70 : 70);
+  if (now >= 2.2 && now < 3.2) s += text(C[0], C[1] + R + 32, 'hit', { size: 19, weight: 600, colour: '--cache' });
   const answer = good ? '£18' : '£20';
   s += travel(now, 3.2, 4.8, target, So, answer, good ? '--cache' : '--miss', { bend: 10 });
   if (now >= 4.8) {

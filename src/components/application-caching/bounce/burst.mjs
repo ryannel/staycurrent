@@ -5,7 +5,9 @@ import { axis, bar, disc, makeScene, path, svg, text } from './ink.mjs';
 
 const D = 8;
 const T = 40; // ms shown on the timeline
-const arrivals = [2, 6, 10, 14, 18, 26, 30];
+// One request every 4 ms. The sixth arrives at 22 ms and looks up at 22.4 ms, the moment
+// the first fill is saved, so it hits.
+const arrivals = [2, 6, 10, 14, 18, 22, 26, 30];
 const FILL = 20, LOOK = 0.4;
 
 function timeline(t, share, small) {
@@ -55,7 +57,7 @@ function timeline(t, share, small) {
   s += axis(X0, X1, ay, small ? [0, 10, 20, 30, 40] : [0, 10, 20, 30, 40], x, v => v ? `${v} ms` : '0', { size: 17 });
   if (ms >= T) {
     const n = share ? 1 : 5;
-    s += text(W / 2, ay + 70, `5 misses · ${n} database ${n === 1 ? 'read' : 'reads'} · 7 answers`, { size: small ? 19 : 21, weight: 600 });
+    s += text(W / 2, ay + 70, `5 misses · ${n} database ${n === 1 ? 'read' : 'reads'} · 8 answers`, { size: small ? 19 : 21, weight: 600 });
   }
   return svg(s, small, W, ay + 90);
 }
@@ -72,8 +74,8 @@ export const burst = makeScene({
   draw,
   alt: 'Requests for the mug’s card arriving every 4 ms after its cached copy expires.',
   altFor: v => v === 'share'
-    ? 'Requests for the mug arrive every 4 ms after its cached card expires. The first misses and reads the database for 20 ms; the next four miss and wait for that read. When the copy is saved, all five get it, and the two later callers hit. One database read.'
-    : 'Requests for the mug arrive every 4 ms after its cached card expires. The first five all miss before the first 20 ms fill lands, and each reads the database. The two later callers hit. Five database reads.',
-  textAlternative: 'The mug’s cached card reaches the end of its 30-second lifetime at 0 ms. After it expires, requests arrive about every 4 ms, and each fill takes 20 ms. The first five callers miss before any fill lands. If each reads the database, that is five reads for one answer; if they share the first caller’s fill, it is one read, and the other four wait for it. Either way five callers still need an answer, and the two later callers hit the saved copy.',
+    ? 'Requests for the mug arrive every 4 ms after its cached card expires. The first misses and reads the database for 20 ms; the next four miss and wait for that read. When the copy is saved, all five get it, and the three later callers hit. One database read.'
+    : 'Requests for the mug arrive every 4 ms after its cached card expires. The first five all miss before the first 20 ms fill lands, and each reads the database. The three later callers, the first arriving just as the copy is saved, hit. Five database reads.',
+  textAlternative: 'The mug’s cached card reaches the end of its 30-second lifetime at 0 ms. After it expires, requests arrive about every 4 ms, and each fill takes 20 ms. The first five callers miss before any fill lands. If each reads the database, that is five reads for one answer; if they share the first caller’s fill, it is one read, and the other four wait for it. Either way five callers still need an answer, and the three later callers hit the saved copy; the first of them arrives at 22 ms, just as it is saved.',
   caption: 'The mug’s card expires and five callers miss before the first fill lands. Sharing that fill turns five database reads into one.',
 });
