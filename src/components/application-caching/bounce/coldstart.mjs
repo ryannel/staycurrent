@@ -39,7 +39,7 @@ function draw(t, variant, small) {
   // What the database can carry.
   const cy = y(v.capacity);
   s += path(`M${X0} ${cy}H${X1}`, { colour: '--db', width: 1.8, dash: '8 6' });
-  s += text(X1, cy - 10, variant === 'scaled' ? 'capacity, scaled down to match' : 'database capacity', { size: small ? 17 : 16, weight: 600, colour: '--db', anchor: 'end' });
+  s += text(X1, cy - 10, variant === 'scaled' ? 'capacity, scaled down to match' : 'database capacity', { size: small ? 17 : 16, weight: 600, anchor: 'end' });
   // The restart, and the moment the cache is back up (empty).
   if (sweep >= RESTART) {
     s += path(`M${x(RESTART)} ${top - 4}V${base}`, { colour: '--muted', width: 1.2, dash: '3 4' });

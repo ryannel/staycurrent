@@ -20,7 +20,7 @@ const plans = {
   refuse: {
     requests: [{ key: 'mug', at: 0.5, hit: true }, { key: 'jug', at: 3.0 }, { key: 'jug', at: 7.5 }],
     events: [{ at: 1.8, type: 'touch', key: 'mug' }, { at: 6.2, type: 'refuse', key: 'jug' }, { at: 10.7, type: 'refuse', key: 'jug' }],
-    outcome: ['Nothing new can be cached; the jug misses every time', 'Nothing new cached; jug always misses'],
+    outcome: ['Nothing new can be cached while memory stays full; the jug keeps missing', 'Memory full: the jug keeps missing'],
   },
 };
 
@@ -54,7 +54,7 @@ function draw(t, variant, small) {
   const size = small ? 18 : 18;
   const { order, prev, changedAt, evicted, refused, lifeLeft } = state(now, plan);
   const p = changedAt < 0 ? 1 : ease(phase(now, changedAt, changedAt + SHIFT));
-  let s = curve(S, [slotX(1.5), rowY - 30], small ? 10 : -10) + curve(S, DB, -40) + curve(DB, [slotX(3), rowY - 30], small ? -10 : 20);
+  let s = curve(S, [slotX(1.5), rowY - 30], small ? 10 : -10) + curve(S, DB, -40) + curve(S, [slotX(3), rowY - 30], small ? 10 : -10);
   // On a phone the database's label sits to its left, clear of the path down to the row.
   s += server(...S, 'Server') + database(...DB, small ? '' : 'Database');
   if (small) s += text(DB[0] - 50, DB[1] + 8, 'Database', { size: 21, anchor: 'end' });
@@ -79,7 +79,7 @@ function draw(t, variant, small) {
   s += text(W / 2, rowY + 74, 'Cache: room for 4 cards', { size: small ? 19 : 19, weight: 600 });
   s += text(W / 2, rowY + 100, 'least recently used on the left', { size: small ? 17 : 16, colour: '--muted' });
   // Requests: a hit goes to its card; a miss ends beside the row, then the server reads
-  // the database and the card is saved at the most recent end.
+  // the database and saves the card at the most recent end.
   for (const r of plan.requests) {
     const a = now - r.at, colour = colours[r.key];
     if (r.hit) {
@@ -92,7 +92,9 @@ function draw(t, variant, small) {
       if (a >= 1.0 && a < 2.0) s += text(M[0] + (small ? -44 : 0), M[1] + (small ? 6 : 40), 'miss', { size: 19, weight: 600, colour: '--miss', anchor: small ? 'end' : 'middle' });
       s += travel(a, 1.2, 2.0, S, DB, r.key, colour, { bend: -40 });
       s += pulse(a, 2.0, ...DB, '--db', 38);
-      s += travel(a, 2.2, 3.2, DB, variant === 'refuse' ? M : [slotX(3), rowY - 30], r.key, '--cache', { bend: small ? -10 : 20 });
+      // Cache-aside: the answer comes back to the server, which then saves it.
+      s += travel(a, 2.2, 2.7, DB, S, r.key, '--cache', { bend: -40 });
+      s += travel(a, 2.7, 3.2, S, variant === 'refuse' ? M : [slotX(3), rowY - 30], r.key, '--cache', { bend: small ? 10 : -10 });
     }
   }
   // What was lost, kept in view: evicted copies with the life they had left, or refused saves.
@@ -118,7 +120,7 @@ function draw(t, variant, small) {
 
 const alts = {
   lru: 'The cache has room for four cards: spoon, plate, mug and bowl, least recently used first, each with time left to live. A request for the mug hits and moves it to the most recent end. A request for the jug misses; the server reads it from the database and saves it, and to make room the cache evicts the spoon, which still had 14 seconds to live. A request for the spoon then misses, and saving it evicts the plate, which had 16 seconds left.',
-  refuse: 'The same full cache with Redis’s default policy, which refuses new writes instead of evicting. The mug hits. The jug misses, and when the server tries to save it, the save is refused because memory is full. The next request for the jug misses again, and its save is refused again: nothing new can be cached, so every jug request goes to the database.',
+  refuse: 'The same full cache with Redis’s default policy, which refuses new writes instead of evicting. The mug hits. The jug misses, and when the server tries to save it, the save is refused because memory is full. The next request for the jug misses again, and its save is refused again: while memory stays full, nothing new can be cached, so every jug request goes to the database.',
 };
 
 export const evict = makeScene({
