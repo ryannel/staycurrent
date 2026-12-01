@@ -1,120 +1,120 @@
-// Figure 5: P7's price rises from £20 (revision 1) to £22 (revision 2).
-// 'simple': commit, delete the cached card, and a later miss reloads £22.
-// 'overlap': the example record's four steps: a read obtains revision 1, the update
-// commits revision 2, the delete succeeds, and the paused read saves revision 1.
-// Both views end with the saved entry expiring 30 seconds after its save (a broken axis).
+// The mug's price rises from £20 to £22. Three ways the cached £20 card can end:
+// 'commit-first': commit, then delete; the next miss reads £22.
+// 'delete-first': delete, then commit; a read in the gap saves £20 again.
+// 'expiry': no delete; the old card is served until its 30-second lifetime ends.
+// Positions are fractions of a timeline that is broken where 30 seconds pass.
 import { bar, chip, makeScene, path, pulse, svg, text } from './ink.mjs';
 
 const D = 10;
+const OLD = '--miss', GOOD = '--cache';
+const variants = {
+  'commit-first': {
+    commit: 0.16, del: 0.40,
+    cache: [{ from: 0, to: 0.40, label: '£20', ok: false, oldFrom: 0.16 }, { from: 0.64, to: 1, label: '£22', ok: true }],
+    reads: [{ at: 0.28, hit: true, value: '£20', ok: false }, { at: 0.56, hit: false, value: '£22', ok: true, save: 0.64 }, { at: 0.84, hit: true, value: '£22', ok: true }],
+    outcome: ['From the delete on, readers get £22', 'Readers get £22 after the delete'],
+  },
+  'delete-first': {
+    del: 0.14, commit: 0.48, skip: 0.78, expire: 0.90,
+    cache: [{ from: 0, to: 0.14, label: '£20', ok: true }, { from: 0.36, to: 0.90, label: '£20', ok: false, oldFrom: 0.48 }],
+    reads: [{ at: 0.26, hit: false, value: '£20', ok: true, save: 0.36 }, { at: 0.64, hit: true, value: '£20', ok: false }],
+    outcome: ['The old £20 is back until 30 s after its save', 'Old £20 back for 30 s'],
+  },
+  expiry: {
+    commit: 0.16, skip: 0.64, expire: 0.74,
+    cache: [{ from: 0, to: 0.74, label: '£20', ok: false, oldFrom: 0.16 }, { from: 0.94, to: 1, label: '', ok: true }],
+    reads: [{ at: 0.32, hit: true, value: '£20', ok: false }, { at: 0.52, hit: true, value: '£20', ok: false }, { at: 0.86, hit: false, value: '£22', ok: true, save: 0.94 }],
+    outcome: ['Readers see £20 until the copy expires', 'Old £20 until expiry'],
+  },
+};
 
 function draw(t, variant, small) {
-  const overlap = variant === 'overlap';
+  const v = variants[variant] ?? variants['commit-first'];
   const now = t * D;
   const W = small ? 440 : 760;
   const X0 = small ? 24 : 170, X1 = small ? 416 : 730;
-  const u = f => X0 + (X1 - X0) * f; // f is the fraction of the timeline
-  const show = f => now >= 0.6 + f * 8; // the timeline reveals over 8 seconds
+  const u = f => X0 + (X1 - X0) * f;
   const reveal = Math.min(1, Math.max(0, (now - 0.6) / 8));
+  const show = f => reveal >= f;
+  const clock = f => 0.6 + f * 8;
   const lanes = small
-    ? { update: 70, db: 180, cache: 290, reader: 400, checkout: 510, H: 580 }
-    : { update: 60, db: 140, cache: 220, reader: 300, checkout: 380, H: 440 };
-  const names = [['update', 'Price update'], ['db', 'Database'], ['cache', 'Cache'], ['reader', 'Card read'], ['checkout', 'Checkout']];
-  // Events as fractions of the timeline. On a phone the lane names sit above the lanes at
-  // the left, so every vertical connector starts to the right of them. Time is broken
-  // at SKIP: the entry's 30-second lifetime ends at EXPIRY.
-  const ev = overlap
-    ? { read: 0.28, commit: 0.40, del: 0.55, fill: 0.68, checkout: 0.77 }
-    : { commit: 0.29, del: 0.45, read: 0.57, fill: 0.68, checkout: 0.77 };
-  const SKIP = 0.84, EXPIRY = 0.95;
+    ? { update: 70, db: 170, cache: 270, reads: 380, H: 470 }
+    : { update: 60, db: 140, cache: 220, reads: 310, H: 380 };
+  const names = [['update', 'Price change'], ['db', 'Database'], ['cache', 'Cache'], ['reads', 'Card reads']];
+  const cut = f => u(Math.min(f, reveal));
+  const above = lane => small ? lanes[lane] + 26 : lanes[lane] - 26; // value chips: above on desktop, below on a phone
   let lines = '', chips = '';
   for (const [k, name] of names) {
-    lines += small ? text(X0, lanes[k] - 30, name, { size: 18, colour: '--muted', anchor: 'start' }) : text(X0 - 20, lanes[k] + 7, name, { size: 19, colour: '--muted', anchor: 'end' });
+    lines += small ? text(X0, lanes[k] - 28, name, { size: 18, colour: '--muted', anchor: 'start' }) : text(X0 - 20, lanes[k] + 7, name, { size: 19, colour: '--muted', anchor: 'end' });
     lines += path(`M${X0} ${lanes[k]}H${X1}`, { colour: '--line', width: 1, opacity: 0.5 });
   }
-  const cut = f => u(Math.min(f, reveal));
-  // Value chips sit above each lane on desktop and below it on a phone, clear of lane names.
-  const cy = lane => small ? lanes[lane] + 24 : lanes[lane] - 26;
-  // Database: £20 until the commit, £22 after.
-  lines += bar(u(0), cut(ev.commit), lanes.db, '--db', 10, 0.45);
-  if (reveal > ev.commit) lines += bar(u(ev.commit), cut(1), lanes.db, '--db', 10);
-  chips += chip(u(0), cy('db'), '£20 · rev 1', '--db', { size: 15, anchor: 'start' });
-  if (show(ev.commit)) chips += chip(u(ev.commit) + 6, cy('db'), '£22 · rev 2', '--db', { size: 15, anchor: 'start' });
-  // Update: commit, then delete.
-  if (show(ev.commit)) {
-    chips += chip(u(ev.commit), lanes.update, 'commit', '--c2', { size: 15 });
-    lines += path(`M${u(ev.commit)} ${lanes.update + 15}V${lanes.db - 6}`, { colour: '--c2', width: 1.6 });
-    lines += pulse(now, 0.6 + ev.commit * 8, u(ev.commit), lanes.db, '--db', 8);
+  if (!small) lines += text(X1, lanes.update - 30, 'time →', { size: 16, colour: '--muted', anchor: 'end' });
+  // Database: £20, then £22 from the commit.
+  lines += bar(u(0), cut(v.commit), lanes.db, '--db', 10, 0.45);
+  if (reveal > v.commit) lines += bar(u(v.commit), cut(1), lanes.db, '--db', 10);
+  chips += chip(u(0), above('db'), '£20', '--db', { size: 15, anchor: 'start' });
+  if (show(v.commit)) {
+    chips += chip(u(v.commit) + 6, above('db'), '£22', '--db', { size: 15, anchor: 'start' });
+    chips += chip(u(v.commit), lanes.update, 'commit £22', '--c2', { size: 15 });
+    lines += path(`M${u(v.commit)} ${lanes.update + 15}V${lanes.db - 6}`, { colour: '--c2', width: 1.6 });
+    lines += pulse(now, clock(v.commit), u(v.commit), lanes.db, '--db', 8);
   }
-  if (show(ev.del)) {
-    chips += chip(u(ev.del), lanes.update, 'DEL', '--c2', { size: 15 });
-    lines += path(`M${u(ev.del)} ${lanes.update + 15}V${lanes.cache - 6}`, { colour: '--c2', width: 1.6, dash: '3 4' });
-    lines += pulse(now, 0.6 + ev.del * 8, u(ev.del), lanes.cache, '--c2', 8);
+  if (v.del !== undefined && show(v.del)) {
+    chips += chip(u(v.del), lanes.update, 'delete', '--c2', { size: 15 });
+    lines += path(`M${u(v.del)} ${lanes.update + 15}V${lanes.cache - 6}`, { colour: '--c2', width: 1.6, dash: '3 4' });
+    lines += pulse(now, clock(v.del), u(v.del), lanes.cache, '--c2', 8);
   }
-  // Cache contents over time: the old copy, empty after DEL, the refilled copy until it expires.
-  lines += bar(u(0), cut(ev.del), lanes.cache, '--cache', 10, 0.45);
-  chips += chip(u(0), cy('cache'), '£20', '--cache', { size: 15, anchor: 'start' });
-  if (!overlap && reveal > ev.commit && reveal < ev.del) lines += text(u((ev.commit + ev.del) / 2), lanes.cache + (small ? -12 : 30), 'old copy', { size: 16, colour: '--muted' });
-  // 'empty' sits between the delete and the next connector to cross the cache lane.
-  if (reveal > ev.del) lines += text(u((ev.del + Math.min(ev.fill, ev.read > ev.del ? ev.read : 1)) / 2), lanes.cache + (small ? -12 : 30), 'empty', { size: small ? 14 : 16, colour: '--muted' });
-  const filled = overlap ? '£20 · rev 1' : '£22 · rev 2';
-  if (reveal > ev.fill) lines += bar(u(ev.fill), cut(EXPIRY), lanes.cache, overlap ? '--miss' : '--cache', 10, overlap ? 0.8 : 1);
-  if (show(ev.fill)) chips += chip(u(ev.fill) + 6, cy('cache'), filled, overlap ? '--miss' : '--cache', { size: 15, anchor: 'start' });
-  // The entry's lifetime, counted from this save: a bracket on the side away from the chips.
-  if (show(ev.fill)) {
-    const by = small ? lanes.cache - 12 : lanes.cache + 16, tick = small ? 6 : -6;
-    const end = cut(EXPIRY);
-    lines += path(`M${u(ev.fill)} ${by + tick}V${by}H${end}${reveal >= EXPIRY ? `V${by + tick}` : ''}`, { colour: '--muted', width: 1.4 });
-    if (reveal >= EXPIRY) {
-      lines += text(u((ev.checkout + EXPIRY) / 2), small ? by - 8 : by + 19, '30 s TTL', { size: 15, colour: '--muted' });
-      lines += pulse(now, 0.6 + EXPIRY * 8, u(EXPIRY), lanes.cache, '--muted', 8);
+  // Cache contents: a copy is teal while it matches the database and coral once it does not.
+  for (const seg of v.cache) {
+    if (reveal <= seg.from) continue;
+    const turn = seg.oldFrom ?? (seg.ok ? 1 : seg.from);
+    if (seg.ok || turn > seg.from) lines += bar(u(seg.from), cut(Math.min(seg.to, turn)), lanes.cache, GOOD, 10);
+    if (!seg.ok && reveal > turn) lines += bar(u(turn), cut(seg.to), lanes.cache, OLD, 10, 0.85);
+    if (seg.label) chips += chip(u(seg.from) + (seg.from ? 6 : 0), above('cache'), seg.label, seg.ok && !seg.oldFrom ? GOOD : (seg.oldFrom ? GOOD : OLD), { size: 15, anchor: 'start' });
+  }
+  // Card reads: a hit touches the cache lane; a miss goes on to the database and saves.
+  v.reads.forEach(r => {
+    if (!show(r.at)) return;
+    const x = u(r.at), colour = r.ok ? GOOD : OLD;
+    lines += path(`M${x} ${lanes.reads - 15}V${r.hit ? lanes.cache + 6 : lanes.db + 6}`, { colour: '--c0', width: 1.6 });
+    if (!r.hit) lines += `<circle cx="${x}" cy="${lanes.cache}" r="5" fill="var(--color-surface)" stroke="var(--miss)" stroke-width="1.6"/>`;
+    chips += chip(x, lanes.reads, `${r.hit ? 'hit' : 'miss'} ${r.value}`, colour, { size: 15 });
+    lines += pulse(now, clock(r.at), x, r.hit ? lanes.cache : lanes.db, r.hit ? colour : '--db', 8);
+    if (r.save !== undefined && show(r.save)) {
+      const xs = u(r.save);
+      lines += path(`M${x + 10} ${lanes.reads - 15}Q${(x + xs) / 2} ${lanes.reads - 30} ${xs} ${lanes.cache + 6}`, { colour: '--c0', width: 1.6, dash: '2 4' });
+      lines += pulse(now, clock(r.save), xs, lanes.cache, colour, 8);
     }
+  });
+  if (v.expire !== undefined && show(v.expire)) {
+    lines += pulse(now, clock(v.expire), u(v.expire), lanes.cache, '--muted', 8);
+    chips += text(u(v.expire), small ? lanes.cache - 14 : lanes.cache + 30, 'expires', { size: 15, colour: '--muted' });
   }
-  // On a phone the bracket's closed end marks the expiry; the chip below leaves no room for a word.
-  if (!small && show(EXPIRY)) lines += text(u(EXPIRY), lanes.cache - 18, 'expires', { size: 15, colour: '--muted' });
-  // The card read: lookup, source read and save.
-  if (show(ev.read)) {
-    lines += path(`M${u(ev.read)} ${lanes.db + 6}V${lanes.reader - 8}`, { colour: '--c0', width: 1.6 });
-    chips += chip(u(ev.read) + (overlap ? 0 : 12), lanes.reader, overlap ? 'reads £20' : 'miss, reads £22', '--c0', { size: 15, anchor: overlap ? 'middle' : 'end' });
+  // The break in time: the seconds before an expiry are not drawn to scale.
+  if (v.skip !== undefined && show(v.skip)) {
+    const x = u(v.skip);
+    for (const k of ['update', 'db', 'cache', 'reads']) lines += `<rect x="${x - 5}" y="${lanes[k] - 8}" width="10" height="16" fill="var(--color-surface)"/>` + path(`M${x - 7} ${lanes[k] + 7}L${x - 1} ${lanes[k] - 7}M${x + 1} ${lanes[k] + 7}L${x + 7} ${lanes[k] - 7}`, { colour: '--muted', width: 1.2 });
+    chips += text(x, lanes.update + (small ? 30 : -30), '30 s pass', { size: 15, colour: '--muted' });
   }
-  const from = u(ev.read) + (overlap ? 50 : 14);
-  if (show(ev.read) && from < cut(ev.fill) - 4) lines += path(`M${from} ${lanes.reader}H${cut(ev.fill)}`, { colour: '--c0', width: 1.6, dash: '2 5' });
-  if (overlap && show(ev.read)) lines += text(u((ev.read + ev.fill) / 2) + 10, lanes.reader + 32, 'paused', { size: 16, colour: '--muted' });
-  if (show(ev.fill)) {
-    lines += path(`M${u(ev.fill)} ${lanes.reader - 8}V${lanes.cache + 6}`, { colour: '--c0', width: 1.6 });
-    chips += chip(u(ev.fill), lanes.reader, 'saves', '--c0', { size: 15 });
-    lines += pulse(now, 0.6 + ev.fill * 8, u(ev.fill), lanes.cache, overlap ? '--miss' : '--cache', 8);
-  }
-  // Checkout reads the source in its own transaction.
-  if (show(ev.checkout)) {
-    lines += path(`M${u(ev.checkout)} ${lanes.db + 6}V${lanes.checkout - 14}`, { colour: '--c1', width: 1.6 });
-    chips += chip(u(ev.checkout) + 12, lanes.checkout, 'charges £22', '--c1', { size: 15, anchor: 'end' });
-  }
-  // The break in time: the seconds between the save and the expiry are not drawn to scale.
-  if (show(SKIP)) {
-    const x = u(SKIP);
-    for (const k of Object.keys(lanes)) if (k !== 'H') lines += `<rect x="${x - 5}" y="${lanes[k] - 8}" width="10" height="16" fill="var(--color-surface)"/>` + path(`M${x - 7} ${lanes[k] + 7}L${x - 1} ${lanes[k] - 7}M${x + 1} ${lanes[k] + 7}L${x + 7} ${lanes[k] - 7}`, { colour: '--muted', width: 1.2 });
-    lines += text(x, lanes.update - 30, '≈ 30 s later', { size: 15, colour: '--muted' });
-  }
-  // The outcome line.
-  if (now >= 8.8) {
-    const note = overlap ? (small ? 'Cards £20 until expiry; checkout £22' : 'Browsing shows £20 until 30 s after the late save; checkout charges £22') : (small ? 'Cache and source agree' : 'Cache and source agree again');
-    chips += text(W / 2, lanes.H - 10, note, { size: small ? 19 : 21, weight: 600, colour: overlap ? '--miss' : '--ink' });
-  }
-  if (!small) lines += text(X0, lanes.update - 30, 'time →', { size: 16, colour: '--muted', anchor: 'start' });
+  if (now >= 8.8) chips += text(W / 2, lanes.H - 14, v.outcome[small ? 1 : 0], { size: small ? 19 : 21, weight: 600 });
   // Chips go on top, so a connector passes behind a chip rather than through its text.
-  return svg(lines + chips, small, W, lanes.H + 10);
+  return svg(lines + chips, small, W, lanes.H + 6);
 }
 
+const alts = {
+  'commit-first': 'The database changes from £20 to £22. For a moment the cache still holds the £20 card, and a read in that moment is shown £20. The update then deletes the cached card. The next read misses, reads £22 from the database and saves it, and the read after that hits £22.',
+  'delete-first': 'The update deletes the cached £20 card first. Before it commits, a read misses, reads the still-unchanged £20 from the database and saves it again. The commit then changes the database to £22, but a later read hits the saved £20 card, which stays until it expires 30 seconds after its save.',
+  expiry: 'The database changes from £20 to £22 and nothing deletes the cached card. Reads keep hitting the £20 card until it expires 30 seconds after it was saved. The next read misses, reads £22 and saves it.',
+};
+
 export const change = makeScene({
-  title: 'When the source changes',
-  duration: 10000,
-  defaultVariant: 'simple',
-  actions: [{ value: 'simple', label: 'Read after the delete' }, { value: 'overlap', label: 'Read overlaps the update' }],
+  title: 'When the price changes',
+  duration: D * 1000,
+  defaultVariant: 'commit-first',
+  actions: [{ value: 'commit-first', label: 'Commit, then delete' }, { value: 'delete-first', label: 'Delete, then commit' }, { value: 'expiry', label: 'Expiry only' }],
   draw,
-  alt: 'Timeline lanes for the price update, database, cache, a card read and checkout.',
-  altFor: v => v === 'overlap'
-    ? 'A card read obtains £20 at revision 1 and pauses. The update commits £22 at revision 2 and deletes the cached card. The paused read then saves £20 with a 30-second TTL. The cache now holds £20 while the database holds £22; browsing shows £20 until the entry expires 30 seconds after that late save, and checkout charges £22.'
-    : 'The database changes from £20 to £22 while the cache still holds £20. The update then deletes the cached card. A later card read misses, reads £22 and saves it with a 30-second TTL, after which it expires. Checkout charges £22.',
-  textAlternative: 'With the read after the delete: the update commits £22 at revision 2; for a moment the cache still holds the old £20 card; the update deletes it; the next card read misses, reads £22 and saves it, so cache and database agree. With the read overlapping the update: a card read obtains £20 at revision 1 and pauses; the update commits £22 and deletes the cached card; the paused read saves its £20 card into the empty slot. The cache holds £20 while the database holds £22, and browsing shows £20 until that entry expires. Each saved entry lives 30 seconds counted from its save, so the late £20 card lasts until 30 seconds after the late save, not after the price change; the timeline is broken to fit those seconds. Checkout reads the database and charges £22 in both cases.',
-  caption: 'Commit, then delete the cached card. Each saved copy lives 30 seconds from its save. Choose the second view to see a read that began before the commit put the old price back for a full 30 seconds.',
+  alt: 'Timeline lanes for the price change, the database, the cache and card reads.',
+  altFor: v => alts[v] ?? alts['commit-first'],
+  textAlternative: `Commit, then delete: ${alts['commit-first']} Delete, then commit: ${alts['delete-first']} Expiry only: ${alts.expiry}`,
+  caption: 'Three ways the old £20 card can end. Teal marks a copy that matches the database; coral marks one that no longer does.',
 });

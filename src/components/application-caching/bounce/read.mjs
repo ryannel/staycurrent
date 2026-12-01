@@ -1,9 +1,9 @@
-// Figure 1: one P7 request misses, reads the database, saves a copy and replies;
-// a second P7 request then hits the copy. The source-read counter stays at 1.
+// Figure 1: one request for the mug misses, reads the database, saves a copy and replies;
+// a second request for the mug then hits the copy. The source-read counter stays at 1.
 import { app, cache, chip, curve, database, makeScene, pulse, server, svg, text, travel } from './ink.mjs';
 
 const D = 12; // seconds of choreography
-const K = 'P7', V = '£20';
+const K = 'mug', V = '£20';
 // One clock for both layouts: [start, end] of each leg.
 const leg = {
   in1: [0.3, 1.2], toC1: [1.2, 2.0], back1: [2.0, 2.8], toD: [2.8, 3.8], fromD: [4.4, 5.4], save: [5.4, 6.2], out1: [6.4, 7.4],
@@ -21,7 +21,7 @@ function draw(t, _v, small) {
   let s = '';
   s += curve(A, S, small ? -20 : -20) + curve(S, C, bendSC) + curve(S, DB, bendSD);
   s += app(...A) + server(...S);
-  s += cache(...C, { filled: saved, label: 'Cache', labelBelow: !small });
+  s += cache(...C, { filled: saved, label: small ? '' : 'Cache' });
   if (small) s += text(C[0], C[1] - 52, 'Cache');
   s += database(...DB, 'Database', '', read && now < leg.fromD[1]);
   // The source always holds the price; it is drawn as a value.
@@ -35,7 +35,7 @@ function draw(t, _v, small) {
   s += travel(now, ...leg.in1, A, S, K, '--c0', { bend: -20 });
   s += travel(now, ...leg.toC1, S, C, K, '--c0', { bend: bendSC });
   s += pulse(now, leg.toC1[1], ...C, '--miss', 37);
-  if (now >= leg.toC1[1] && now < leg.toD[0] + 0.6) s += text(C[0] + (small ? 0 : 60), C[1] + (small ? -60 : -50), 'miss', { size: 19, weight: 600, colour: '--miss', anchor: small ? 'middle' : 'start' });
+  if (now >= leg.toC1[1] && now < leg.toD[0] + 0.6) s += text(C[0] + (small ? 0 : 60), C[1] + (small ? 60 : -50), 'miss', { size: 19, weight: 600, colour: '--miss', anchor: small ? 'middle' : 'start' });
   s += travel(now, ...leg.back1, C, S, K, '--c0', { bend: bendSC });
   s += travel(now, ...leg.toD, S, DB, K, '--c0', { bend: bendSD });
   s += pulse(now, leg.toD[1], ...DB, '--db', 40);
@@ -47,7 +47,7 @@ function draw(t, _v, small) {
   s += travel(now, ...leg.in2, A, S, K, '--c0', { bend: -20 });
   s += travel(now, ...leg.toC2, S, C, K, '--c0', { bend: bendSC });
   s += pulse(now, leg.toC2[1], ...C, '--cache', 37);
-  if (now >= leg.toC2[1] && now < leg.out2[1]) s += text(C[0] + (small ? 0 : 60), C[1] + (small ? -60 : -50), 'hit', { size: 19, weight: 600, colour: '--cache', anchor: small ? 'middle' : 'start' });
+  if (now >= leg.toC2[1] && now < leg.out2[1]) s += text(C[0] + (small ? 0 : 60), C[1] + (small ? 60 : -50), 'hit', { size: 19, weight: 600, colour: '--cache', anchor: small ? 'middle' : 'start' });
   s += travel(now, ...leg.hit, C, S, V, '--cache', { bend: bendSC });
   s += travel(now, ...leg.out2, S, A, V, '--c0', { bend: -20 });
   // The outcome, stated once.
@@ -60,7 +60,7 @@ export const read = makeScene({
   duration: 12000,
   defaultVariant: 'story',
   draw,
-  alt: 'The app asks the server for P7. The empty cache misses, the server reads P7 at £20 from the database, saves a copy in the cache and replies. A second P7 request then hits the saved copy. The counters end at one miss, one hit and one source read.',
-  textAlternative: 'The first request for P7 goes from the app to the server, which looks in the cache and finds nothing: a miss. The server reads P7 at £20 from the database, saves a copy in the cache under P7 and returns £20 to the app. The second request for P7 finds the saved copy: a hit. It returns £20 without asking the database, so after two answers the database has served one read.',
+  alt: 'The app asks the server for the mug’s card. The empty cache misses, so the server reads the mug at £20 from the database, saves a copy in the cache and replies. A second request for the mug then hits the saved copy. The counters end at one miss, one hit and one source read.',
+  textAlternative: 'The first request for the mug’s card goes from the app to the server, which looks in the cache and finds nothing: a miss. The server reads the mug at £20 from the database, saves a copy of the card in the cache and returns £20 to the app. The second request for the mug finds the saved copy: a hit. It returns £20 without asking the database, so after two answers the database has served one read.',
   caption: 'Cache-aside: the server looks in the cache first, reads the database only on a miss, and saves what it read. The second request reuses that copy.',
 });
