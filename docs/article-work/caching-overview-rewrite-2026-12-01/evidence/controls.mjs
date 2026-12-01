@@ -3,7 +3,8 @@
 // the final frame; Pause stops it and Resume continues; Replay restarts it; every
 // variant tab is reached with the keyboard and switches the drawing and its label.
 // Reduced motion shows the final frame with Pause and Replay hidden. Also checks that
-// the page has no horizontal scroll at 375 px.
+// the page has no horizontal scroll at 375 px. When a figure finishes while Pause has
+// keyboard focus, focus moves to Replay.
 // Usage: node controls.mjs <base url>
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright'); // installed globally
@@ -48,6 +49,9 @@ for (const width of [1280, 375]) {
     await page.waitForFunction(r => r.dataset.progress === '1', fig, { timeout: 30000 }).catch(() => {});
     const settled = await progress(fig), pauseHidden = await pause.evaluate(e => e.hidden);
     settled === 1 && pauseHidden ? pass(`${name}: settles on the final frame`) : fail(`${name}: did not settle (${settled}, pause hidden ${pauseHidden})`);
+    // Focus was on Pause when it hid: it should move to Replay, not drop to the page.
+    const focusOnReplay = await page.evaluate(r => document.activeElement === r.querySelector('[data-replay]'), fig);
+    focusOnReplay ? pass(`${name}: focus moves from the hidden Pause to Replay`) : fail(`${name}: focus lost when Pause hid (${await page.evaluate(() => document.activeElement?.tagName)})`);
     await wait(700);
     (await progress(fig)) === 1 ? pass(`${name}: no loop after settling`) : fail(`${name}: restarted by itself`);
     // Replay from the keyboard.

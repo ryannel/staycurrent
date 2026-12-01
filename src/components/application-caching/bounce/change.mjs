@@ -29,9 +29,9 @@ const variants = {
     outcome: ['Readers see £20 until the copy expires', 'Old £20 until expiry'],
   },
   'late-save': {
-    commit: 0.22, del: 0.32, skip: 0.78, expire: 0.90,
-    cache: [{ from: 0.44, to: 0.90, label: '£20', ok: false }],
-    reads: [{ at: 0.10, hit: false, value: '£20', ok: true, save: 0.44 }, { at: 0.62, hit: true, value: '£20', ok: false }],
+    commit: 0.14, del: 0.40, skip: 0.80, expire: 0.90,
+    cache: [{ from: 0.50, to: 0.90, label: '£20', ok: false }],
+    reads: [{ at: 0.07, hit: false, value: '£20', ok: true, save: 0.50 }, { at: 0.66, hit: true, value: '£20', ok: false }],
     outcome: ['The late save serves £20 until 30 s after it lands', 'Late save: old £20 for 30 s'],
   },
 };
@@ -99,7 +99,7 @@ function draw(t, variant, small) {
   });
   if (v.expire !== undefined && show(v.expire)) {
     lines += pulse(now, clock(v.expire), u(v.expire), lanes.cache, '--muted', 8);
-    chips += text(u(v.expire), lanes.cache + (small ? 62 : 30), 'expires', { size: small ? 17 : 15, colour: '--muted' });
+    chips += small ? text(u(v.expire) - 26, lanes.cache - 12, 'expires →', { size: 17, colour: '--muted', anchor: 'end' }) : text(u(v.expire), lanes.cache + 30, 'expires', { size: 15, colour: '--muted' });
   }
   // The break in time: the seconds before an expiry are not drawn to scale.
   if (v.skip !== undefined && show(v.skip)) {

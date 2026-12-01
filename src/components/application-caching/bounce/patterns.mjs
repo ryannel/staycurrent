@@ -28,7 +28,7 @@ const shortNotes = { aside: 'The server fills the cache', through: 'The cache’
 function draw(t, variant, small) {
   const now = t * D;
   const list = legs[variant] ?? legs.aside;
-  const W = small ? 440 : 760, H = small ? 470 : 470;
+  const W = small ? 440 : 760, H = small ? 495 : 470;
   const P = small
     ? { A: [60, 110], S: [210, 110], C: [370, 110], DB: [290, 360] }
     : { A: [80, 220], S: [300, 220], C: [560, 100], DB: [560, 340] };
