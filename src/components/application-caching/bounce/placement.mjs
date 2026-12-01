@@ -49,14 +49,14 @@ function panel(now, small, isShared, oy) {
   const drawCache = (C, slot) => {
     let c = cache(...C, { r, filled: held[slot].size > 0, label: '' });
     const ks = [...held[slot]].sort();
-    if (isShared && small) { if (ks.length) c += text(C[0] - r - 10, C[1] + 6, ks.map(k => keys[k].key).join(" "), { size: 15, weight: 600, anchor: "end" }); }
+    if (isShared && small) { if (ks.length) c += text(C[0] - r - 10, C[1] + 6, ks.map(k => keys[k].key).join(" "), { size: 17, weight: 600, anchor: "end" }); }
     else if (isShared) {
       // A row of chips, each as wide as its key, centred under the ring.
       const widths = ks.map(k => chipWidth(keys[k].key, 15)), gap = 6;
       let x = C[0] - (small ? 26 : 0) - (widths.reduce((a, w) => a + w, 0) + gap * (ks.length - 1)) / 2;
       ks.forEach((k, j) => { c += chip(x, C[1] + r + (small ? 26 : 30), keys[k].key, keys[k].colour, { size: 15, anchor: 'start' }); x += widths[j] + gap; });
     }
-    else if (ks.length) c += text(C[0] + (small ? 26 : 30), C[1] + 6, ks.map(k => keys[k].key).join(" "), { size: small ? 15 : 17, weight: 600, anchor: 'start' });
+    else if (ks.length) c += small ? ks.map((k, j) => text(C[0] + r + 8, C[1] - 2 + j * 21, keys[k].key, { size: 17, weight: 600, anchor: 'start' })).join('') : text(C[0] + 30, C[1] + 6, ks.map(k => keys[k].key).join(" "), { size: 17, weight: 600, anchor: 'start' });
     return c;
   };
   s += drawCache(CA, 0);

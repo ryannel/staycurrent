@@ -56,7 +56,7 @@ function checkout(now, small) {
   s += cache(...C, { filled: true, stale: true, label: '' });
   s += text(C[0], C[1] - 52, 'Cache', { size: 21 });
   s += chip(C[0], C[1], 'mug £20', '--miss', { size: 17 });
-  s += text(small ? W - 16 : C[0], C[1] + 66, 'copy made before the change', { size: 16, colour: '--muted', anchor: small ? 'end' : 'middle' });
+  s += text(small ? W - 16 : C[0], C[1] + 66, 'copy made before the change', { size: small ? 17 : 16, colour: '--muted', anchor: small ? 'end' : 'middle' });
   s += database(...DB, 'Database', '', now >= legs.down[1] && now < legs.up[1]);
   s += chip(DB[0], DB[1] + 4, 'mug £22', '--db', { size: 17 });
   // Browsing: a hit on the old copy.
@@ -66,7 +66,7 @@ function checkout(now, small) {
   s += travel(now, ...legs.hit, C, S, '£20', '--miss', { bend: bendSC });
   s += travel(now, ...legs.out, S, A, '£20', '--c0', { bend: -20 });
   const ay = small ? A[1] + 92 : A[1] + 92;
-  if (now >= legs.out[1]) s += chip(A[0] - (small ? 36 : 54), ay, 'card shows £20', '--c0', { size: 15, anchor: 'start' });
+  if (now >= legs.out[1]) s += chip(A[0] - (small ? 36 : 54), ay, 'card shows £20', '--c0', { size: small ? 17 : 15, anchor: 'start' });
   // Checkout: straight to the source.
   s += travel(now, ...legs.in2, A2, S, 'mug', '--c1', { bend: 20 });
   s += travel(now, ...legs.down, S, DB, 'mug', '--c1', { bend: bendSD });
@@ -74,7 +74,7 @@ function checkout(now, small) {
   s += travel(now, ...legs.up, DB, S, '£22', '--c1', { bend: bendSD });
   s += travel(now, ...legs.out2, S, A2, '£22', '--c1', { bend: 20 });
   if (now >= legs.out2[1]) {
-    s += chip(A2[0] - (small ? 36 : 54), A2[1] + 92, 'charges £22', '--c1', { size: 15, anchor: 'start' });
+    s += chip(A2[0] - (small ? 36 : 54), A2[1] + 92, 'charges £22', '--c1', { size: small ? 17 : 15, anchor: 'start' });
     s += text(W / 2, H - 22, small ? 'The card may lag; the charge cannot' : 'The card may lag behind; the charge never does', { size: small ? 20 : 22, weight: 600 });
   }
   return svg(s, small, W, H);
