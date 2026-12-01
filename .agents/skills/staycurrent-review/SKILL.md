@@ -1,7 +1,6 @@
----
-name: staycurrent-review
-description: Review a Stay Current plan, article or collection, or confirm a repair. Use when a draft or plan needs review, or when assigned a single review perspective.
----
+--- name: staycurrent-review description: Review a Stay Current plan, article or
+collection, or confirm a repair. Use when a draft or plan needs review, or when assigned
+a single review perspective. ---
 
 # Review
 
@@ -33,9 +32,8 @@ starts the reviewers, and may combine perspectives for a small article or change
 **A reader.** Someone curious and new to the subject reads the built article, prose and
 animations, as a reader would. Was it comfortable? Where did they stall, reread, hold a
 fact they didn't yet need, or lose the thread, and where did it carry them along? Their
-first impressions are the evidence, so they should read before seeing the plan or the
-[voice guide](../staycurrent-write/references/voice.md); the guide can then help them
-say what went wrong.
+first impressions are the evidence, so they read without the plan or any notes about how
+the article was made.
 
 **Teach-back.** A reviewer with only the article's prose and its exit questions answers
 each question from the article, quoting the passages it relied on, and says where it had
@@ -45,10 +43,10 @@ article teaches what the plan promised; an answer the reader could only reach wi
 outside knowledge is a gap.
 
 **A senior practitioner.** An engineer who runs this technology in production and would
-recommend the article to new hires. Are the consequential claims right against primary
-sources, and are illustrations kept apart from observed results? What would an expert
-miss after reading it, and what does it teach that an expert doesn't need? What is the
-best existing explanation of the subject elsewhere, and would they send a new hire here
+recommend the article to new hires. Are the claims right against primary sources, and is
+anything presented as measured actually measured? What would an expert miss after
+reading it, and what does it teach that an expert doesn't need? What is the best
+existing explanation of the subject elsewhere, and would they send a new hire here
 instead?
 
 **The animations.** Someone who watches each figure on the rendered page, as the [figure
@@ -56,11 +54,11 @@ guide](../staycurrent-write/references/figures.md) describes. Does each one make
 step easier to understand? Is it legible, does it work, and does it agree with the text
 and with the other figures?
 
-A **plan** is read by the senior practitioner: does it cover what an expert needs, does
-each subject have one owning article, and would the exit questions lead to the kind of
-article the owner wants? A **collection** is read once as a whole, along its reading
-routes: ideas arrive before they are used, names and example facts agree, and no lesson
-is taught in full twice. It reuses the article reviews rather than repeating them.
+A **plan** is read by the senior practitioner: does the ground cover what an expert
+needs, and does each part of it have one owning article? A **collection** is read once
+as a whole, along its reading routes: ideas arrive before they are used, names and
+example facts agree, and no lesson is taught in full twice. It reuses the article
+reviews rather than repeating them.
 
 ## Findings
 

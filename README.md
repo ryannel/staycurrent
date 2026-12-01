@@ -143,20 +143,17 @@ Four skills in `.agents/skills/`, symlinked from `.claude/skills/`, define produ
 `staycurrent-orchestrate`. They take an intelligent newcomer to expert practitioner
 through articles that are a comfortable read with plenty of supporting animations. The
 skills describe the intent, the outcome and the context, and leave the method to the
-agents doing the work. Planning starts with research notes (the dossier) on what an
-expert knows; articles, their exit questions and an animation sketch follow from it.
-Each new or rewritten article is read by separate fresh reviewers: a reader, a
-teach-back check against the exit questions, a senior practitioner, and someone checking
-the animations on the rendered page. Earlier versions of the skills are in git history;
-the last seven-skill suite is at commit `0bd84e6`.
+agents doing the work. The plan decides only what ground each article covers and how
+the articles fit together; how each article is written is the writer's decision. Each
+new or rewritten article is read by separate fresh reviewers: a reader, a teach-back
+check against the exit questions, a senior practitioner, and someone checking the
+animations on the rendered page. Earlier versions of the skills are in git history.
 
-Each collection keeps its dossier and one running-example record beside its tree in
-`docs/coverage/`. Article and heading nodes use the singular `heading` list and
-`nested_article` child stubs, with `exit_questions` on each article. Reviewed drafts
-require publication authorisation.
+Each collection keeps its plan, in `docs/coverage/<collection>.yaml`, and a shared
+example beside it. Reviewed drafts require publication authorisation.
 
 The [voice guide](.agents/skills/staycurrent-write/references/voice.md) describes the
-writing the owner wants and its Randall Munroe reference essay.
+reader and the Randall Munroe essay the owner admires.
 
 For the figures-only review of Handling cache misses, run
 `STAYCURRENT_FIGURE_PREVIEW=1 pnpm dev` and open `/review/figures/cache-misses/`.

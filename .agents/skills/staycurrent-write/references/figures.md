@@ -1,24 +1,9 @@
 # Figures
 
-How figures look is set by [Figure style: ink and
-tokens](../../../../docs/figure-style.md). This guide covers what they are for and what
-to build them with.
-
-## What the figures are for
-
-The owner wants plenty of animations. The prose carries the explanation; the figures sit
-beside it and let the reader watch what the prose is describing, so each step is seen as
-well as read. Wherever something happens over time, moves between parts, piles up or
-competes, an animation will usually help. How many figures an article has, and what they
-show, is your judgement.
-
-The plan's animation sketch is a starting point; change it as the article develops. Keep
-the identities, colours and terms consistent from one figure to the next, so a reader
-recognises the same parts each time.
-
-A good animation shows enough of the starting state for the outcome to make sense,
-settles on a useful final view, and can be replayed. If its caption has to explain
-what the drawing should have shown, change the drawing.
+How figures look is set by
+[Figure style: ink and tokens](../../../../docs/figure-style.md). The owner wants plenty
+of animations alongside the prose; what they show and how many there are is the writer's
+judgement. This guide covers the components to build them with and how to check them.
 
 ## Building
 

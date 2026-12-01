@@ -1,7 +1,6 @@
----
-name: staycurrent-orchestrate
-description: Run a commissioned Stay Current collection from plan to delivery. Use when a commission covers more than one article; a single article uses plan, write and review directly.
----
+--- name: staycurrent-orchestrate description: Run a commissioned Stay Current
+collection from plan to delivery. Use when a commission covers more than one article; a
+single article uses plan, write and review directly. ---
 
 # Run a collection
 
@@ -13,10 +12,10 @@ point.
 
 Running the collection makes you its coordinator. Other agents plan, write and review;
 you brief them, decide which of their findings to accept, settle questions between
-articles and decide when each stage is done. The planner writes the research notes (the
-dossier), the article tree and the example record in `docs/coverage/`. After that they
-are yours: writers propose changes and you decide. You also own scope changes between
-articles, the build and preview, the work record and delivery.
+articles and decide when each stage is done. The planner writes the plan and the shared
+example in `docs/coverage/`. After that they are yours: writers propose changes and you
+decide. You also own scope changes between articles, the build and preview, the work
+record and delivery.
 
 ## The shape of the work
 
