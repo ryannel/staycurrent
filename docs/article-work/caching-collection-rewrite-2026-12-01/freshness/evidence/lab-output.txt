@@ -1,0 +1,57 @@
+primary: PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)
+redis: 7.0.15
+
+== Redis: what a TTL counts
+SET card EX 30            -> TTL 30  PTTL 30000
+2 s later                 -> TTL 28  PTTL 27999
+EXPIRE card 30 (no read)  -> TTL 30  value Blue mug £20 r1 (clock restarted, same contents)
+SET card ... KEEPTTL      -> TTL 30
+plain SET card ...        -> TTL -1 (no expiry at all)
+SET PX 18400              -> TTL 18  PTTL 18400
+SET PX 18600              -> TTL 19  PTTL 18599
+DEL card                  -> 1
+DEL card again            -> 0 (nothing there; repeating a delete is harmless)
+
+== Two price changes, cache written with the new value, arriving out of order
+database: Blue mug £23 r3  cache after both SETs: Blue mug £22 r2  TTL 30
+same two writers deleting instead -> cache None ; next miss builds Blue mug £23 r3
+
+== Commit then crash before the delete, then an outbox
+after commit, no delete   -> cache Blue mug £20 r4  TTL 29 ; database Blue mug £22 r5
+outbox commit, still no delete -> cache Blue mug £20 r4 ; database Blue mug £20 r6
+relay runs                -> [('card:north:mug', 1)] ; cache None
+relay repeats the row     -> [('card:north:mug', 0)] (a repeated delete does nothing)
+
+== A late save, and a delayed second delete
+build read Blue mug £20 r7, then stalls 0.5 s; commit £22; first DEL -> 0; second DEL 1 s later -> 1; cache afterwards None, TTL -2; database Blue mug £22 r8
+build read Blue mug £20 r9, then stalls 2.0 s; commit £22; first DEL -> 0; second DEL 1 s later -> 0; cache afterwards Blue mug £20 r9, TTL 30; database Blue mug £22 r10
+
+== A two-query fill with a commit between its queries
+read committed  : query 1 price 2000 r11; query 2 name 'Blue mug (12 oz)' r12
+repeatable read : query 1 price 2000 r13; query 2 name 'Blue mug' r13
+
+== Refill from a standby with a 2 s apply delay
+ 19.248s primary commits £22 r16; LSN read inside the transaction 0/3033808, after commit 0/3033880; card deleted
+ 19.252s a miss refills from the standby and saves: Blue mug £20 r15  TTL 30
+ 19.252s standby: £20 r15 replay_lsn 0/3033858 since last replayed commit 0:00:05.049549; past in-transaction LSN True, past commit LSN False; primary replay_lag 0:00:00.000502
+ 19.504s standby: £20 r15 replay_lsn 0/3033858 since last replayed commit 0:00:05.303402; past in-transaction LSN True, past commit LSN False; primary replay_lag 0:00:00.000502
+ 19.755s standby: £20 r15 replay_lsn 0/3033858 since last replayed commit 0:00:05.555372; past in-transaction LSN True, past commit LSN False; primary replay_lag 0:00:00.000502
+ 20.007s standby: £20 r15 replay_lsn 0/3033858 since last replayed commit 0:00:05.806901; past in-transaction LSN True, past commit LSN False; primary replay_lag 0:00:00.000502
+ 20.259s standby: £20 r15 replay_lsn 0/3033858 since last replayed commit 0:00:06.058518; past in-transaction LSN True, past commit LSN False; primary replay_lag 0:00:00.000502
+ 20.510s standby: £20 r15 replay_lsn 0/3033858 since last replayed commit 0:00:06.310367; past in-transaction LSN True, past commit LSN False; primary replay_lag 0:00:00.000502
+ 20.761s standby: £20 r15 replay_lsn 0/3033858 since last replayed commit 0:00:06.561779; past in-transaction LSN True, past commit LSN False; primary replay_lag 0:00:00.000502
+ 21.012s standby: £20 r15 replay_lsn 0/3033858 since last replayed commit 0:00:06.812887; past in-transaction LSN True, past commit LSN False; primary replay_lag 0:00:00.000502
+ 21.263s standby: £22 r16 replay_lsn 0/3033880 since last replayed commit 0:00:02.016853; past in-transaction LSN True, past commit LSN True; primary replay_lag 0:00:02.002753
+ 21.514s standby: £22 r16 replay_lsn 0/3033880 since last replayed commit 0:00:02.267884; past in-transaction LSN True, past commit LSN True; primary replay_lag 0:00:02.002753
+ 21.766s standby: £22 r16 replay_lsn 0/3033880 since last replayed commit 0:00:02.518942; past in-transaction LSN True, past commit LSN True; primary replay_lag 0:00:02.002753
+ 22.016s standby: £22 r16 replay_lsn 0/3033880 since last replayed commit 0:00:02.769978; past in-transaction LSN True, past commit LSN True; primary replay_lag 0:00:02.002753
+ 22.267s standby: £22 r16 replay_lsn 0/3033880 since last replayed commit 0:00:03.020898; past in-transaction LSN True, past commit LSN True; primary replay_lag 0:00:02.002753
+ 22.518s standby: £22 r16 replay_lsn 0/3033880 since last replayed commit 0:00:03.271742; past in-transaction LSN True, past commit LSN True; primary replay_lag 0:00:02.002753
+
+== Redis client tracking (RESP3)
+CLIENT TRACKING ON -> +OK 
+GET card            -> $13 Blue mug £20 
+another client DELs the card; tracking connection receives -> >2 $10 invalidate *1 $14 card:north:mug 
+tracking connection killed, then the card changes; what the old connection received -> ''
+
+done
