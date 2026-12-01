@@ -1,15 +1,24 @@
 # Stepped figures
 
-Reuse shared article infrastructure for presentation and controls; build the scene for the explanation.
+Some figures need the reader to step through states and count what changes, rather than
+watch a flowing animation. These use the shared stepper,
+[stepper.mjs](../../../../src/components/figures/stepper.mjs), so every stepped figure
+on the site has the same controls and behaves the same way. You build the scene; the
+stepper supplies playback and controls. Call it with the figure root, `steps()` and
+`draw(step)`, and call the `render` it returns when the figure's options change.
 
-Use [stepper.mjs](../../../../src/components/figures/stepper.mjs) with the figure root, `steps()` and `draw(step)`; call returned `render` when options change.
+It finds its parts by data attribute:
 
 | Attribute | Element |
 | --- | --- |
-| `data-play`, `data-back`, `data-next`, `data-reset` | Four buttons |
-| `data-step` | Step counter, e.g. “2 / 5” |
+| `data-play`, `data-back`, `data-next`, `data-reset` | The four buttons |
+| `data-step` | Step counter, such as "2 / 5" |
 | `data-hold` | Hold bar containing one `span` |
 | `data-live` | Every part whose text changes between steps |
-| `data-explanation` | Step explanation with `aria-live="polite"` |
+| `data-explanation` | The step's explanation, with `aria-live="polite"` |
 
-Playback holds each step long enough to read changed text, with pause and manual stepping always available. Mark all changing text `data-live` so timing sees it. Back/Next use `aria-disabled` at the ends to retain focus. The hold bar does not animate under reduced motion.
+Playback holds each step long enough for the reader to read the text that changed, so
+mark every changing part `data-live`, because the stepper times the hold from that text.
+Pause and manual stepping are always available. Back and Next use `aria-disabled` at the
+ends, so keyboard focus isn't lost, and the hold bar doesn't animate for readers who
+prefer reduced motion.

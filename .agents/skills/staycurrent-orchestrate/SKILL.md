@@ -5,94 +5,66 @@ description: Run a commissioned Stay Current collection from plan to delivery. U
 
 # Run a collection
 
-The commission names the subject, the stages wanted and any stopping point. The aim
-does not change: take an intelligent newcomer to expert practitioner at the least cost
-in reading time and effort. Running a collection makes you its coordinator: you assign
-the work to other agents, accept or reject their findings, and decide when each stage is
-done.
+A collection is a set of Stay Current articles that together take a curious newcomer to
+the point where they can make the decisions an expert makes in a subject. The owner
+wants every article to be a really comfortable read, with plenty of animations that make
+it easy to digest. The commission names the subject, the stages wanted and any stopping
+point.
 
-## Order of work
+Running the collection makes you its coordinator. Other agents plan, write and review;
+you brief them, decide which of their findings to accept, settle questions between
+articles and decide when each stage is done. The planner writes the research notes (the
+dossier), the article tree and the example record in `docs/coverage/`. After that they
+are yours: writers propose changes and you decide. You also own scope changes between
+articles, the build and preview, the work record and delivery.
 
-1. **Plan** with [staycurrent-plan](../staycurrent-plan/SKILL.md): the expert dossier,
-   the article tree, the running example and each article's exit questions. Have the
-   whole plan reviewed once with [staycurrent-review](../staycurrent-review/SKILL.md)
-   before writing.
-2. **Write** each article with [staycurrent-write](../staycurrent-write/SKILL.md). Give
-   the writer the article's brief and exit questions, the neighbouring scopes, the
-   relevant finished articles and the example record.
-3. **Review** each finished article with the four lenses in staycurrent-review, then
-   have accepted findings repaired and the repairs confirmed.
-4. **Review the assembled collection** once, for coverage, ownership, duplication and
-   reading order. Reuse the article reviews rather than repeating them.
-5. **Deliver** (below).
+## The shape of the work
 
-Independent assignments run in parallel. Every assignment, including a repair or a
-confirmation, goes to a fresh agent, meaning one started without your conversation.
-Agents carry out their own assignment and do not start agents of their own, except where
-a review lens says to.
+The plan comes first, from [staycurrent-plan](../staycurrent-plan/SKILL.md), and is
+reviewed once before writing starts, because every article is written to it. Each
+article is then written with [staycurrent-write](../staycurrent-write/SKILL.md) and
+reviewed with [staycurrent-review](../staycurrent-review/SKILL.md), and accepted
+findings are repaired. Finally the assembled collection is read once as a whole. Within
+that, the order and how much runs in parallel are yours to decide.
 
-## Briefing an agent
+Give each assignment to a fresh agent, one started without your conversation, so that it
+works from the plan and the files rather than from your view of them. Agents carry out
+their own assignment and don't start agents of their own; you start the reviewers.
 
-The agent knows only its brief, the files it is pointed to and the repository's
-instruction file. Name the skill it should load, its inputs by path, where to write its
-result, and what has already been decided or ruled out, such as an accepted scope change
-or a rejected finding. Say how long a reply you want: the reply lands in your context, so
-ask for a short summary and the paths of anything it wrote, with the full findings in a
-file.
+## Briefing agents
 
-Give reviewers only the inputs their lens lists. Leave out your own view of the article,
-its known weaknesses and earlier verdicts: a reviewer handed a conclusion tends to come
-back agreeing with it.
-
-First reader-lens reviews receive only the article's prose, audience and
-[first-reading instructions](../staycurrent-review/lenses/first-reading.md). Save the
-first reading before sending the voice guide for the rest of that lens. Do not send
-plans, exit questions, author notes or earlier verdicts. The practitioner and teach-back
-lenses get the inputs their lens files list.
-
-Give the separate visual reader only the figures-only preview, audience and
-[first visual reading](../staycurrent-review/lenses/first-visual-reading.md) initially.
-Save its account before sending the article, learning goals and informed visual checks.
-The write skill's figure guide specifies the isolated preview; check that browser
-snapshots cannot reveal the surrounding prose or long explanatory alternatives.
-
-## What you own
-
-The dossier, tree and example record in `docs/coverage/`; acceptance of findings; scope
-changes between articles; one build and preview for the commission; the work record; and
-delivery. Writers propose changes to the tree or the shared example; you decide and
-update the record.
+The agent knows only what you write and what it finds in the repository, so the brief
+carries everything else: what the work is for, the skill to load, its inputs by path,
+where to put the result, and what has already been decided or ruled out, such as an
+accepted scope change or a rejected finding. Ask for a short reply with the paths of
+what it wrote, because every reply lands in your context. Give reviewers the work and
+what they judge it against, but not your own view of it; the review skill explains why.
+If the `prompting-agents` skill is available, it covers writing briefs in more depth.
 
 ## Done
 
-The collection is done when:
+The collection is done when every article has been reviewed and its accepted Critical
+and Medium findings repaired and confirmed, `pnpm build` passes and every new or changed
+figure has passed the figure guide's checks, the collection has been read once as a
+whole and its accepted findings resolved, and the work record is current.
 
-- every article passes its teach-back check;
-- each visual sequence passes independent comprehension and coverage review;
-- every accepted critical or medium finding is repaired and confirmed;
-- `pnpm build` passes, and every new or changed figure has passed the checks in the
-  write skill's figure guide;
-- the collection review has run once and its accepted findings are resolved;
-- the work record is current.
-
-Carry the work through to that point. A failed build, a timed-out agent or a tool that
-errors is an obstacle to work through, not a reason to stop. Stop early only where the
-commission says so, or for a decision that belongs to the owner, such as a change of
-scope or publication. Note anything else that blocks one article in the work record and
-carry on with the rest. The owner reviews the result at the end, so don't stop between
-stages to ask whether to continue.
+Work through failed builds, timed-out agents and erroring tools rather than stopping on
+them. Stop early only where the commission says so, or for a decision that belongs to
+the owner, such as a change of scope or publication. If something blocks one article,
+note it in the work record and carry on with the rest. The owner reviews the result at
+the end, so don't stop between stages to ask whether to continue.
 
 ## Work record
 
-Keep one README per commission in `docs/article-work/<commission>/`. It holds the
-commission, links to the dossier and tree, the current stage of each article, one
-findings table (finding, decision, where fixed, confirmed by) and any limits on the
-evidence. Update it as each assignment returns: a long commission outlives your context,
-and this file is what you resume from. Keep the evidence that supports a claim in an
-article. Do not write pass-by-pass reports. Earlier records under `docs/article-work/`
-and `docs/history/` are history, not instructions.
+Keep one README for the commission in `docs/article-work/<commission>/`, holding the
+commission, links to the plan files, where each article stands, the findings and what
+was decided about each, and anything that limits the evidence. A long commission
+outlives your context, and this file is what you resume from, so update it as each
+assignment returns. Keep the evidence behind any claim an article presents as observed.
+Earlier records under `docs/article-work/` and `docs/history/` are history, not
+instructions.
 
 ## Publication
 
-Drafts stay off `main` until the owner authorises publication. The publication steps are
-under Delivery in the repository's instruction file.
+Drafts stay off `main` until the owner authorises publication. The steps are under
+Delivery in the repository's instruction file.

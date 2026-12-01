@@ -140,31 +140,23 @@ the text link through `TitleLine.astro` and directly where there is no title lin
 
 Four skills in `.agents/skills/`, symlinked from `.claude/skills/`, define production:
 `staycurrent-plan`, `staycurrent-write`, `staycurrent-review` and
-`staycurrent-orchestrate`. They take an intelligent newcomer to expert practitioner,
-optimising useful understanding against reader time and effort. Planning starts with
-an expert dossier: the vocabulary, sources, magnitudes, tools, failures and
-misconceptions an expert knows. Articles and their exit questions are derived from it.
-Writers aim at the exit questions and follow `docs/figure-style.md` for figures.
-Each article gets four independent review lenses: a teach-back check, in which a
-fresh agent answers the exit questions from the article alone; a senior-practitioner
-review; a prose-first reader; and a separate figures-first visual reader. The visual
-sequence must explain the main mechanisms, consequential failures and practical choices;
-its coverage is planned alongside the prose. Accepted problems are repaired and confirmed
-in context. The assembled collection receives one coverage and reading-route check.
-Earlier versions of the skills are in git history; the last seven-skill suite is at
-commit `0bd84e6`. The reasons for the change are in `docs/reviews/process-review-2026-11-05/`.
+`staycurrent-orchestrate`. They take an intelligent newcomer to expert practitioner
+through articles that are a comfortable read with plenty of supporting animations. The
+skills describe the intent, the outcome and the context, and leave the method to the
+agents doing the work. Planning starts with research notes (the dossier) on what an
+expert knows; articles, their exit questions and an animation sketch follow from it.
+Each new or rewritten article is read by separate fresh reviewers: a reader, a
+teach-back check against the exit questions, a senior practitioner, and someone checking
+the animations on the rendered page. Earlier versions of the skills are in git history;
+the last seven-skill suite is at commit `0bd84e6`.
 
 Each collection keeps its dossier and one running-example record beside its tree in
 `docs/coverage/`. Article and heading nodes use the singular `heading` list and
 `nested_article` child stubs, with `exit_questions` on each article. Reviewed drafts
 require publication authorisation.
 
-The [voice guide](.agents/skills/staycurrent-write/references/voice.md) owns the shared
-prose voice and its Randall Munroe writing reference, aligned with the revised
-`ryannel.dev` guidance. Read that essay in full before planning a new explanation or
-drafting. Reader review records an unaided prose reading before supplying the voice
-guide. Visual review records what a fresh reader understands from the figures before
-supplying the article, learning goals and figure guides; teach-back remains a separate test.
+The [voice guide](.agents/skills/staycurrent-write/references/voice.md) describes the
+writing the owner wants and its Randall Munroe reference essay.
 
 For the figures-only review of Handling cache misses, run
 `STAYCURRENT_FIGURE_PREVIEW=1 pnpm dev` and open `/review/figures/cache-misses/`.
