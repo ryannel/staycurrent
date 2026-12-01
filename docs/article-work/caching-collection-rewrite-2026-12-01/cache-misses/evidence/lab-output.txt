@@ -1,0 +1,89 @@
+postgres: PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)
+redis: 7.0.15
+cpus: 4
+
+== 1. Fill time when several CPU-bound builds run at once
+work size 215001 rows; alone: median 20.0 ms
+ at once | median ms | slowest ms   (three rounds each, all builds pooled)
+       1 |      20.9 |       22.7
+       2 |      21.9 |       25.1
+       4 |      37.1 |       48.7
+       8 |      52.1 |       84.4
+      16 |     109.2 |      145.8
+      32 |     177.9 |      250.4
+      64 |     309.9 |      402.2
+
+== 2. Database reads caused by one expiry of the mug card, twenty servers
+build = one row read plus pg_sleep(20 ms); arrivals evenly spaced for 300 ms after the key disappears, each sent to a random server; 8 connections per server; waiters poll every 5 ms, deadline 200 ms
+
+250 requests a second (5 arrive during one 20 ms build):
+  each caller reads      database reads per expiry, five runs: [6, 7, 6, 6, 6]   (last run: 75 requests, {'read': 6, 'hit': 69})
+  share within a server  database reads per expiry, five runs: [6, 6, 5, 6, 6]   (last run: 75 requests, {'read': 6, 'hit': 69})
+  lease in Redis         database reads per expiry, five runs: [1, 1, 1, 1, 1]   (last run: 75 requests, {'read': 1, 'waited': 6, 'hit': 68})
+  both                   database reads per expiry, five runs: [1, 1, 1, 1, 1]   (last run: 75 requests, {'read': 1, 'waited': 8, 'hit': 66})
+
+2500 requests a second (50 arrive during one 20 ms build):
+  each caller reads      database reads per expiry, five runs: [55, 53, 54, 56, 52]   (last run: 750 requests, {'read': 52, 'hit': 698})
+  share within a server  database reads per expiry, five runs: [19, 19, 18, 19, 19]   (last run: 750 requests, {'read': 19, 'joined': 110, 'hit': 621})
+  lease in Redis         database reads per expiry, five runs: [1, 1, 1, 1, 1]   (last run: 750 requests, {'read': 1, 'waited': 91, 'hit': 658})
+  both                   database reads per expiry, five runs: [1, 1, 1, 1, 1]   (last run: 750 requests, {'read': 1, 'waited': 35, 'joined': 96, 'hit': 618})
+
+== 3. The lease, command by command (redis-py against Redis on the lab port)
+
+3a. One token: a price change lands while A is filling
+  A       SET card:north:mug loading:tokA NX PX 2000                 -> True
+  A       reads the database: Blue mug £20
+  B       GET card:north:mug                                         -> 'loading:tokA'
+  B       sees a fill in progress, so waits instead of reading
+  writer  commits £22
+  writer  DEL card:north:mug                                         -> 1
+  A       publish if value is loading:tokA (Blue mug £20)            -> 0
+  B       GET card:north:mug  (looks again)                          -> None
+  B       SET card:north:mug loading:tokB NX PX 2000                 -> True
+  B       reads the database: Blue mug £22
+  B       publish if value is loading:tokB (Blue mug £22)            -> 1
+  reader  GET card:north:mug                                         -> 'Blue mug £22'
+
+3b. A separate stampede lock that the delete does not touch
+  A       SET lock:card:north:mug A NX PX 2000                       -> True
+  A       reads the database: Blue mug £20
+  B       SET lock:card:north:mug B NX PX 2000                       -> None
+  B       waits: the lock does its job of saving work
+  writer  commits £22
+  writer  DEL card:north:mug                                         -> 0
+  A       SET card:north:mug "Blue mug £20" EX 30                    -> True
+  reader  GET card:north:mug                                         -> 'Blue mug £20'
+  (database says £22; TTL 30 s)
+
+3c. The holder stalls past its lease (lease 100 ms, stall 150 ms)
+  A           0 ms SET card:north:mug loading:tokA NX PX 100         -> True
+  A         154 ms still building (stalled)
+  B         154 ms GET card:north:mug                                -> None
+  B         155 ms SET card:north:mug loading:tokB NX PX 100         -> True
+  A         158 ms publish if loading:tokA                           -> 0
+  B         160 ms publish if loading:tokB                           -> 1
+  reader    161 ms GET card:north:mug                                -> 'Blue mug £22'
+  two database reads, one saved card
+
+3d. The holder dies holding the lease (lease 100 ms); B polls every 5 ms
+  A           0 ms SET card:north:mug loading:tokA NX PX 100         -> True
+  A       dies
+  B         105 ms won its own lease after 20 polls
+  B         105 ms publish if loading:tokB                           -> 1
+
+3e. Serving the old card while one caller refreshes: the token beside the card
+  setup   SET card:north:mug "Blue mug £20" PX 30000                 -> True
+  A       SET fill:card:north:mug tokA NX PX 200                     -> True
+  B       SET fill:card:north:mug tokB NX PX 200                     -> None
+  B       GET card:north:mug  (serves the old card meanwhile)        -> 'Blue mug £20'
+  A       refresh if fill:card:north:mug is tokA (Blue mug £20)      -> 1
+  reader  GET card:north:mug                                         -> 'Blue mug £20'
+  now a price change during a refresh:
+  A       SET fill:card:north:mug tokC NX PX 200                     -> True
+  A       reads the database: Blue mug £20
+  writer  commits £22
+  writer  DEL card:north:mug fill:card:north:mug                     -> 2
+  A       refresh if fill:card:north:mug is tokC (Blue mug £20)      -> 0
+  reader  GET card:north:mug                                         -> None
+
+done
