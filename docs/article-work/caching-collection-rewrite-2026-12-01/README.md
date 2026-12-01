@@ -32,3 +32,9 @@ is fixed and the others build on it.
 - Writers work in separate git worktrees, two waves of four, with their own figure folders
   and database and preview ports (PostgreSQL 5540n, Redis 5640n, preview 450n), and the
   coordinator merges their branches.
+- Reviews found three different traffic models across articles written in parallel. The
+  collection uses Deciding what and where to cache's model (10,000 products, Zipf, mug at
+  250/s, about 2,450/s, about 90% hits); it is recorded in the shared example, and repairs
+  bring the other articles onto it.
+- Handling cache misses' lease must be the fill token Versioned cache fills defines; the
+  Redis writer was steered onto the merged articles to build the read path on that token.
