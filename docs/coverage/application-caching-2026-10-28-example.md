@@ -10,7 +10,10 @@ things in every article. Anything not listed here is the writer's to choose.
 - **Other products:** a spoon, a bowl and a plate, and a jug and a vase where an article
   needs more.
 - **The product card:** what the shop caches for each product: its name and price, shown
-  on the product page.
+  on the product page. The mug's card is saved under the key `card:north:mug` (shop, then
+  product); an article adds further parts where it needs them.
+- **The cheap-products list:** north's home page lists products under £21, cheapest first,
+  24 at a time. It is cached too, so a price change can leave it out of date.
 - **Checkout:** reads the price from the database when someone buys, never from the
   cache.
-- **The cache:** Redis, shared by the shop's servers.
+- **The cache:** Redis, shared by the shop's twenty servers.
