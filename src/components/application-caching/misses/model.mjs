@@ -1,89 +1,169 @@
-// Invented event traces, not a cache server or a throughput benchmark.
-export function burstTrace({ shared = false, duration = 100 } = {}) {
-  const callers = ['A', 'B', 'C', 'D'].map((id, i) => ({ id, at: i * 20, state: 'Not arrived', loader: null }));
-  const loaders = [];
-  const snapshots = [];
-  let cached = false;
-  const save = (time, explanation) => snapshots.push({
-    time, explanation, callers: callers.map(c => ({ ...c })),
-    loaders: loaders.map(l => ({ ...l })), cached,
-    started: loaders.length, active: loaders.filter(l => !l.done).length,
-    waiting: callers.filter(c => c.state === 'Waiting').length,
-    answered: callers.filter(c => c.state === 'Source answer' || c.state === 'Cache hit').length,
-  });
-  save(0, 'P7 has just expired. Four callers will arrive, 20 ms apart. No replacement read has started.');
-  const arrivals = [...callers];
-  while (arrivals.length || loaders.some(l => !l.done)) {
-    const arrivalTime = arrivals[0]?.at ?? Infinity;
-    const completionTime = Math.min(...loaders.filter(l => !l.done).map(l => l.end), Infinity);
-    // A completion at the same time as an arrival is processed first.
-    if (completionTime <= arrivalTime) {
-      const loader = loaders.find(l => !l.done && l.end === completionTime);
-      loader.done = true;
-      cached = true;
-      const recipients = callers.filter(c => c.loader === loader.id);
-      recipients.forEach(c => { c.state = 'Source answer'; });
-      save(completionTime, `${loader.id} finishes and saves P7. Caller${recipients.length > 1 ? 's' : ''} ${recipients.map(c => c.id).join(', ')} receive the result. Other source reads already started keep running.`);
-    } else {
-      const caller = arrivals.shift();
-      if (cached) {
-        caller.state = 'Cache hit';
-        save(caller.at, `Caller ${caller.id} finds the completed fill and receives a cache hit. No source read starts.`);
-      } else {
-        let loader = shared ? loaders.find(l => !l.done) : undefined;
-        const joined = Boolean(loader);
-        if (!loader) {
-          loader = { id: `L${loaders.length + 1}`, start: caller.at, end: caller.at + duration, done: false };
-          loaders.push(loader);
-        }
-        caller.loader = loader.id;
-        caller.state = 'Waiting';
-        save(caller.at, joined
-          ? `Caller ${caller.id} misses, then joins ${loader.id}. There is another waiter, but no extra source read.`
-          : `Caller ${caller.id} misses and starts ${loader.id}, a ${duration} ms source read. The caller waits for its result.`);
-      }
-    }
-  }
-  return snapshots;
+// Models behind Handling cache misses' figures. Pure functions, no DOM; the evidence
+// script (docs/article-work/caching-collection-rewrite-2026-12-01/cache-misses/evidence/
+// models.mjs) runs the same code to print the numbers the prose quotes and to write
+// recovery-data.mjs. Everything here is computed from stated assumptions, not measured.
+
+// A small seeded generator so every run, page render and test agrees.
+export function rng(seed = 1) {
+  let s = seed >>> 0;
+  return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
-export function admissionTrace({ duration = 100 } = {}) {
-  // Two execution slots, two queue places, a 150 ms overall deadline.
-  // Six distinct keys arrive together, ordered P7–P12. No retries or cache hits.
-  const jobs = Array.from({ length: 6 }, (_, i) => ({ key: `P${i + 7}`, state: 'Not arrived', end: null }));
-  const snapshots = [];
-  let started = 0;
-  const save = (time, explanation) => snapshots.push({ time, explanation,
-    jobs: jobs.map(j => ({ ...j })), started,
-    active: jobs.filter(j => j.state === 'Running').length,
-    queued: jobs.filter(j => j.state === 'Queued').length,
-    answered: jobs.filter(j => j.state === 'Answered').length,
-    rejected: jobs.filter(j => ['Rejected', 'Queue deadline', 'Insufficient time'].includes(j.state)).length,
-  });
-  save(0, 'Six different product cards are missing. There are two source slots and two queue places. Each caller has until 150 ms.');
-  jobs.forEach(job => {
-    const active = jobs.filter(j => j.state === 'Running').length;
-    const queued = jobs.filter(j => j.state === 'Queued').length;
-    if (active < 2) { job.state = 'Running'; job.end = duration; started++; }
-    else if (queued < 2) job.state = 'Queued';
-    else job.state = 'Rejected';
-    save(0, job.state === 'Running' ? `${job.key} takes a source slot.` : job.state === 'Queued' ? `${job.key} waits in the bounded queue.` : `${job.key} is rejected promptly: the slots and queue are full. No source work starts for it.`);
-  });
-  // At 100 ms (fast) or 200 ms (slow), active work settles. The queued
-  // callers leave at 150 ms if it has not settled. Running work is not
-  // modelled as stopped merely because its caller's deadline has passed.
-  if (duration > 150) {
-    jobs.filter(j => j.state === 'Queued').forEach(j => { j.state = 'Queue deadline'; });
-    save(150, 'P9 and P10 leave the queue at their deadline. P7 and P8 also stop waiting, but their source reads still occupy both slots until they settle.');
-    jobs.filter(j => j.state === 'Running').forEach(j => { j.state = 'Late completion'; });
-    save(duration, 'The two source reads finally settle. Both slots are released. No caller receives an on-time product answer in this run.');
-  } else {
-    jobs.filter(j => j.state === 'Running').forEach(j => { j.state = 'Answered'; });
-    save(duration, 'P7 and P8 finish within their deadlines. Their callers receive answers and both slots become free.');
-    // Fixed, known service time is a teaching assumption. Do not start work
-    // known to finish after the caller's deadline in this illustrative policy.
-    jobs.filter(j => j.state === 'Queued').forEach(j => { j.state = 'Insufficient time'; });
-    save(duration, 'P9 and P10 have 50 ms left. Another 100 ms read cannot fit, so this model rejects them before starting it. Two source reads served two callers; four callers were rejected.');
+// ---- One key: how many callers miss while the first fill runs -------------------------
+// Arrivals spaced evenly at `rate` a second; the copy is back `lookup + fill` ms after the
+// first miss, so every arrival inside that window misses too.
+export const windowMisses = (rate, fillMs, lookupMs = 0.4) => Math.round(rate * (fillMs + lookupMs) / 1000);
+
+// Expected number of the twenty servers that receive at least one of `k` misses, when a
+// load balancer spreads requests at random: per-server sharing leaves one read per server.
+export const serversHit = (k, servers = 20) => servers * (1 - (1 - 1 / servers) ** k);
+
+// ---- Probabilistic early refresh (Vattani, Chierichetti and Lowenstein's XFetch) ------
+// Each reader refreshes early when  now - delta * beta * ln(rand) >= expiry.
+// Simulates one copy's last moments: requests every 1/rate s; returns how many readers
+// refreshed before expiry (when the first refresh lands the copy is renewed, and later
+// readers see a fresh expiry), how early the first one started, and whether anyone missed.
+export function xfetch({ rate, deltaMs, beta = 1, runs = 20000, seed = 7 }) {
+  const r = rng(seed), gap = 1000 / rate;
+  let refreshes = 0, early = 0, misses = 0, maxRefreshes = 0;
+  const counts = {};
+  for (let run = 0; run < runs; run++) {
+    // Start well before expiry, at a random phase of the arrival clock.
+    let t = -50 * deltaMs - r() * gap, landed = Infinity, n = 0, first = null, missed = 0;
+    for (; t < 0 + deltaMs * 2; t += gap) {
+      if (t >= landed) break;                 // the first refresh has saved a new copy
+      const toExpiry = -t;
+      if (toExpiry <= 0) { missed++; continue; }  // copy gone: an ordinary miss
+      if (-deltaMs * beta * Math.log(r()) >= toExpiry) {
+        n++;
+        if (first === null) { first = toExpiry; landed = t + deltaMs; }
+      }
+    }
+    refreshes += n; maxRefreshes = Math.max(maxRefreshes, n); counts[n] = (counts[n] ?? 0) + 1;
+    if (first !== null) early += first;
+    misses += missed;
   }
-  return snapshots;
+  return { meanRefreshes: refreshes / runs, meanEarlyMs: early / runs, missesPerCopy: misses / runs, maxRefreshes, counts };
+}
+
+// ---- The shop: popularity, hit ratio and an empty cache ------------------------------
+export const SHOP = {
+  products: 50000, lookupsPerSecond: 4000, ttl: 30, fillMs: 20,
+  // The database can run 24 card builds at full speed at once (1,200 a second at 20 ms,
+  // three times the 400 a second a warm cache sends it); more than that share it, each
+  // going slower. The fill limit allows 20 at once (1,000 a second), one per server.
+  capacity: 24, limit: 20, timeoutMs: 100, waitMs: 100,
+};
+
+// Zipf popularity: product i (from 1) is asked for in proportion to 1 / i^s.
+export function popularity(n, s) {
+  const w = Array.from({ length: n }, (_, i) => 1 / (i + 1) ** s);
+  const sum = w.reduce((a, b) => a + b, 0);
+  return w.map(x => x / sum);
+}
+// Steady hit ratio with a fixed lifetime: a copy of key i serves r_i T lookups after the
+// miss that filled it, so r_i T / (1 + r_i T) of its lookups hit.
+export function steadyHitRatio(p, rate, ttl) {
+  return p.reduce((h, pi) => { const m = pi * rate * ttl; return h + pi * m / (1 + m); }, 0);
+}
+export const ZIPF_S = 1.14; // chosen so that steadyHitRatio is about 0.90 for SHOP
+
+// An empty cache, second by second. Discrete time in 1 ms steps. Every key shares one fill
+// (a lease), so a key has at most one fill in flight and its other callers wait up to
+// waitMs. Fills share the database: with n in flight each progresses at min(1, capacity/n),
+// and a fill not done within timeoutMs is cancelled and saves nothing.
+//   limit: the most fills allowed in flight at once across all servers (Infinity: none)
+//   cacheDown: from time 0 no copy can be read or saved, and no lease taken (the cache
+//     is unreachable); otherwise the cache restarts empty at time 0
+//   jitter: lifetimes drawn from [ttl * (1 - jitter), ttl]
+//   capacity: builds the database runs at full speed at once (SHOP.capacity)
+//   share: false when every caller that misses reads the database for itself
+// Returns one row per bucket (ms): load (fills started per second, in multiples of the
+// usual cached load), done (fills saved per second, same unit), hit ratio, and the share
+// of requests answered with a full card, a reduced card, or nothing in time.
+export function emptyCache({ timeoutMs = SHOP.timeoutMs, capacity = SHOP.capacity, share = true, limit = Infinity, cacheDown = false, jitter = 0, seconds = 70, before = 35, show = 5, bucket = 500, seed = 3 } = {}) {
+  const { products, lookupsPerSecond, ttl, fillMs, waitMs } = SHOP;
+  const p = popularity(products, ZIPF_S);
+  const cdf = []; p.reduce((a, x, i) => (cdf[i] = a + x), 0);
+  const pick = u => { let lo = 0, hi = products - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (cdf[m] < u) lo = m + 1; else hi = m; } return lo; };
+  const r = rng(seed);
+  const life = () => ttl * 1000 * (1 - jitter * r());
+  const usual = lookupsPerSecond * (1 - steadyHitRatio(p, lookupsPerSecond, ttl)); // fills a second with a warm cache
+  const expires = new Float64Array(products).fill(-Infinity);
+  // Warm start: each key cached with its steady probability and a random time left.
+  for (let i = 0; i < products; i++) {
+    const m = p[i] * lookupsPerSecond * ttl;
+    if (r() < m / (1 + m)) expires[i] = r() * ttl * 1000 - before * 1000;
+  }
+  // In flight, by key when callers share one fill per key, else by a serial number.
+  const flights = new Map(); // id -> { key, start, work, waiters: [arrival times] }
+  let serial = 0;
+  const rows = []; let row = null;
+  const stepMs = 1, perStep = lookupsPerSecond / 1000;
+  let carry = 0;
+  const total = (before + seconds) * 1000;
+  for (let step = 0; step < total; step++) {
+    const now = step - before * 1000;
+    const down = cacheDown && now >= 0;
+    if (now === 0 && !cacheDown) expires.fill(-Infinity); // the cache restarts empty
+    if (!row || now >= row.t + bucket) {
+      if (row) rows.push(row);
+      row = { t: Math.floor(now / bucket) * bucket, req: 0, hit: 0, full: 0, reduced: 0, late: 0, started: 0, saved: 0 };
+    }
+    // Fills share the database.
+    const n = flights.size, speed = n ? Math.min(1, capacity / n) : 1;
+    for (const [id, f] of flights) {
+      f.work += stepMs * speed;
+      if (f.work >= fillMs) {
+        flights.delete(id); row.saved++;
+        if (!down) expires[f.key] = now + life();
+        for (const w of f.waiters) { if (now - w <= waitMs) row.full++; else row.late++; }
+        row.full++; // the caller that started it
+      } else if (now - f.start >= timeoutMs) {
+        flights.delete(id);
+        row.late += f.waiters.length + 1;
+      }
+    }
+    // Arrivals.
+    carry += perStep; const k = Math.floor(carry); carry -= k;
+    for (let j = 0; j < k; j++) {
+      const key = pick(r()); row.req++;
+      if (!down && expires[key] > now) { row.hit++; row.full++; continue; }
+      const shared = share && !down, f = shared && flights.get(key);
+      if (f) { f.waiters.push(now); continue; }
+      if (flights.size >= limit) { row.reduced++; continue; }
+      flights.set(shared ? key : -(++serial), { key, start: now, work: 0, waiters: [] }); row.started++;
+    }
+  }
+  rows.push(row);
+  const perSecond = 1000 / bucket;
+  return {
+    usual,
+    rows: rows.filter(x => x.t >= -show * 1000).map(x => ({
+      t: x.t / 1000,
+      load: x.started * perSecond / usual,
+      saved: x.saved * perSecond / usual,
+      hit: x.req ? x.hit / x.req : 0,
+      full: x.req ? x.full / x.req : 0,
+      reduced: x.req ? x.reduced / x.req : 0,
+      late: x.req ? x.late / x.req : 0,
+    })),
+  };
+}
+
+// Many cards saved together expire together. Counts expiries per second over three
+// lifetimes for `cards` saved within `spreadS` seconds, each refilled on its first request
+// after expiry (requests every `everyS` seconds per card on average).
+export function expiryWaves({ cards = 2000, ttl = 30, jitter = 0, spreadS = 1, seconds = 100, everyS = 0.5, seed = 5 }) {
+  const r = rng(seed), counts = new Array(seconds).fill(0);
+  for (let c = 0; c < cards; c++) {
+    let t = r() * spreadS;
+    while (true) {
+      t += ttl * (1 - jitter * r());
+      if (t >= seconds) break;
+      counts[Math.floor(t)]++;
+      t += -everyS * Math.log(1 - r()); // the next request refills it
+    }
+  }
+  return counts;
 }
