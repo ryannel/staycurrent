@@ -49,7 +49,8 @@ created. It takes no address or password for any other server.
 
 Each line of output is one case, and its assertions describe the result it must have.
 
-1. **Miss, fill and hit.** The first request misses, reserves the key with a fill token,
+1. **Miss, fill and hit.** The first request misses, reserves the key with a fill token
+   (the placeholder `filling:<token>:<run_id>` from *Versioned cache fills*),
    reads PostgreSQL, saves the card for what is left of 30 seconds, and the second request
    hits. With `redis-cli` available, the command trace is recorded.
 2. **One client.** Fifty requests share one pooled connection.
@@ -69,7 +70,9 @@ Each line of output is one case, and its assertions describe the result it must 
     the save are refused with OOM; both requests still get the card.
 11. **Database timeout.** With the prices table locked, the fill times out at its
     limit, the request gets `Unavailable`, and nothing is saved as "not found".
-12. **Fill limit.** With both of two fill slots busy, a third fill is refused.
+12. **Fill limit.** Each server runs one fill at a time, with at most two waiting for
+    up to 10 ms. With the slot busy, the next fill waits 10 ms and is refused; with two
+    already waiting, the one after is refused at once.
 13. **Stalled Redis.** The lab pauses the Redis process. Each lookup gives up at its
     limit; after five failures in a row the cache is skipped. After Redis resumes, every
     product reads back its own card, so no late reply reached the wrong request.
@@ -89,7 +92,7 @@ Timings vary from run to run and machine to machine; the outcomes do not.
 
 ```text
 Redis 7.0.15 on 127.0.0.1:56407, PostgreSQL 16.15 (…), redis-py 8.2.0, psycopg 3.3.9, Python 3.13.18
-PASS miss, fill and hit: miss filled £20.00 in 4.1 ms, then a hit in 0.16 ms; saved for 29.8 s
+PASS miss, fill and hit: miss filled £20.00 in 6.2 ms, then a hit in 0.48 ms; saved for 29.8 s
 PASS one client: 50 requests shared 1 connection from the pool
 PASS keys: south £18.00, trade £16.00, French €23.00, each under its own key
 PASS cached absence: teapot not found, kept 10.0 s; the second request did not reach the database
@@ -100,9 +103,9 @@ PASS waiting for a fill: the second request found the token, waited 32 ms and go
 PASS expired token: a fill that outlived its 20 ms token was returned but not saved
 PASS full cache: OOM on the reservation and on the save; both requests got the plate's card from the database
 PASS database timeout: Unavailable after 50 ms; no absence saved
-PASS fill limit: with both slots busy, the third fill was refused after 10 ms
-PASS stalled Redis: lookups gave up at the limit, then the cache was skipped; request times [11.1, 11.1, 11.4, 11.1, 11.1, 0.6, 0.6, 0.3] ms; afterwards every product read its own card
-PASS Redis down: connection refused, cards served from the database in [0.8, 0.9, 0.6] ms; after the restart the cache refilled
+PASS fill limit: with the slot busy, a fill waited 10 ms and was refused; with two already queued, the next was refused in 0.4 ms
+PASS stalled Redis: lookups gave up at the limit, then the cache was skipped; request times [11.0, 11.1, 10.9, 11.0, 11.1, 0.6, 0.4, 0.8] ms; afterwards every product read its own card
+PASS Redis down: connection refused, cards served from the database in [0.9, 0.6, 0.8] ms; after the restart the cache refilled
 PASS many cards: one MGET, one database query for the 3 missing, 3 saves in one pipeline; the repeat was all hits
 PASS update: commit, then one DEL removed all 8 of the mug's cards; the next request filled £22.00
 All 16 cases passed.

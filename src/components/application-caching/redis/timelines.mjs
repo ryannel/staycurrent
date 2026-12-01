@@ -72,7 +72,7 @@ export const late = laneScene({
     token: {
       items: [...lateBase,
         { event: 'fill', at: 0.07, label: 'reserve', colour: READ }, { link: ['fill', 'cache'], at: 0.07, colour: READ },
-        { bar: 'cache', from: 0.07, to: 0.46, colour: MUTED, opacity: 0.5, label: 'loading:A', labelColour: MUTED, dash: '3 4' },
+        { bar: 'cache', from: 0.07, to: 0.46, colour: MUTED, opacity: 0.5, label: 'filling:A', labelColour: MUTED, dash: '3 4' },
         { link: ['fill', 'db'], at: 0.32, colour: READ }, { event: 'fill', at: 0.32, label: 'read £20', colour: READ },
         { link: ['update', 'cache'], at: 0.46, colour: UPDATE, dash: '3 4' }, { event: 'cache', at: 0.46, label: 'DEL', colour: UPDATE },
         { mark: 'cache', at: 0.56, label: 'token gone' },
@@ -85,8 +85,8 @@ export const late = laneScene({
   },
   alts: {
     plain: 'A slow fill misses and reads £20. The price then commits at £22, and the delete finds nothing to remove. The fill saves its £20 card afterwards, and the next reader hits £20, which stays cached for another 30 seconds.',
-    token: 'A slow fill misses and reserves the key with a loading record, its fill token, then reads £20. The price commits at £22 and the delete removes the loading record. When the fill tries to save, its token is gone, so the save is refused. The next reader misses, reads £22 and saves it.',
+    token: 'A slow fill misses and reserves the key with a placeholder, its fill token, then reads £20. The price commits at £22 and the delete removes the placeholder. When the fill tries to save, its token is gone, so the save is refused. The next reader misses, reads £22 and saves it.',
   },
-  textAlternative: 'Plain save: a slow fill misses and reads £20 just before the price commits at £22. The delete finds nothing to remove. The fill then saves £20, and the next reader hits the old price, cached for another 30 seconds. Fill token: the fill reserves the key with a loading record before reading £20. The delete after the commit removes that record, so when the fill tries to save, its token is gone and Redis refuses the save. The next reader misses, reads £22 and saves it.',
+  textAlternative: 'Plain save: a slow fill misses and reads £20 just before the price commits at £22. The delete finds nothing to remove. The fill then saves £20, and the next reader hits the old price, cached for another 30 seconds. Fill token: the fill reserves the key with a placeholder before reading £20. The delete after the commit removes that record, so when the fill tries to save, its token is gone and Redis refuses the save. The next reader misses, reads £22 and saves it.',
   caption: 'A fill reads the mug at £20 just before the price changes to £22, and saves after the delete. A fill token lives in the card’s own key, so the delete revokes it.',
 });

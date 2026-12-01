@@ -29,12 +29,13 @@ CACHE_REPLY = 0.010       # one cache command: the overview's 10 ms
 CACHE_CONNECT = 0.010     # opening a new connection to Redis
 POOL_WAIT = 0.002         # waiting for a free connection from the pool
 POOL_SIZE = 16            # connections each server may hold open to Redis
-FILL_SLOTS = 4            # database fills this server may run at once
-SLOT_WAIT = 0.010         # waiting for a fill slot before giving up
+FILL_SLOTS = 1            # database fills this server may run at once
+QUEUED = 2                # fills that may wait for a slot
+SLOT_WAIT = 0.010         # how long one may wait before giving up
 DB_LIMIT = 0.050          # one fill's database work (PostgreSQL statement_timeout)
 FILL_WAIT = 0.050         # waiting for another request's fill to arrive
 POLL = 0.005              # how often a waiting request looks again
-TOKEN_LIFETIME = 1.0      # a fill token expires if its fill never comes back
+TOKEN_LIFETIME = 2.0      # a placeholder vanishes if its fill never comes back
 COOL_OFF = 1.0            # skip the cache this long after ERRORS_IN_A_ROW failures
 ERRORS_IN_A_ROW = 5
 
@@ -110,22 +111,31 @@ def make_redis(host: str, port: int) -> redis.Redis:
 
 
 # ---- The fill token (from Versioned cache fills) ----------------------------------
-# A miss reserves the card's key with "loading:<token>@<run_id>" before reading the
-# database. A delete removes that reservation along with any card, so a fill that read
-# the old price finds its token gone and its save is refused. The run_id names the Redis
-# process that issued the token: after a restart or a failover it differs, and a token
-# Redis cannot vouch for is refused too. Unknown means refuse.
-RUN_ID = """local function run_id()
-  return string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
+# One key, two jobs. A miss reserves the card's own key with a placeholder,
+# "filling:<token>:<run_id>", before reading the database. Other requests that find
+# it know a fill is under way and wait for it (the lease of Handling cache misses).
+# The update's delete removes it along with any card, so a fill that read the old
+# price finds its placeholder gone and its save is refused. The run_id names the
+# Redis process: after a restart or a failover it differs, and a placeholder Redis
+# cannot vouch for is refused too. Unknown means refuse. These two scripts are the
+# ones Versioned cache fills builds, unchanged.
+RESERVE = """
+local run = string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
+local placeholder = 'filling:' .. ARGV[1] .. ':' .. run
+if redis.call('SET', KEYS[1], placeholder, 'NX', 'PX', ARGV[2]) then
+  return 1
 end
+return 0
 """
-RESERVE = RUN_ID + """local record = 'loading:' .. ARGV[1] .. '@' .. run_id()
-return redis.call('SET', KEYS[1], record, 'NX', 'PX', ARGV[2])"""
-PUBLISH = RUN_ID + """if redis.call('GET', KEYS[1]) ~= 'loading:' .. ARGV[1] .. '@' .. run_id() then
-  return 0                          -- deleted, expired, replaced or restored
+
+PUBLISH = """
+local run = string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
+if redis.call('GET', KEYS[1]) ~= 'filling:' .. ARGV[1] .. ':' .. run then
+  return 0              -- deleted, expired, evicted, replaced or restored
 end
-redis.call('SET', KEYS[1], 'ready:' .. ARGV[2], 'PX', ARGV[3])
-return 1"""
+redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
+return 1
+"""
 
 
 # ---- Reading what came back -------------------------------------------------------
@@ -138,12 +148,10 @@ class Entry:
 def read_entry(raw: bytes | None, c: CardContext) -> Entry:
     if raw is None:
         return Entry("miss")
-    if raw.startswith(b"loading:"):
+    if raw.startswith(b"filling:"):
         return Entry("filling")               # another request holds the fill token
-    if not raw.startswith(b"ready:"):
-        return Entry("unusable")
     try:
-        value = json.loads(raw[len(b"ready:"):])
+        value = json.loads(raw)
     except ValueError:
         return Entry("unusable")
     if not isinstance(value, dict) or value.get("format") != CARD_FORMAT:
@@ -172,7 +180,7 @@ def stored(c: CardContext, answer: Found | Absent, observed_at: float) -> str:
 def make_db(dsn: str):
     """One pool of database connections per server, opened at start-up."""
     from psycopg_pool import ConnectionPool
-    return ConnectionPool(dsn, min_size=2, max_size=FILL_SLOTS + 2, open=True)
+    return ConnectionPool(dsn, min_size=2, max_size=FILL_SLOTS + 3, open=True)
 
 
 CARD_QUERY = """
@@ -224,9 +232,11 @@ def ms(seconds: float) -> int:
 
 class CardCache:
     def __init__(self, cache: redis.Redis, db, *, fill_slots: int = FILL_SLOTS,
+                 max_queued: int = QUEUED, slot_wait: float = SLOT_WAIT,
                  token_lifetime: float = TOKEN_LIFETIME):
         self.cache, self.db = cache, db
         self.slots = threading.BoundedSemaphore(fill_slots)
+        self.queued, self.max_queued, self.slot_wait = 0, max_queued, slot_wait
         self.token_lifetime = token_lifetime
         self.reserve = cache.register_script(RESERVE)
         self.publish = cache.register_script(PUBLISH)
@@ -274,7 +284,7 @@ class CardCache:
                           args=[token, ms(self.token_lifetime)])
         if reply is FAILED:
             return FAILED
-        return token if reply == b"OK" else None
+        return token if reply == 1 else None
 
     def wait_for_fill(self, key: str, c: CardContext, deadline: Deadline) -> Entry:
         # Wait for the request that holds the token, but keep enough time to fill
@@ -293,7 +303,19 @@ class CardCache:
 
     def fill(self, contexts: list[CardContext], deadline: Deadline):
         """Read cards from the database within this server's limit on fill work."""
-        if not self.slots.acquire(timeout=max(0.0, min(SLOT_WAIT, deadline.left()))):
+        with self.lock:
+            full = self.queued >= self.max_queued
+            if not full:
+                self.queued += 1
+        if full:
+            self.count("fill refused: queue full")
+            raise Unavailable("this server's fill queue is full")
+        try:
+            got = self.slots.acquire(timeout=max(0.0, min(self.slot_wait, deadline.left())))
+        finally:
+            with self.lock:
+                self.queued -= 1
+        if not got:
             self.count("fill refused: no slot")
             raise Unavailable("this server is already running its limit of fills")
         try:
@@ -383,7 +405,7 @@ class CardCache:
         if replies is FAILED:
             return {}
         return {i: token for (i, token), reply in zip(tokens.items(), replies)
-                if reply == b"OK"}
+                if reply == 1}
 
     # -- The update: commit, then delete --------------------------------------------
     def forget(self, shop: str, product: str) -> bool:

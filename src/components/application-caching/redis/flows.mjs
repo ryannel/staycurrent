@@ -21,7 +21,7 @@ function drawPath(t, variant, small) {
   const reserved = miss && now >= 4.3, saved = miss && now >= 8.1;
   marks += cache(...C, { filled: hit || saved, label: stall ? 'Cache, stalled' : 'Cache' });
   if (hit || saved) marks += chip(...C, '£20', GOOD, { size: 17 });
-  else if (reserved) marks += chip(...C, 'loading', MUTED, { size: 15, dash: '3 4' });
+  else if (reserved) marks += chip(...C, 'filling', MUTED, { size: 15, dash: '3 4' });
   else marks += text(C[0], C[1] + 6, stall ? '' : 'empty', { size: 15, colour: MUTED });
   if (saved) marks += pulse(now, 8.1, ...C, GOOD, 37);
   marks += database(...D, 'Database', '', miss ? now >= 4.4 && now < 6.4 : stall ? now >= 4.6 && now < 6.2 : false);
@@ -63,7 +63,7 @@ function drawPath(t, variant, small) {
 }
 const pathAlts = {
   hit: 'A request for the mug reaches a server, which sends GET to the cache. The cache holds the £20 card and sends it back, and the server replies to the browser. The whole lookup takes 0.4 milliseconds and the database is not asked.',
-  miss: 'A request for the mug reaches a server. GET finds nothing, so the server reserves the key with a loading record, reads the mug from the database, saves the £20 card in the cache in place of the record, and replies. It takes about 21 milliseconds.',
+  miss: 'A request for the mug reaches a server. GET finds nothing, so the server reserves the key with a placeholder, reads the mug from the database, saves the £20 card in the cache in place of the record, and replies. It takes about 21 milliseconds.',
   stall: 'A request for the mug reaches a server, which sends GET to a cache that has stopped answering. After 10 milliseconds the server gives up, reads the mug from the database and replies with the £20 card at about 30 milliseconds. It does not try to save the card.',
 };
 export const requestPath = makeScene({
@@ -101,7 +101,7 @@ function drawCrowd(t, variant, small) {
   const filled = now >= saveAt;
   marks += cache(...C, { filled, label: 'Cache' });
   if (filled) marks += chip(...C, '£20', GOOD, { size: 17 }) + pulse(now, saveAt, ...C, GOOD, 37);
-  else if (token && now >= reservedAt) marks += chip(...C, 'loading:A', MUTED, { size: 14, dash: '3 4' });
+  else if (token && now >= reservedAt) marks += chip(...C, 'filling:A', MUTED, { size: 14, dash: '3 4' });
   else marks += text(C[0], C[1] + 6, 'expired', { size: 15, colour: MUTED });
   marks += database(...D, 'Database', '', reads.some(i => now >= readStart(i) + 0.9 && now < readStart(i) + 2.2));
   marks += text(D[0], D[1] + (small ? 100 : 100), `${readsSoFar} ${readsSoFar === 1 ? 'read' : 'reads'} of the mug`, { size: 17, weight: 600, colour: readsSoFar > 1 ? STALE : '--ink' });
@@ -120,7 +120,7 @@ function drawCrowd(t, variant, small) {
         marks += travelDisc(now, r + 2.6, saveAt + (first ? 0 : i * 0.2), s, C, REQ);
       }
     } else {
-      marks += travel(now, a + 0.9, a + 1.6, C, s, 'loading', MUTED, { size: small ? 13 : 15 });
+      marks += travel(now, a + 0.9, a + 1.6, C, s, 'filling', MUTED, { size: small ? 13 : 15 });
       if (now >= a + 1.6 && now < saveAt + 0.3 + (i - 1) * 0.5) marks += text(s0[0], s0[1] - (small ? 46 : 48), 'waits', { size: small ? 14 : 16, colour: MUTED });
       marks += travel(now, saveAt + 0.3 + (i - 1) * 0.5, saveAt + 1.1 + (i - 1) * 0.5, C, s, '£20', GOOD, { size: small ? 13 : 15 });
     }
@@ -133,7 +133,7 @@ function drawCrowd(t, variant, small) {
 }
 const crowdAlts = {
   each: 'The mug’s card expires. Five requests arrive at five servers, 4 milliseconds apart. Each sends GET, gets nothing back, and reads the mug from the database, so the database reads the same card five times, and every server saves it.',
-  token: 'The mug’s card expires. Server A’s GET finds nothing, and it reserves the key with a loading record before reading the database. Servers B to E find the loading record, wait, and pick up the £20 card when A saves it. The database reads the mug once.',
+  token: 'The mug’s card expires. Server A’s GET finds nothing, and it reserves the key with a placeholder before reading the database. Servers B to E find the placeholder, wait, and pick up the £20 card when A saves it. The database reads the mug once.',
 };
 export const crowd = makeScene({
   title: 'Five requests at the mug’s expiry',
@@ -149,71 +149,81 @@ export const crowd = makeScene({
 
 // ---- The limit on fill work while the cache is down -------------------------------
 const LD = 12;
+// Requests arrive every 0.55 s of scene time; a fill takes 1.4 s and a slot wait 0.7 s,
+// in the same 2 : 1 ratio as the 20 ms build and the 10 ms wait.
 const ARRIVALS = Array.from({ length: 10 }, (_, i) => 0.6 + i * 0.55);
+const FILL = 1.4, WAITS = 0.7, QUEUE = 2;
+// Plan each request once: when its fill starts, or when it is refused, and why.
+function plan(limited) {
+  const fills = [], out = [];
+  for (const a of ARRIVALS) {
+    const at = a + 0.8;
+    if (!limited) { fills.push(at); out.push({ at, start: at }); continue; }
+    const busyUntil = fills.length ? fills[fills.length - 1] + FILL : 0;
+    const waiting = out.filter(o => o.at < at && (o.start ?? o.refuse) > at).length;
+    if (busyUntil <= at) { fills.push(at); out.push({ at, start: at }); }
+    else if (waiting >= QUEUE) out.push({ at, refuse: at, why: 'full' });
+    else if (busyUntil <= at + WAITS) { fills.push(busyUntil); out.push({ at, start: busyUntil }); }
+    else out.push({ at, refuse: at + WAITS, why: 'wait' });
+  }
+  return out;
+}
+const PLANS = { every: plan(false), slots: plan(true) };
+const peakOf = p => Math.max(...p.filter(o => o.start !== undefined).map(o => p.filter(q => q.start !== undefined && q.start <= o.start && o.start < q.start + FILL).length));
 function drawLimit(t, variant, small) {
   const now = t * LD;
-  const W = small ? 440 : 760, H = small ? 600 : 450;
   const limited = variant === 'slots';
+  const W = small ? 440 : 760, H = small ? 600 : 450;
   const IN = small ? [40, 130] : [40, 200], S = small ? [180, 130] : [260, 200];
   const C = small ? [360, 130] : [470, 80], D = small ? [300, 410] : [620, 260];
-  const slotY = S[1] + (small ? 100 : 100);
+  const slotY = S[1] + 100;
+  const p = PLANS[limited ? 'slots' : 'every'];
   let lines = curve(IN, S, 0, { opacity: 0.6 }) + curve(S, D, small ? -30 : 20) + curve(S, C, -20, { dash: '3 6', opacity: 0.6 });
   let marks = server(...S, 'Server') + cache(...C, { label: 'Cache, down' });
   marks += path(`M${C[0] - 14} ${C[1] - 14}L${C[0] + 14} ${C[1] + 14}M${C[0] + 14} ${C[1] - 14}L${C[0] - 14} ${C[1] + 14}`, { colour: STALE, width: 2 });
-  // Each request is a fill: it takes the database this long.
-  const FILL = 3.2;
-  const started = [], refused = [];
-  const busyAt = time => started.filter(s => s <= time && time < s + FILL).length;
-  for (const a of ARRIVALS) {
-    const at = a + 0.8;
-    if (!limited || busyAt(at) < 4) started.push(at);
-    else refused.push(at);
-  }
-  const inFlight = busyAt(now);
-  const peak = Math.max(0, ...ARRIVALS.map(a => busyAt(a + 0.8)), inFlight);
-  marks += database(...D, 'Database', '', inFlight > 0);
-  marks += text(D[0], D[1] + 98, `${inFlight} ${inFlight === 1 ? 'fill' : 'fills'} running`, { size: 17, weight: 600, colour: inFlight > 4 ? STALE : '--ink' });
+  const running = p.filter(o => o.start !== undefined && o.start <= now && now < o.start + FILL).length;
+  const queued = p.filter(o => o.at <= now && now < (o.start ?? o.refuse ?? 0)).length;
+  marks += database(...D, 'Database', '', running > 0);
+  marks += text(D[0], D[1] + 98, `${running} ${running === 1 ? 'fill' : 'fills'} running`, { size: 17, weight: 600, colour: running > 1 ? STALE : '--ink' });
   if (limited) {
-    marks += text(S[0], slotY + 44, 'fill slots', { size: 15, colour: MUTED });
-    for (let i = 0; i < 4; i++) {
-      const x = S[0] - 54 + i * 36, on = i < inFlight;
-      marks += `<rect x="${x - 14}" y="${slotY - 14}" width="28" height="28" rx="5" fill="var(--color-surface)" stroke="var(${on ? REQ : MUTED})" stroke-width="1.6"${on ? '' : ' stroke-dasharray="3 4"'}/>`;
-      if (on) marks += disc(x, slotY, REQ, 8);
+    const cell = (x, on, dashed) => `<rect x="${x - 14}" y="${slotY - 14}" width="28" height="28" rx="5" fill="var(--color-surface)" stroke="var(${on ? REQ : MUTED})" stroke-width="1.6"${dashed ? ' stroke-dasharray="3 4"' : ''}/>` + (on ? disc(x, slotY, REQ, 8) : '');
+    const x0 = small ? S[0] - 120 : S[0] - 50;   // on a phone, clear of the path to the database
+    marks += cell(x0, running > 0, running === 0);
+    marks += cell(x0 + 60, queued > 0, true) + cell(x0 + 96, queued > 1, true);
+    marks += text(x0, slotY + 44, 'slot', { size: 15, colour: MUTED });
+    marks += text(x0 + 78, slotY + 44, 'queue', { size: 15, colour: MUTED });
+  }
+  for (const o of p) {
+    marks += travelDisc(now, o.at - 0.8, o.at, IN, S, REQ);
+    if (o.start !== undefined) {
+      marks += travelDisc(now, o.start, o.start + 0.5, S, D, REQ, { bend: small ? -30 : 20 });
+      marks += travelDisc(now, o.start + FILL - 0.5, o.start + FILL, D, S, DB, { bend: small ? -30 : 20 });
+      marks += travel(now, o.start + FILL, o.start + FILL + 0.7, S, IN, 'card', GOOD, { size: 14 });
+    } else {
+      marks += travel(now, o.refuse, o.refuse + 0.8, S, IN, 'fallback', MUTED, { size: 14, bend: 60 });
     }
   }
-  ARRIVALS.forEach((a, i) => {
-    marks += travelDisc(now, a, a + 0.8, IN, S, REQ);
-    const at = a + 0.8;
-    if (started.includes(at)) {
-      marks += travelDisc(now, at, at + 0.8, S, D, REQ, { bend: small ? -30 : 20 });
-      marks += travelDisc(now, at + FILL - 0.6, at + FILL + 0.2, D, S, DB, { bend: small ? -30 : 20 });
-      marks += travel(now, at + FILL + 0.2, at + FILL + 0.9, S, IN, 'card', GOOD, { size: 14 });
-    } else {
-      // Waits SLOT_WAIT, then the page shows its fallback.
-      if (now >= at && now < at + 0.7) marks += disc(S[0] - 40, S[1] - 40, REQ, 8);
-      marks += travel(now, at + 0.7, at + 1.5, S, IN, 'fallback', MUTED, { size: 14, bend: 60 });
-    }
-  });
-  const shed = refused.filter(r => now >= r + 0.7).length;
-  if (limited) marks += text(IN[0] + (small ? 0 : 0), IN[1] + (small ? 70 : 80), `${shed} fallback${shed === 1 ? '' : 's'}`, { size: 16, anchor: 'start', colour: MUTED });
+  const shed = p.filter(o => o.refuse !== undefined && now >= o.refuse).length;
+  if (limited) marks += text(IN[0], IN[1] + (small ? 70 : 80), `${shed} fallback${shed === 1 ? '' : 's'}`, { size: 16, anchor: 'start', colour: MUTED });
+  const peak = peakOf(p);
   const outcomes = {
     every: [`Every lookup error became a fill: up to ${peak} at once on one server`, `Up to ${peak} fills at once`],
-    slots: ['Never more than four fills at once; the rest got a fallback', 'At most four fills at once'],
+    slots: ['One fill at a time, two waiting at most; the rest got the fallback', 'One fill at a time'],
   };
   return svg(lines + marks + outcome(now, 10.6, W, H, outcomes[variant] ?? outcomes.every, small), small, W, H);
 }
 const limitAlts = {
-  every: 'The cache is down, so every request on this server misses and becomes a database fill. Ten requests arrive faster than the database answers, and the number of fills running at once climbs to six.',
-  slots: 'The cache is down. The server has four fill slots. The first four requests take a slot and read the database; the next requests find every slot busy, wait 10 milliseconds, and get the page’s fallback instead of the card. The database never runs more than four of this server’s fills at once.',
+  every: `The cache is down, so every request on this server misses and becomes a database fill. Ten requests arrive faster than the database answers, and up to ${peakOf(PLANS.every)} fills run at once.`,
+  slots: `The cache is down. The server runs one fill at a time, and up to two more requests may wait for the slot, each for at most 10 milliseconds. Requests that get the slot read the database and return the card; the rest, ${PLANS.slots.filter(o => o.refuse !== undefined).length} of the ten, get the page’s fallback. The database never runs more than one of this server’s fills at once.`,
 };
 export const limit = makeScene({
   title: 'Fill work while the cache is down',
   duration: LD * 1000,
   defaultVariant: 'every',
-  actions: [{ value: 'every', label: 'No limit' }, { value: 'slots', label: 'Four fill slots' }],
+  actions: [{ value: 'every', label: 'No limit' }, { value: 'slots', label: 'One slot, queue of two' }],
   draw: drawLimit,
   alt: limitAlts.every,
   altFor: v => limitAlts[v] ?? limitAlts.every,
-  textAlternative: `No limit: ${limitAlts.every} Four fill slots: ${limitAlts.slots}`,
-  caption: 'With the cache down, every request on a server needs the database. A fixed number of fill slots per server keeps that work within what the database can carry.',
+  textAlternative: `No limit: ${limitAlts.every} One slot, queue of two: ${limitAlts.slots}`,
+  caption: 'With the cache down, every request on a server needs the database. Handling cache misses’ limit, one fill at a time on each server with a short queue, keeps that work within what the database can carry.',
 });

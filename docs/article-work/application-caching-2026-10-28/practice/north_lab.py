@@ -226,7 +226,7 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     assert second == first
     assert cards.counts["miss"] == 1 and cards.counts["hit"] == 1
     assert cards.counts["fill"] == 1 and cards.counts["saved"] == 1
-    stored = json.loads(plain.get(key)[len(b"ready:"):])
+    stored = json.loads(plain.get(key))
     assert stored["context"] == ["north", "mug", "en-GB", "GBP", "public"]
     pttl = plain.pttl(key)
     assert 29000 < pttl <= 30000, pttl
@@ -262,7 +262,7 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
 
     # 5. An entry another release wrote is left in place.
     fresh()
-    newer = 'ready:{"format":2,"context":["north","mug","en-GB","GBP","public"],' \
+    newer = '{"format":2,"context":["north","mug","en-GB","GBP","public"],' \
             '"found":true,"card":{"name":"Blue mug","price_pence":2000}}'
     plain.set(key, newer, ex=30)
     got = cards.card(mug())
@@ -274,7 +274,7 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
 
     # 6. An entry whose context does not match its key is unusable too.
     fresh()
-    wrong = 'ready:{"format":1,"context":["south","mug","en-GB","GBP","public"],' \
+    wrong = '{"format":1,"context":["south","mug","en-GB","GBP","public"],' \
             '"found":true,"card":{"name":"Blue mug","price":"18.00","currency":"GBP"}}'
     plain.set(key, wrong, ex=30)
     assert cards.card(mug()).card["price"] == "20.00"
@@ -359,28 +359,36 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     assert isinstance(outcome, Unavailable), outcome
     assert cards.counts["fill failed"] == 1
     held = plain.get(nc.card_key(spoon))
-    assert held is None or held.startswith(b"loading:"), held     # never an absence
+    assert held is None or held.startswith(b"filling:"), held     # never an absence
     assert outcome_ms < 100, outcome_ms
     report("database timeout", f"Unavailable after {outcome_ms:.0f} ms; no absence saved")
 
-    # 12. The fill limit: two slots busy, the third fill is refused.
+    # 12. The fill limit: one fill at a time, at most two waiting, each for 10 ms.
     fresh()
-    narrow = CardCache(client, db, fill_slots=2)
     release, entered = threading.Event(), threading.Semaphore(0)
     with patched_fetch(before=lambda: (entered.release(), release.wait(2))):
-        busy = [threading.Thread(target=narrow.card, args=(mug(product=p),))
-                for p in ("bowl", "jug")]
-        for t in busy:
+        holder = threading.Thread(target=cards.card, args=(mug(product="bowl"),))
+        holder.start()
+        entered.acquire(timeout=2)                     # the bowl's fill holds the slot
+        refused, refused_ms = took(lambda: cards.card(mug(product="vase")))
+        patient = CardCache(client, db, slot_wait=0.5)  # waiters that may wait longer,
+        waiters = [threading.Thread(target=lambda p=p: took(lambda: patient.card(mug(product=p))))
+                   for p in ("jug", "plate")]          # so the queue can be seen full
+        patient.slots = cards.slots                   # the same server's slot
+        for t in waiters:
             t.start()
-        entered.acquire(timeout=2)
-        entered.acquire(timeout=2)
-        refused, refused_ms = took(lambda: narrow.card(mug(product="vase")))
+        time.sleep(0.03)                               # both are waiting now
+        full, full_ms = took(lambda: patient.card(mug(product="spoon")))
         release.set()
-        for t in busy:
+        holder.join()
+        for t in waiters:
             t.join()
-    assert isinstance(refused, Unavailable) and narrow.counts["fill refused: no slot"] == 1
-    report("fill limit", f"with both slots busy, the third fill was refused after "
-           f"{refused_ms:.0f} ms")
+    assert isinstance(refused, Unavailable) and cards.counts["fill refused: no slot"] == 1
+    assert 9 <= refused_ms < 30, refused_ms
+    assert isinstance(full, Unavailable) and patient.counts["fill refused: queue full"] == 1
+    assert full_ms < 5, full_ms
+    report("fill limit", f"with the slot busy, a fill waited {refused_ms:.0f} ms and was refused; "
+           f"with two already queued, the next was refused in {full_ms:.1f} ms")
 
     # 13. Redis stalls: each lookup gives up at its limit, then the cache is skipped.
     fresh()

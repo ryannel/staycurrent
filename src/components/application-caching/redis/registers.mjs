@@ -74,10 +74,10 @@ export const budget = makeScene({
 // ---- What a lookup can return ------------------------------------------------------
 const KINDS = [
   { raw: 'nil', kind: 'miss', act: 'reserve a token, fill, save', colour: MUTED },
-  { raw: 'loading:67b2…', kind: 'filling', act: 'wait for that fill', colour: MUTED },
-  { raw: 'ready:{"format":1,…,"found":true,…}', short: 'ready:{…"found":true…}', kind: 'hit', act: 'return the card', colour: GOOD },
-  { raw: 'ready:{"format":1,…,"found":false}', short: 'ready:{…"found":false}', kind: 'absent', act: 'answer “not found”', colour: GOOD },
-  { raw: 'ready:{"format":2,…}', kind: 'unusable', act: 'fill, leave the entry alone', colour: '--c3' },
+  { raw: 'filling:67b2…', kind: 'filling', act: 'wait for that fill', colour: MUTED },
+  { raw: '{"format":1,…,"found":true,…}', short: '{…"found":true…}', kind: 'hit', act: 'return the card', colour: GOOD },
+  { raw: '{"format":1,…,"found":false}', short: '{…"found":false}', kind: 'absent', act: 'answer “not found”', colour: GOOD },
+  { raw: '{"format":2,…}', kind: 'unusable', act: 'fill, leave the entry alone', colour: '--c3' },
   { raw: 'no reply in 10 ms', kind: 'failed', act: 'fill, don’t save', colour: STALE },
 ];
 const AD = 11;
@@ -110,7 +110,7 @@ function drawAnswers(t, variant, small) {
   });
   return svg(s + outcome(now, 9.6, W, H, ['Six kinds of answer; only a hit or an absence is a finished answer', 'Only hit and absent are finished'], small), small, W, H);
 }
-const answersAlt = 'Six things a GET for the mug’s key can return, and what the code does with each. Nothing (nil) is a miss: reserve a fill token, fill and save. A loading record means another request is filling: wait for it. A ready value in the current format with found true is a hit: return the card. With found false it is a cached absence: answer not found. A ready value in format 2 is unusable: build the card from the database and leave the entry alone. No reply within 10 milliseconds is a failure: build the card, and do not save it.';
+const answersAlt = 'Six things a GET for the mug’s key can return, and what the code does with each. Nothing (nil) is a miss: reserve a fill token, fill and save. A placeholder (filling) means another request is filling: wait for it. A value in the current format with found true is a hit: return the card. With found false it is a cached absence: answer not found. A value in format 2 is unusable: build the card from the database and leave the entry alone. No reply within 10 milliseconds is a failure: build the card, and do not save it.';
 export const answers = makeScene({
   title: 'What came back from GET',
   duration: AD * 1000,
@@ -121,12 +121,12 @@ export const answers = makeScene({
 });
 
 // ---- A stalled cache, with and without a cool-off ----------------------------------
-const MEASURED = [11.1, 11.1, 11.4, 11.1, 11.1, 0.6, 0.6, 0.3];   // lab run, ms per request
+const MEASURED = [11.0, 11.1, 10.9, 11.0, 11.1, 0.6, 0.4, 0.8];   // lab run, ms per request
 const CO = 11;
 function drawCooloff(t, variant, small) {
   const now = t * CO;
   const cool = variant === 'cool';
-  const times = cool ? MEASURED : MEASURED.map((m, i) => (i < 5 ? m : 11.1));
+  const times = cool ? MEASURED : MEASURED.map((m, i) => (i < 5 ? m : 11.0));
   const W = small ? 440 : 760;
   const X0 = small ? 110 : 200, X1 = small ? 416 : 720;
   const gap = small ? 46 : 40, top = 64;
@@ -159,7 +159,7 @@ function drawCooloff(t, variant, small) {
 }
 const coolAlts = {
   plain: 'Redis has stopped answering. Eight requests for the mug in a row each wait about 10 milliseconds for the cache, then read the database, taking about 11 milliseconds each.',
-  cool: 'Redis has stopped answering. Measured in the lab: the first five requests each waited about 10 milliseconds and took 11.1 to 11.4 milliseconds. After five failures in a row the code skipped the cache for a second, so requests six to eight went straight to the database and took 0.3 to 0.6 milliseconds.',
+  cool: 'Redis has stopped answering. Measured in the lab: the first five requests each waited about 10 milliseconds and took 10.9 to 11.1 milliseconds. After five failures in a row the code skipped the cache for a second, so requests six to eight went straight to the database and took 0.4 to 0.8 milliseconds.',
 };
 export const cooloff = makeScene({
   title: 'Eight requests while Redis is stalled',
