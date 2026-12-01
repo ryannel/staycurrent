@@ -1,0 +1,79 @@
+// Figure 9. Database builds a second around a cold start, in each placement, from the
+// seeded replays in replays.mjs. Small multiples share one scale.
+import { ease, makeScene, path, phase, svg, text } from '../bounce/ink.mjs';
+import { replays, WINDOW, AT } from './replays.mjs';
+
+const D = 10;
+const events = {
+  shared: { label: 'Shared cache restarts', mark: 'cache restarts' },
+  server: { label: 'One server restarts', mark: 'server restarts' },
+  deploy: { label: 'Deploy all 20 servers', mark: 'deploy begins' },
+};
+const panels = [['local', 'Local only'], ['shared', 'Shared only'], ['layered', 'Local in front of shared']];
+const YMAX = 1100;
+const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
+
+function draw(t, variant, small) {
+  const now = t * D;
+  const ev = events[variant] ? variant : 'shared';
+  const W = small ? 440 : 760;
+  const X0 = small ? 62 : 90, X1 = small ? 410 : 720;
+  const PH = small ? 118 : 104, gapY = small ? 54 : 40, top = 30;
+  const x = s => X0 + (X1 - X0) * s / WINDOW;
+  const sweep = Math.min(WINDOW, Math.max(0, (now - 0.4) / 6.4 * WINDOW));
+  let s = '';
+  panels.forEach(([key, label], i) => {
+    const y0 = top + i * (PH + gapY) + 22, y1 = y0 + PH;
+    const y = v => y1 - (y1 - y0) * Math.min(v, YMAX) / YMAX;
+    const data = replays[ev][key];
+    s += text(small ? 24 : 30, y0 - 10, label, { size: small ? 16 : 17, weight: 600, anchor: 'start' });
+    for (const v of [0, 500, 1000]) {
+      s += path(`M${X0} ${y(v)}H${X1}`, { colour: '--line', width: 1, opacity: v ? 0.4 : 0.8 });
+      s += text(X0 - 8, y(v) + 5, v.toLocaleString('en-GB'), { size: 13, colour: '--muted', anchor: 'end' });
+    }
+    // The event.
+    s += path(`M${x(AT)} ${y0 - 2}V${y1}`, { colour: '--miss', width: 1.2, dash: '3 4' });
+    // The line, drawn up to the sweep.
+    let d = '';
+    for (let k = 0; k < data.length; k++) {
+      const sx = k + 0.5;
+      if (sx > sweep) break;
+      d += `${k ? 'L' : 'M'}${x(sx).toFixed(1)} ${y(data[k]).toFixed(1)}`;
+    }
+    if (d) s += path(d, { colour: key === 'local' ? '--c0' : key === 'shared' ? '--c1' : '--c3', width: 2 });
+    // The outcome for this panel once drawn.
+    if (sweep >= WINDOW) {
+      const before = mean(data.slice(0, AT)), after = Math.max(...data.slice(AT, AT + 3));
+      const changed = after > before * 1.3;
+      const line = changed ? `${Math.round(after).toLocaleString('en-GB')} in its first second` : `about ${Math.round(mean(data) / 10) * 10} a second throughout`;
+      s += text(small ? 416 : X1, y0 - 10, line, { size: small ? 14 : 15, weight: 600, anchor: 'end' });
+    }
+  });
+  // Shared time axis under the last panel.
+  const ay = top + 3 * (PH + gapY) - gapY + 22 + 6;
+  for (const sec of [0, 10, 20, 30, 40]) {
+    const sx = AT + sec;
+    s += path(`M${x(sx)} ${ay}V${ay + 6}`, { colour: '--muted', width: 1.2 });
+    s += text(x(sx), ay + 26, sec ? `+${sec} s` : events[ev].mark, { size: 14, colour: sec ? '--muted' : '--miss', weight: sec ? 400 : 600 });
+  }
+  s += text(small ? 24 : 30, ay + (small ? 60 : 58), 'Database builds each second', { size: 15, colour: '--muted', anchor: 'start' });
+  return svg(s, small, W, ay + (small ? 72 : 70));
+}
+
+const alts = {
+  shared: 'When the shared cache restarts, local-only caches are unaffected at about 830 builds a second. With a shared cache, builds jump from about 210 a second to about 1,000 in the first second, fall away over half a minute, and rise again 30 seconds later when the first refills expire together. A local layer in front behaves the same, because its 5-second copies empty quickly.',
+  server: 'When one server restarts, the shared-only cache is unaffected. Local-only caches rise slightly, by a few dozen builds a second, while that server refills. With a local layer in front of a shared cache, the database does not notice, because the server’s misses hit the shared cache.',
+  deploy: 'During a deploy that restarts all 20 servers, two seconds apart, local-only caches carry extra load throughout, on top of their usual 830 builds a second. The shared cache, and a local layer in front of it, keep the database at about 210 builds a second.',
+};
+
+export const coldstart = makeScene({
+  title: 'Cold starts by placement',
+  duration: D * 1000,
+  defaultVariant: 'shared',
+  actions: Object.entries(events).map(([value, e]) => ({ value, label: e.label })),
+  draw,
+  alt: 'Database builds a second before and after a cold start, in three placements.',
+  altFor: v => alts[v] ?? alts.shared,
+  textAlternative: `Each panel shows database builds a second from a replay of north’s peak traffic, with the event at the dashed line. ${alts.shared} ${alts.server} ${alts.deploy}`,
+  caption: 'Database builds a second around three kinds of restart. Local caches empty often but a little at a time; a shared cache empties rarely, and then for everyone.',
+});
