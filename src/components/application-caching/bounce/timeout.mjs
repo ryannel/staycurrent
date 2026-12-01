@@ -22,6 +22,11 @@ function draw(t, _v, small) {
   const x = v => X0 + (X1 - X0) * Math.min(v, T) / T;
   const rowY = i => (small ? 60 : 50) + i * (small ? 86 : 70);
   let s = '';
+  // The time limit, once the timeout row reaches it.
+  if (ms >= LIMIT) {
+    s += path(`M${x(LIMIT)} ${rowY(0) - 24}V${rowY(rows.length - 1) + 14}`, { colour: '--muted', width: 1.2, dash: '5 5' });
+    s += text(x(LIMIT) + 6, rowY(0) - 28, '10 ms limit', { size: small ? 17 : 16, colour: '--muted', anchor: 'start' });
+  }
   rows.forEach((r, i) => {
     const y = rowY(i);
     s += text(X0 - 16, y + 7, r.name, { size: small ? 18 : 19, weight: 600, colour: '--ink', anchor: 'end' });
@@ -37,18 +42,13 @@ function draw(t, _v, small) {
     }
     if (r.done === null && ms >= T) s += text(X0, y + (small ? 34 : 30), `over 45 ms: ${r.note}…`, { size: small ? 17 : 16, weight: 600, colour: '--miss', anchor: 'start' });
   });
-  // The time limit, once the timeout row reaches it.
-  if (ms >= LIMIT) {
-    s += path(`M${x(LIMIT)} ${rowY(0) - 24}V${rowY(rows.length - 1) + 14}`, { colour: '--muted', width: 1.2, dash: '5 5' });
-    s += text(x(LIMIT) + 6, rowY(0) - 28, '10 ms limit', { size: small ? 17 : 16, colour: '--muted', anchor: 'start' });
-  }
   const ay = rowY(rows.length - 1) + (small ? 60 : 52);
   s += axis(X0, X1, ay, [0, 10, 20, 30, 40], x, v => v ? `${v} ms` : '0', { size: small ? 17 : 16 });
   const ky = ay + 60;
-  const key = (kx, mark, label) => mark + text(kx + 22, ky + 6, label, { size: small ? 17 : 16, colour: '--muted', anchor: 'start' });
-  s += key(small ? 24 : X0, bar(small ? 24 : X0, (small ? 24 : X0) + 14, ky, '--cache', 12), 'cache');
-  s += key((small ? 24 : X0) + 100, bar((small ? 24 : X0) + 100, (small ? 24 : X0) + 114, ky, '--db', 12), 'build');
-  s += key((small ? 24 : X0) + 196, path(`M${(small ? 24 : X0) + 196} ${ky}H${(small ? 24 : X0) + 212}`, { colour: '--miss', width: 3, dash: '3 5' }), 'waiting');
+  const key = (kx, mark, label) => mark + text(kx + 30, ky + 6, label, { size: small ? 17 : 16, colour: '--muted', anchor: 'start' });
+  s += key(small ? 24 : X0, bar(small ? 24 : X0, (small ? 24 : X0) + 22, ky, '--cache', 10), 'cache');
+  s += key((small ? 24 : X0) + 100, bar((small ? 24 : X0) + 100, (small ? 24 : X0) + 122, ky, '--db', 10), 'build');
+  s += key((small ? 24 : X0) + 196, path(`M${(small ? 24 : X0) + 196} ${ky}H${(small ? 24 : X0) + 218}`, { colour: '--miss', width: 3, dash: '3 5' }), 'waiting');
   if (ms >= T) s += text(W / 2, ky + 52, small ? 'A timeout costs its limit, then the build' : 'A timeout costs its whole limit, then the whole build', { size: small ? 19 : 21, weight: 600 });
   return svg(s, small, W, ky + 70);
 }

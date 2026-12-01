@@ -8,7 +8,7 @@ import { chip, chipWidth, curve, database, makeScene, phase, ease, pulse, server
 const D = 13;
 const colours = { mug: '--c0', spoon: '--c3', plate: '--c2', bowl: '--c1', jug: '--c0' };
 const start = ['spoon', 'plate', 'mug', 'bowl'];          // least recent first
-const life = { spoon: 20, plate: 26, mug: 12, bowl: 28 }; // seconds left at the start
+const life = { spoon: 20, plate: 26, mug: 24, bowl: 28 }; // seconds left at the start
 const SHIFT = 0.6;
 
 const plans = {
@@ -55,11 +55,16 @@ function draw(t, variant, small) {
   const { order, prev, changedAt, evicted, refused, lifeLeft } = state(now, plan);
   const p = changedAt < 0 ? 1 : ease(phase(now, changedAt, changedAt + SHIFT));
   let s = curve(S, [slotX(1.5), rowY - 30], small ? 10 : -10) + curve(S, DB, -40) + curve(DB, [slotX(3), rowY - 30], small ? -10 : 20);
-  s += server(...S, 'Server') + database(...DB, 'Database');
+  // On a phone the database's label sits to its left, clear of the path down to the row.
+  s += server(...S, 'Server') + database(...DB, small ? '' : 'Database');
+  if (small) s += text(DB[0] - 50, DB[1] + 8, 'Database', { size: 21, anchor: 'end' });
   // The slots: each card slides to its new place in the recency order.
-  for (const key of order) {
+  const posOf = key => {
     const to = order.indexOf(key), from = prev.indexOf(key) < 0 ? (small ? 3 : 4) : prev.indexOf(key);
-    const x = slotX(from + (to - from) * p);
+    return slotX(from + (to - from) * p);
+  };
+  for (const key of order) {
+    const x = posOf(key);
     s += chip(x, rowY, key, colours[key] ?? '--cache', { size, opacity: prev.includes(key) ? 1 : p });
     const left = Math.max(1, lifeLeft[key] - Math.floor(now));
     s += text(x, rowY + 38, `${left} s left`, { size: small ? 17 : 16, colour: '--muted' });
@@ -80,7 +85,7 @@ function draw(t, variant, small) {
     if (r.hit) {
       s += travel(a, 0, 1.0, S, [slotX(start.indexOf(r.key)), rowY - 30], r.key, colour);
       s += pulse(a, 1.0, slotX(start.indexOf(r.key)), rowY, '--cache', 16);
-      if (a >= 1.0 && a < 2.2) s += text(slotX(start.indexOf(r.key)), rowY - 34, 'hit', { size: 19, weight: 600, colour: '--cache' });
+      if (a >= 1.0 && a < 2.2) s += text(posOf(r.key), rowY - 34, 'hit', { size: 19, weight: 600, colour: '--cache' });
     } else {
       s += travel(a, 0, 1.0, S, M, r.key, colour);
       s += pulse(a, 1.0, ...M, '--miss', 16);
@@ -98,7 +103,7 @@ function draw(t, variant, small) {
   if (lost.length) {
     const heading = variant === 'refuse' ? 'memory full, so the save fails:' : 'evicted while still valid:';
     s += text(small ? 24 : 40, ly, heading, { size: small ? 17 : 17, colour: '--muted', anchor: 'start' });
-    let x = small ? 24 : 300;
+    let x = small ? 24 : 40 + Math.round(heading.length * 17 * 0.52) + 16;
     const cy = small ? ly + 36 : ly - 6, cs = small ? 17 : 16;
     for (const l of lost) {
       if (now < l.at + SHIFT) continue;

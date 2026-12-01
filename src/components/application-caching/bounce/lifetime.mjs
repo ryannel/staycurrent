@@ -36,7 +36,7 @@ function draw(t, variant, small) {
   const now = t * D;
   const sweep = Math.min(SPAN, Math.max(0, (now - 0.5) / 7.5 * SPAN)); // seconds of the day drawn so far
   const W = small ? 440 : 760;
-  const X0 = small ? 24 : 120, X1 = small ? 416 : 560;
+  const X0 = small ? 24 : 150, X1 = small ? 416 : 560;
   const x = s => X0 + (X1 - X0) * Math.min(s, SPAN) / SPAN;
   const laneY = i => small ? 96 + i * 132 : 78 + i * 92;
   const tally = tallies[variant] ?? tallies['30'];
