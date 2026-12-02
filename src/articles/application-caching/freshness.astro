@@ -179,19 +179,13 @@ def relay():                                           # runs in its own process
 
 <h3 id="lost-deletes">Deletes the cache itself loses</h3>
 
-<p>The outbox survives an application crash. It cannot help when Redis accepts the delete and then loses it.</p>
+<p>The outbox survives an application crash. It cannot help when Redis accepts the delete and then loses it. Replication to a replica is asynchronous, so if the primary fails just after answering the <code>DEL</code>, the promoted replica serves £20 cards for the rest of their lifetime, and the relay has already marked the row done. North keeps its done outbox rows for a few minutes and replays them after a failover, which <a href={hrefFor('operating-caches')}>Operating a cache</a> describes; until then the TTL is the bound.</p>
 
-<p>Most production Redis runs with a replica ready to take over. Replication is asynchronous: the primary answers the <code>DEL</code> at once and passes it on a moment later. If the primary fails in that moment, the replica is promoted without the delete and serves £20 cards for the rest of their lifetime. Redis’s documentation is plain that acknowledged writes can be lost in a failover, and <code>WAIT</code> makes it less likely but not impossible.</p>
-
-<FreshFigure kind="failover" number={8} />
-
-<p>The relay will not help, because it has already marked the row done. One remedy is to replay recent deletes after a failover: keep done outbox rows for a few minutes, or rewind the change data capture consumer, and delete again for every product changed since just before the failover. Over-replaying costs only a few misses. The other is to flush the cards, a cold start. Until one of them runs, the TTL is the bound.</p>
-
-<p>A smaller gap opens if servers read from Redis replicas: the delete has returned on the primary, but a replica can still hand out the old card. For answers with a strict budget, read from the primary. <a href={hrefFor('operating-caches')}>Operating a cache</a> covers running replicas and failing over.</p>
+<p>A smaller gap opens if servers read from Redis replicas: the delete has returned on the primary, but a replica can still hand out the old card. For answers with a strict budget, read from the primary.</p>
 
 <h2 id="dependent-answers">Dependent answers: the cheap-products list</h2>
 
-<p>The mug’s card is not the only cached answer containing its price. North’s home page lists products under £21, cheapest first, and that list is cached too. At £20 the mug is on it; at £22 it should not be. Deleting the mug’s cards does nothing to the list.</p>
+<p>The mug’s card is not the only cached answer containing its price. North’s home page lists products under £21, cheapest first, and that list is cached too: it is shown on every visit to the busiest page, so even with a fast query it earns its place. At £20 the mug is on it; at £22 it should not be. Deleting the mug’s cards does nothing to the list.</p>
 
 <p>Finding every cached answer a change affects is the real work of invalidation. There are three broad ways.</p>
 
@@ -199,7 +193,7 @@ def relay():                                           # runs in its own process
 
 <p><strong>Record dependencies.</strong> When the handler deletes the card, it also deletes the answers that depend on the mug. The obvious way to know which is to record the products on each list as it is built. That works for products leaving the list and fails for products joining it. If the bowl’s price drops from £24 to £19 it should now appear, but it was never on the list, so nothing links the two.</p>
 
-<FreshFigure kind="dependents" number={9} />
+<FreshFigure kind="dependents" number={8} />
 
 <p>So the dependency has to follow the list’s rule, not its current members: any north price change that starts or ends under £21 affects it. That catches the mug leaving and the bowl arriving, at the cost that the code mapping changes to keys must know each list’s query.</p>
 
@@ -207,7 +201,7 @@ def relay():                                           # runs in its own process
 
 <p>Groups are easy to get right; what they cost depends on how often each answer is read. Suppose prices change twice a second. A list read 50 times a second misses twice and hits 48: 96%, hardly changed. A list read once every ten seconds misses every time, since the group has been deleted about twenty times since its last read, where a 30-second lifetime would have let it hit two reads in three.</p>
 
-<FreshFigure kind="groups" number={10} />
+<FreshFigure kind="groups" number={9} />
 
 <p>Across 300 lists all read at least twice a second, groups mean 600 rebuilds a second, against 10 with 30-second expiry. A group works well when each answer is read far more often than the group changes; otherwise it is close to having no cache.</p>
 
@@ -231,7 +225,7 @@ def relay():                                           # runs in its own process
 
 <p>To do better, each server must hear about the change. The usual way is to broadcast it: the update, or the relay, publishes “the mug changed” and every server that hears it drops its copies. Redis can do this with Pub/Sub, a broadcast channel. But Pub/Sub delivers each message at most once, so a server that is disconnected for a moment never hears it and keeps its £20 until its local lifetime ends.</p>
 
-<FreshFigure kind="local" number={11} />
+<FreshFigure kind="local" number={10} />
 
 <p>Redis can also push invalidations itself (<strong>server-assisted client-side caching</strong>), but a lost connection loses them the same way, so its guide says to flush the whole local cache then and to cap every local entry’s TTL anyway. It also warns of a subtler race.</p>
 
@@ -240,7 +234,7 @@ def relay():                                           # runs in its own process
 
 <p>Invalidations arrive on a different connection from the data, so one can overtake the reply it invalidates. A server asks Redis for the mug’s card and Redis replies £20, but the reply is slow. Meanwhile the card is deleted and the invalidation overtakes the reply, finds nothing to drop and is done. Then the £20 reply arrives and the server stores it as if it were fresh.</p>
 
-<FreshFigure kind="race" number={12} />
+<FreshFigure kind="race" number={11} />
 
 <p>The fix is a mark: the server marks the key as being fetched before asking, so the invalidation has something to remove, and a reply that finds its mark gone is thrown away. The race is not special to client-side caching; with Pub/Sub, the “mug changed” message can equally arrive before the £20 read is stored, and the same mark fixes it.</p>
 
@@ -250,13 +244,13 @@ def relay():                                           # runs in its own process
 
 <p>The price commits on the primary and the card is deleted. The next reader misses and fills from the replica, which has not yet applied the change, reads £20 and saves it with a fresh 30 seconds. The delete ran in the right order, and the cache is still wrong.</p>
 
-<FreshFigure kind="replica" number={13} />
+<FreshFigure kind="replica" number={12} />
 
 <p>There are three ways out.</p>
 
 <ul>
 <li><strong>Fill from the primary.</strong> Fills are only the misses. With about 91% of lookups hitting, roughly 210 of north’s 2,450 card requests a second at peak are fills, well inside the 1,200 builds a second the database can manage. That costs far less than sending every read to the primary, and it is often the simplest answer.</li>
-<li><strong>Delete when the replica has the change.</strong> If deletes come from change data capture on the replica, each happens only after that replica has the change, so a refill reads £22. The cost is that readers keep hitting the old card until the replica catches up. The “Delete after the replica” tab of Figure 13 shows two seconds of £20, and north promises about one, so this fits only if its replicas stay well under a second behind. With several replicas, a delete driven by one says nothing about the others, so either send fills only to that replica, or delete only once every replica has the change.</li>
+<li><strong>Delete when the replica has the change.</strong> If deletes come from change data capture on the replica, each happens only after that replica has the change, so a refill reads £22. The cost is that readers keep hitting the old card until the replica catches up. The “Delete after the replica” tab of Figure 12 shows two seconds of £20, and north promises about one, so this fits only if its replicas stay well under a second behind. With several replicas, a delete driven by one says nothing about the others, so either send fills only to that replica, or delete only once every replica has the change.</li>
 <li><strong>Check the replica’s position.</strong> Record where the change sits in the database’s log and fill from a replica only once it has applied that far. The person who made the change knows that position, so this suits read-your-writes, covered below; an ordinary reader’s fill does not, and most shops find one of the first two simpler.</li>
 </ul>
 
@@ -272,7 +266,7 @@ def relay():                                           # runs in its own process
 
 <p>That leaves a member of staff in the second region who changes something themselves. The write crosses to the primary, their next page is served locally, and the local replica may still be behind. Facebook uses a <strong>remote marker</strong>: before writing, the server sets a marker for the key in its own region, sends the write to the primary and deletes the card locally. A reader who misses and finds the marker reads from the home region instead of the local replica. The marker goes when the change arrives through the region’s own replication.</p>
 
-<FreshFigure kind="regions" number={14} />
+<FreshFigure kind="regions" number={13} />
 
 <p>The marker trades latency for freshness: misses for that key cross an ocean while it exists. The rule that carries over is that every region’s copy must hear about every change, from a source that already has it.</p>
 
@@ -282,7 +276,7 @@ def relay():                                           # runs in its own process
 
 <p>“Not found” stops being true the moment the jug is created, and nothing is watching for that. The code that creates a product does not think of itself as changing an existing answer, so it deletes nothing, and visitors are told the jug does not exist until the cached absence expires.</p>
 
-<FreshFigure kind="absence" number={15} />
+<FreshFigure kind="absence" number={14} />
 
 <p>So treat creation as a change like any other: the code that adds the jug deletes its card keys, every variant, through the same outbox or log as a price change, and finds the dependent lists by the same rules. Give absence a shorter lifetime of its own too, since rechecking is cheap and a wrong “not found” hides something for sale. DNS made this choice long ago: RFC 2308 gives cached “no such name” answers their own lifetime. (A timeout must never be saved as “not found”.)</p>
 
@@ -296,7 +290,7 @@ def relay():                                           # runs in its own process
 
 <p>Each request first asks the primary for the mug’s current revision, a quick read by primary key (a lagging replica would still name revision 7), then looks up the card under that key. After the change, every request asks for <code>r8</code>, misses once and builds it. The <code>r7</code> card is still in the cache but nothing asks for it, and it expires on its own. Nothing had to be deleted.</p>
 
-<FreshFigure kind="revision" number={16} />
+<FreshFigure kind="revision" number={15} />
 
 <p>This makes the late save harmless: a fill that read revision 7 before the change saves under <code>r7</code>, which nobody asks for any more. A refill from a lagging replica is harmless in the same way, provided each fill saves under the revision it actually read. Rails popularised this as key-based expiration.</p>
 
@@ -312,17 +306,17 @@ def relay():                                           # runs in its own process
 
 <ul>
 <li><strong>Read the source for a while.</strong> For a few seconds after a change, that person’s requests skip the cache and read the primary. Only their reads go there.</li>
-<li><strong>Carry a minimum revision.</strong> The save returns the new revision, 8, and the person’s next request carries “at least revision 8”. Each cached card records the revision it was built from, so a card marked 7 does not satisfy the request and is rebuilt from a source that has 8. That card is served to them but not saved, so the cache is still filled only by the ordinary, guarded fill.</li>
+<li><strong>Carry the commit time.</strong> The person’s session keeps the time of its commit, and their next requests accept only a card whose <code>observed_at</code> is later. A card read from the source before the commit is rebuilt from a source that has it. That card is served to them but not saved, so the cache is still filled only by the ordinary, guarded fill.</li>
 <li><strong>Wait for the replica.</strong> Record the change’s position in the database’s log. For a few seconds, this person’s reads skip the cached card and go to a replica, but only once it has applied that far.</li>
 </ul>
 
-<FreshFigure kind="ryw" number={17} />
+<FreshFigure kind="ryw" number={16} />
 
 <h3 id="log-position">In PostgreSQL: waiting for a log position</h3>
 
 <p>The third way takes the most care. In PostgreSQL the position is an LSN, and it must be taken <strong>after the commit has returned</strong>, with <code>pg_current_wal_insert_lsn()</code>, whose position is at or past the commit record even with <code>synchronous_commit</code> off. A position read inside the updating transaction came before the commit itself, and the replica passed it while still returning the old price. Before reading, check that the replica’s <code>pg_last_wal_replay_lsn()</code> has reached it, and if not, read from the primary. From PostgreSQL 19, <code>WAIT FOR LSN</code> can wait on the replica instead, up to a time limit, and raises an error (or with <code>NO_THROW</code> returns <code>timeout</code>) if the limit runs out; either way that request then reads the primary. It cannot run while the transaction holds a snapshot, so run it before the fill’s REPEATABLE READ transaction starts.</p>
 
-<p>A log position suits lists too, where a minimum revision does not: a list draws on many rows, and a position orders every change in the database. Google’s Zanzibar uses tokens of this kind, which it calls zookies. The same holds for a customer who updates their saved delivery address and expects the next page to show it.</p>
+<p>A log position suits lists too, which draw on many rows: a position orders every change in the database. Google’s Zanzibar uses tokens of this kind, which it calls zookies. The same holds for a customer who updates their saved delivery address and expects the next page to show it.</p>
 
 <h2 id="serving-old-copies">When an old copy may be served</h2>
 
@@ -345,7 +339,7 @@ def relay():                                           # runs in its own process
 <tr><th scope="row">Checkout price</th><td>Current</td><td>Read the primary in the order’s transaction; never cached</td></tr>
 <tr><th scope="row">Product card, for everyone</th><td>Usually within a second; never over 30 seconds</td><td>Commit, then delete every variant, with an outbox or change data capture behind it and deletes replayed after a Redis failover; fill from the primary or a checked replica; age carried in the entry; a guard on late saves</td></tr>
 <tr><th scope="row">Delivery day on the card</th><td>Right from the cut-off</td><td>The card carries the cut-off and the day either side</td></tr>
-<tr><th scope="row">Product card, for the person who changed it</th><td>Their own change</td><td>A minimum revision on their next requests</td></tr>
+<tr><th scope="row">Product card, for the person who changed it</th><td>Their own change</td><td>Their commit time, compared with the card’s <code>observed_at</code></td></tr>
 <tr><th scope="row">Cheap-products list</th><td>30 seconds</td><td>Expiry from the list’s own age; a rule on prices under £21 if it ever needs a quick update</td></tr>
 <tr><th scope="row">Local copies of hot cards</th><td>Five seconds behind Redis</td><td>Lifetime no longer than Redis has left; broadcast deletes; flush on a lost connection</td></tr>
 <tr><th scope="row">“Not found” for a new product</th><td>Until it is created</td><td>Creation deletes it, in every variant; a short lifetime of its own</td></tr>
