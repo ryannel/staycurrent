@@ -20,8 +20,8 @@ is fixed and the others build on it.
 | --- | --- |
 | Plan | Done (replanned, then revised after review) |
 | Plan review | Done: `plan-review.md`; Critical and six Mediums accepted, splitting Freshness and Operating not accepted |
-| Writing | Wave 1 running (cache-benefits, cache-keys, freshness, versioned-fills); wave 2 to follow (cache-misses, cache-memory, redis, operating-caches) |
-| Review and repair | Not started |
+| Writing | Done: all eight merged |
+| Review and repair | Teach-back and practitioner reviews done for seven, running for Operating a cache. Repairs running for the fill-token trio (Versioned cache fills, Handling cache misses, Caching with Redis), Freshness, Deciding and Cache memory; Cache keys and Operating follow. Reader and animation reviews run on the repaired articles. Decisions in `decisions.md` |
 | Collection read | Not started |
 
 ## Decisions
