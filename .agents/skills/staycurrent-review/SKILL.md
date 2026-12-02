@@ -24,6 +24,13 @@ Model reviewers also tend to approve prose that is fluent and correct. The cachi
 collection passed every review and was still a poor read, because it opened with a list
 of facts and read like a specification. Judge the article as a reader would feel it.
 
+After the rewrite, the collection was correct and consistent and still not a comfortable
+read. Every review had checked for errors, every finding had been fixed by adding
+something, and nobody's job was whether the result was a pleasure to read. Recaps,
+announcements of what is coming, references to sibling articles, provenance in the body
+and sentences that only reconcile one article with another are each defensible and
+together make the reading heavy. Treat that weight as a problem in its own right.
+
 ## The perspectives
 
 A new or substantially rewritten article is read from each of these perspectives, each
@@ -31,7 +38,8 @@ by a separate reviewer, because each one hides what the others look for. The coo
 starts the reviewers, and may combine perspectives for a small article or change.
 
 **A reader.** Someone curious and new to the subject reads the built article, prose and
-animations, as a reader would. Was it comfortable? Where did they stall, reread, hold a
+animations, as a reader would. Was it comfortable, and did it read as one piece by one
+writer? Where did they stall, reread, hold a
 fact they didn't yet need, or lose the thread, and where did it carry them along? Their
 first impressions are the evidence, so they read without the plan or any notes about how
 the article was made.
@@ -58,7 +66,8 @@ A **plan** is read by the senior practitioner: does the ground cover what an exp
 needs, and does each part of it have one owning article? A **collection** is read once
 as a whole, along its reading routes: ideas arrive before they are used, names and
 example facts agree, and no lesson is taught in full twice. It reuses the article
-reviews rather than repeating them.
+reviews rather than repeating them. Where articles disagree, the remedy is usually to
+correct the one that is wrong, not to explain the difference to the reader.
 
 ## Findings
 
@@ -79,7 +88,8 @@ A review that finds nothing at Critical or Medium says so; that is a complete re
 
 Pass findings to the writer as the reader's problem and the understanding wanted, not as
 replacement wording. After a substantive repair, have a fresh reviewer read the changed
-passage in its surroundings and confirm the problem is gone. A small factual or
+passage in its surroundings and confirm the problem is gone, and that the article reads
+no heavier for the fix. A small factual or
 typographical fix needs only its own check.
 
 ## Done
