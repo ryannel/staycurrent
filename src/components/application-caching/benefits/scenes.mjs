@@ -8,6 +8,7 @@ import { work } from './work.mjs';
 import { percentiles } from './percentiles.mjs';
 import { fanout } from './fanout.mjs';
 import { layers } from './layers.mjs';
+import { spread } from './spread.mjs';
 import { coldstart } from './coldstart.mjs';
 import { loadtest } from './loadtest.mjs';
-export const scenes = { trace, choose, replay, popularity, changes, work, percentiles, fanout, layers, coldstart, loadtest };
+export const scenes = { trace, choose, replay, popularity, changes, work, percentiles, fanout, spread, layers, coldstart, loadtest };

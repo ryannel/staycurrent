@@ -18,7 +18,7 @@ const replayCode = `def replay(log, life_seconds):
 const decision = `Decision, 1 December: cache north's assembled product cards in one shared Redis.
 
 What:   the whole card: name, price, whether in stock, rating and delivery promise.
-        One key per product and per variant of the card, as Cache keys designs it.
+        One key per product and per variant of the card (language, currency, price list).
         Life 30 s; every variant deleted after each change to anything on it.
         Not the rows (a 0.2 ms read). Not yet the delivery promise on its own.
 Where:  the shared cache only. The category menu stays in each server's memory.
@@ -31,8 +31,8 @@ Why:    a hit spares a 20 ms build: three database queries, a call to the delive
 Basis:  the model, to be checked by replaying the real peak log with its changes,
         from empty and warm, against the uncached baseline.
 Depends on: the cache, at peak. Without it, peak asks for 2,450 builds a second,
-        twice what the database can run. Until fill work is limited (Handling
-        cache misses), losing the cache at peak is an outage, not a slowdown.
+        twice what the database can run. Until fill work is limited, losing the
+        cache at peak is an outage, not a slowdown.
 
 Revisit if:
   - the replayed or live hit ratio for cards falls below 80%;
@@ -47,232 +47,210 @@ Revisit if:
     (then add a short local layer, told of deletes by client tracking);
   - a card must never be seen out of date (then it must not be cached).`;
 ---
-<p>North is the invented online shop that this collection follows. What it caches is the product card: the box on its pages that shows one product.</p>
+<p>North is an online shop. Every product page shows a small card: the product’s name and price, whether it is in stock, the average of its reviews, and when it would arrive if you ordered it now. One of north’s twenty servers takes about 20 milliseconds to build a card, and at the busiest time of day customers ask for about 2,450 of them a second.</p>
 
-<p><a href={hrefFor('index')}>The overview</a> gave each request for a card two paths. On a hit, a copy of the card is already in the cache, and the request costs a 0.4 ms lookup. On a miss, there is no copy, and the request costs the lookup, a 20 ms build of the card and a 0.4 ms save of the new copy. At a 90% hit ratio, nine requests in ten take the first path, so a card takes about 2.4 ms on average, and the database builds one card in ten.</p>
+<p>Most of those requests want something another customer was given a moment ago. A tenth of them are for one product, a blue mug. So north keeps copies. A request that finds a copy waiting, a <strong>hit</strong>, is answered in well under a millisecond. A request that finds none, a <strong>miss</strong>, builds the card and saves a copy for whoever asks next. Each copy is thrown away after 30 seconds, or sooner if anything on the card changes.</p>
 
-<p>Two of those numbers were placeholders. The 20 ms stood for “building a card”, and the 90% stood for “how often north’s customers ask for the same thing”. Both were reasonable guesses, put there so the arithmetic had something to work on.</p>
+<p>That much is easy to agree on. The harder questions come next. A copy of what, exactly: the database rows, the finished card, or some piece in between? How often will the copy really be there when someone asks? Is what it saves worth the trouble? And should it live inside each server, or in one cache they all share? You can settle all of these before writing any cache code, from two things most systems already record: a trace of one request, and a log of many.</p>
 
-<p>This article shows how to replace the guesses with numbers from your own system: a trace of the request, and a replay of the request log. Since north is invented, its numbers here come from a model of its traffic, built the way you would build one from your own traces and logs. The article says which numbers come from that model and which were observed. What carries over to your system is the method, not north’s numbers.</p>
+<p>North is invented, so its trace and its log come from a model of its traffic. The reasoning is the same with real ones.</p>
 
-<p>Then the article uses them to make the two decisions that come before any cache code: what exactly to keep a copy of, and where that copy should live. It ends with the decision written down, together with the evidence that would change it.</p>
+<h2 id="tracing">What a hit would save: tracing one request</h2>
 
-<p>We stay with north, its blue mug and its twenty servers. The arithmetic of a hit and a miss is the overview’s, and this article does not derive it again.</p>
+<p>A <strong>trace</strong> records one request as it runs, broken into <strong>spans</strong>: named pieces of work, each with a start and a duration. Tracing libraries such as OpenTelemetry put a span around every database query and every call to another service, and you can wrap anything else yourself.</p>
 
-<h2 id="tracing">Tracing a request: where the 20 ms goes</h2>
-
-<p>You cannot decide what to cache until you know what the time is spent on. The tool for that is a <strong>trace</strong>: a record of one request, broken into <strong>spans</strong>, each with a name, a start and a duration. Tracing libraries such as OpenTelemetry put a span around every database query and every call to another service, and you can add your own around anything else.</p>
-
-<p>Here is the trace of one request for the mug’s card at the busiest time of day, from north’s model. The card turns out to carry more than a name and a price. It also says whether the mug is in stock, shows its average rating, and says when it would arrive if ordered now.</p>
+<p>Here is the trace of one request for the mug’s card at peak.</p>
 
 <ol>
 <li><strong>Name and price</strong>: one row from the products table, by primary key. 0.2 ms.</li>
-<li><strong>Stock</strong>: one row from the stock table, to say whether the mug is in stock. 0.8 ms.</li>
+<li><strong>Stock</strong>: one row from the stock table. 0.8 ms.</li>
 <li><strong>Rating summary</strong>: the average and count of the mug’s 3,112 reviews, worked out from the reviews table. 6.5 ms.</li>
 <li><strong>Delivery promise</strong>: a call to north’s delivery service, which answers “Delivery on Thursday”. 10.5 ms.</li>
-<li><strong>Assembling the card</strong>: putting the parts together in the server. 2.0 ms.</li>
+<li><strong>Assembling the card</strong> in the server. 2.0 ms.</li>
 </ol>
 
 <BenefitsFigure kind="trace" number={1} />
 
-<p>Two things stand out. More than half the time is one call to another service, and most of the rest is a single calculation over thousands of rows. The part everybody thinks of as “the product”, its name and price, is a hundredth of the total.</p>
+<p>More than half the time goes on one call to another service, and most of the rest on one calculation over thousands of rows. The name and price, the part everyone thinks of as the product, is a hundredth of it.</p>
 
-<p>Notice too what kind of time each span is. During the delivery call, north’s server is not working; it is waiting for another service’s answer, and is free to serve other requests meanwhile. The three database spans are the database’s work. Only the 2 ms of assembly is the server’s own. That difference matters when we come to weigh what a hit saves.</p>
+<p>The spans also differ in kind. While the delivery service works out its answer, north’s server is only waiting, and free to serve other requests. The three queries are the database’s work. Only the 2 ms of assembly is the server’s own. That difference decides what a hit is really worth, as we’ll see.</p>
 
-<p>You may wonder why the spans run one after another. The delivery call needs nothing from the database’s answers, so north could start it alongside the queries. The queries would then finish inside the 10.5 ms call, and with the 2 ms of assembly a build would take about 12.5 ms instead of 20. That fix at the source is worth making either way, and it changes none of what follows, because a hit still skips the whole build. This article keeps the 20 ms build the collection uses.</p>
+<p>The trace points to one fix worth making whatever you cache. The spans run one after another, but the delivery call needs nothing from the database. Started alongside the queries, it would hide them, and a build would take about 12.5 ms. North hasn’t made that change yet, so its builds still take 20.</p>
 
-<p>One trace is one request, though, and requests vary. Collect the same spans over many requests and each becomes a distribution. In north’s model, builds take 20 ms on average, but one build in a hundred takes 56 ms or more, and nearly all of the extra time is spent waiting for the delivery service. Keep those slow builds in mind; they come back when we read percentiles.</p>
+<p>And one trace is one request. Over many requests, each span becomes a spread of times. North’s builds take 20 ms on average, but one in a hundred takes 56 ms or more, nearly all of the extra spent waiting for the delivery service. Those slow builds come back later.</p>
 
-<h3 id="lookup-cost">Measuring the lookup from the application’s side</h3>
+<h3 id="lookup-cost">Timing the lookup where the application waits</h3>
 
-<p>The other half of the comparison is the lookup, and it has to be measured where the application stands, because that is where the waiting happens. The store’s own statistics report something much smaller.</p>
+<p>The other side of the comparison is the lookup, and it has to be timed from the application, because that is where the waiting happens. The cache’s own statistics tell a much smaller story.</p>
 
-<p>On a test machine, a Python program asked a Redis on the same machine for an 843-byte copy of the mug’s card 20,000 times over one connection. Redis’s statistics said each <code>GET</code> took 0.55 microseconds. The program saw a median of 59 microseconds per lookup, about a hundred times as long, with no network between them at all. Most of the difference is the client library, the operating system and the socket; the test measured only the total, not its parts. Turning the stored bytes back into a card took another 3 microseconds.</p>
+<p>On a test machine, a Python program asked a Redis on the same machine for an 843-byte copy of the mug’s card 20,000 times. Redis reported that each <code>GET</code> took 0.55 microseconds. The program saw a median of 59 microseconds, about a hundred times as long, with no network in between at all. The difference is the client library, the operating system and the socket. Turning the bytes back into a card took another 3 microseconds.</p>
 
-<p>Across a real network inside a data centre, the round trip is longer still, which is why north allows 0.4 ms. The lesson is where to measure. Put a span around the cache lookup in your application, including the decoding, and use that number in the comparison. Keep the store’s own timings for working out whether the store itself is slow.</p>
+<p>Across a real network inside a data centre the round trip grows again, which is why north allows 0.4 ms for a lookup, and the same again to save a copy. So put a span around the cache call in your own code, decoding included, and use that number. Keep the store’s own timings for working out whether the store itself is slow.</p>
 
-<h2 id="what-to-cache">What to cache: rows, the assembled card or a computed result</h2>
+<h2 id="what-to-cache">What to cache: rows, a computed result or the whole card</h2>
 
-<p>With the trace in hand, you can see that a cache could sit at several points in it. Each choice removes a different part of the trace on a hit, is shared by a different set of requests, and goes out of date for different reasons.</p>
+<p>Now look at the trace and ask where a copy could go. Each choice skips a different part of the request, is shared by a different set of requests, and goes out of date for different reasons.</p>
 
-<h3 id="rows">Caching rows</h3>
+<p><strong>The row.</strong> The obvious candidate is the product row, because it is “the data”. But reading it takes 0.2 ms and a lookup in Redis takes 0.4. A hit would make the request slower, and leave the other 19.8 ms untouched. Caching rows pays when the database is far away or overloaded, or when the copy sits in the server’s own memory, where a lookup costs about a microsecond. For a read by primary key from a nearby database, the database is already the cache.</p>
 
-<p>The obvious candidate is the product row itself, since it is “the data”. But reading it takes 0.2 ms, and looking it up in Redis takes 0.4. A hit would make the request slower, and the other 19.8 ms would still have to be spent.</p>
+<p><strong>A computed result.</strong> The delivery promise is the slowest span, and it has an unusual property: it is the same for every product. Everything north sells ships from one warehouse, so “Delivery on Thursday” is true of the mug, the spoon and the vase alike, until the day’s dispatch cut-off passes and it becomes Friday.</p>
 
-<p>Caching rows pays when reading a row is genuinely expensive, as it is when the database is far away or heavily loaded. It also pays when the copy is kept in the server’s own memory, where a lookup costs about a microsecond. But for a quick read by primary key from a nearby database, the database is already the cache.</p>
+<p>One saved copy would therefore serve every build in the shop, and would almost never miss. Its lifetime needs care, because it has to end at the cut-off rather than after a fixed 30 seconds; <a href={hrefFor('freshness')}>Freshness and invalidation</a> shows how.</p>
 
-<h3 id="computed-results">Caching a computed result</h3>
+<p>The rating summary is a computed result too, but it wants a different fix. It changes only when someone writes a review, yet the database adds up all 3,112 of the mug’s reviews on every build. Keep a running count and total on the product’s row instead, updated in the same transaction as each review.</p>
 
-<p>Look instead at where the trace spends its time. The delivery promise is the slowest step, and it has an unusual property: it is the same answer for every product. Everything north sells ships from one warehouse, so “Delivery on Thursday” is true for the mug, the spoon and the vase alike, until the day’s dispatch cut-off passes and it becomes Friday.</p>
+<p>The summary then arrives free with the 0.2 ms read, and can never fall out of step. The cost is a write to the product’s row with every review, which, for a very popular product, sends every reviewer to one busy row. A slow answer you can make fast is usually better made fast than copied.</p>
 
-<p>That makes it an excellent candidate. One saved answer serves the card builds of all 10,000 products, so its key is asked for on every build. It almost never misses, even while the server builds the card of a product nobody has looked at for an hour. Its lifetime needs care, because it has to end at the cut-off rather than run for a fixed 30 seconds; choosing it is the business of <a href={hrefFor('freshness')}>Freshness and invalidation</a>.</p>
+<p><strong>The whole card.</strong> The largest candidate is the finished card. A hit skips the entire 20 ms build for a 0.4 ms lookup, and nothing else saves as much. A miss costs the lookup, the build and a save of the new copy: 20.8 ms.</p>
 
-<p>The rating summary is a computed result too, but it deserves a different fix. It changes only when someone adds a review, yet the database adds up all 3,112 reviews on every build. The cure is at the source: keep the count and the total on the product’s row, and update them when a review arrives. The summary then comes free with the 0.2 ms read. The count and total are derived data too, but because they change in the same transaction as the review, they cannot fall out of step with it. The price is a write to the product’s row with every review, which, for a very popular product, sends every reviewer to one busy row.</p>
+<p>The catch is that the card is specific and changeable. There is one card per product, so quiet products miss often. And a card is only as fresh as its most changeable part. A new price, a new review or the mug selling out each make it wrong. So does the dispatch cut-off, on every card at once.</p>
 
-<p>As the overview put it, a slow answer you can make fast is usually better made fast.</p>
-
-<h3 id="assembled-card">Caching the assembled card</h3>
-
-<p>The largest candidate is the finished card, which is what north caches in the overview. A hit removes the whole build, all 20 ms of it, for a 0.4 ms lookup. Nothing else on the list saves as much per hit.</p>
-
-<p>The price of that saving is that the card is specific. There is one card per product, so the card’s hit ratio is the product’s own, and quiet products miss often. And the card is only as fresh as its most changeable part. A price change, a new review, or the mug selling out each make it out of date. So does the dispatch cut-off, which changes the delivery promise on every card at once. Whatever invalidates the card has to hear about all of them, and, as a later section shows, each of them ends a cached copy early.</p>
-
-<p>That is the general shape of the choice. The bigger the piece you cache, the more each hit saves. The smaller the piece, the more requests share it, the longer it may be able to live, and the fewer things can make it wrong. Here is what each choice leaves of the mug’s request, on a hit and on a miss.</p>
+<p>That is the shape of the choice in any system. The bigger the piece you cache, the more each hit saves. The smaller the piece, the more requests share it, the longer it can live, and the fewer things can make it wrong.</p>
 
 <BenefitsFigure kind="choose" number={2} />
 
-<p>North keeps the overview’s choice, the assembled card, because one cached answer removes nearly the whole trace.</p>
+<p>North caches the whole card, because one copy removes nearly the whole trace. Caching the delivery promise as well would make each miss about twice as fast, 10.7 ms instead of 20.8, since the 10.5 ms call becomes a 0.4 ms lookup. North keeps that in reserve. It is a second copy with its own lifetime and its own ways of going wrong, and it helps only the misses, which a good card cache keeps rare.</p>
 
-<p>Caching the delivery promise as well would help the misses. Each would take 10.7 ms instead of 20.8, because the 10.5 ms call becomes a 0.4 ms lookup. At the overview’s 90% hits, the average card would take about 1.4 ms instead of 2.4. North counts that as a good next step rather than a first one. It is a second copy with its own lifetime and its own way of going wrong, and misses are already only about one request in ten. The decision at the end says what would make it worth doing.</p>
+<h2 id="reuse">Hit ratio: measuring reuse from request logs</h2>
 
-<h2 id="reuse">Measuring reuse from request logs</h2>
+<p>How often will a copy be there when someone asks? You don’t have to guess. Every web server and load balancer keeps a <strong>request log</strong>, and the log of a busy hour says which card each request wanted, and when.</p>
 
-<p>The 90% was the other placeholder. You do not have to guess it, because the traffic that sets it is already written down. Every web server and load balancer keeps a <strong>request log</strong>, and a log of the busiest hour holds everything you need: which answer each request wanted, and when.</p>
+<p>To turn the log into a hit ratio, replay it through an imaginary cache. Turn each request into the key the cache would use, such as <code>card:north:mug</code>. Add the changes from the same hour: every price change, new review, and product selling out or coming back, each as a delete of the keys it affects.</p>
 
-<p>The method is to replay the log through an imaginary cache. Turn each request into the key the cache would use, such as <code>card:north:mug</code>. Put in the changes from the same period too: every price change, new review and product selling out or coming back, from the database’s log or the application’s own. Turn each into the keys its delete would remove. Then go through the requests and changes in time order, remembering when each key’s copy would expire. A change deletes its key’s copy. A request whose key still has a live copy is a hit. Any other request is a miss, which saves a new copy.</p>
+<p>Then go through it all in time order, remembering when each key’s copy would expire. A change deletes its key’s copy. A request that finds a live copy is a hit. Any other request is a miss, and saves a new copy.</p>
 
 <Code code={replayCode} lang="python" theme="css-variables" />
 
 <BenefitsFigure kind="replay" number={3} />
 
-<p>This imaginary cache never runs out of memory, so the replay gives the best hit ratio that the lifetime and the changes allow: a ceiling. Leave the changes out, and the ceiling comes out too high; by how much depends on how often your answers change, as a later section shows. A real cache with limited memory can only do worse, and <a href={hrefFor('cache-memory')}>Cache memory and eviction</a> adds that second limit, starting from this replay.</p>
+<p>The imaginary cache never runs out of memory, so the replay gives the best hit ratio the lifetime and the changes allow. A real cache can only do worse, and <a href={hrefFor('cache-memory')}>Cache memory and eviction</a> works out how much worse. Leave the changes out, and even the best case comes out too high.</p>
 
-<p>A replay is only as good as its log. Key the requests exactly as the cache will. A key part that does not change the answer splits one copy into many, and so does a real difference such as the card’s language or currency, which <a href={hrefFor('cache-keys')}>Cache keys</a> adds to north’s key. North’s replays here key cards by product alone, as if every reader saw the same card. If some readers see a French card in euros, each variant gets only its share of the product’s traffic, and the hit ratio is lower than these figures. </p>
+<p>A replay is only as good as its log. Key the requests exactly as the cache will: if French readers see a card in euros, that is a different key, and each variant gets only its share of the product’s traffic. North’s replays key cards by product alone, as if everyone saw the same card; <a href={hrefFor('cache-keys')}>Cache keys</a> adds the rest.</p>
 
-<p>Include all the traffic, crawlers and monitoring too, since they ask for the same keys. And use a busy period several lifetimes long, so that every key has the chance to expire and be asked for again.</p>
+<p>Include all the traffic, crawlers and monitoring too, since they ask for the same keys. And replay a period several lifetimes long, so every key has the chance to expire and be asked for again.</p>
 
 <h3 id="popularity">Skewed popularity and the long tail</h3>
 
-<p>In north’s model, the first thing the busiest hour shows is how unequal its products are. North sells 10,000 products, and at peak they draw about 2,450 card requests a second between them. The mug alone draws 250 of those, a tenth of everything. The ten most popular products draw 30% of all requests, the top hundred 53%, and the top thousand 77%.</p>
+<p>Replay north’s busiest hour and the first thing it shows is how unequal the products are. North sells 10,000 of them. The mug alone draws 250 requests a second, a tenth of all of them. The ten most popular products draw 30% of requests, the top hundred 53%, and the top thousand 77%.</p>
 
-<p>At the other end is the <strong>long tail</strong>: a great many products, each asked for rarely. The quietest 2,500 products are each asked for less than once every 30 seconds. Together they draw only 3% of the requests, but most of those requests miss.</p>
+<p>At the other end is the <strong>long tail</strong>: thousands of products, each asked for rarely. The quietest 2,500 are each asked for less than once every 30 seconds. Between them they draw only 3% of requests, but most of those requests miss.</p>
 
-<p>This shape is common enough to have a name. When popularity falls off in proportion to one over a product’s rank, so that the second most popular gets half the traffic of the first and the tenth gets a tenth, it is called a <strong>Zipf distribution</strong>. North’s model uses exactly this shape, which is a choice made for the example, not something found in a log.</p>
-
-<p>Real traffic is usually flatter. Breslau and colleagues studied the logs of six web proxies. They found “Zipf-like” popularity, with an exponent between 0.64 and 0.83, where north’s is 1. A flatter curve gives the popular products less of the traffic and the tail more. Spread north’s 2,450 requests a second at an exponent of 0.64 and the mug draws about 33 a second instead of 250. The shop-wide hit ratio falls only from 91% to 89%, but the misses rise from 8.7% of requests to 11.2%, so card builds rise by nearly a third, from about 210 a second to about 275. That is exactly why you replay your own log rather than borrowing someone else’s hit ratio.</p>
+<p>North’s popularity falls off as one over rank: the second product gets half the mug’s traffic, and the tenth gets a tenth. That shape is called a <strong>Zipf distribution</strong>.</p>
 
 <h3 id="lifetime">How a copy’s lifetime sets the hit ratio</h3>
 
-<p>Why do popular products hit and quiet ones miss? Follow one copy. It is saved by a miss and lives for its lifetime, 30 seconds for north’s cards. Every request for the same product during those 30 seconds is a hit. When the copy expires, the next request misses and saves a new one, and the cycle starts again.</p>
+<p>Why do popular products hit and quiet ones miss? Follow one copy. A miss saves it, and it lives for 30 seconds. Every request for that product during those 30 seconds is a hit. The first request after it expires misses and saves the next copy. So each copy brings one miss, and as many hits as there are requests during its life.</p>
 
-<p>So each copy brings one miss, and as many hits as there are requests during its life. Requests for a product arrive at random, at an average of <em>r</em> a second. So on average <em>r</em> × 30 of them fall inside each copy’s life, and the product gets <em>r</em> × 30 hits for every miss. Its hit ratio is its hits divided by all its requests:</p>
+<p>If a product is asked for <em>r</em> times a second, at random, about <em>r</em> × 30 requests fall within each copy’s life. That is <em>r</em> × 30 hits for every miss, so</p>
 
 <p class="cache-formula">hit ratio = (<em>r</em> × lifetime) ÷ (1 + <em>r</em> × lifetime)</p>
 
-<p>For the mug, <em>r</em> × 30 is 7,500, so it misses once in 7,501 requests. For the bowl, asked for every ten seconds on average, <em>r</em> × 30 is 3: three hits for each miss, or 75%. For a product asked for once every five minutes, it is 0.1, and only one request in eleven hits.</p>
+<p>For the mug, <em>r</em> × 30 is 7,500: one miss in 7,501 requests. The bowl, asked for about once every ten seconds, gets three hits for each miss, which is 75%. A product asked for once every five minutes gets 0.1, so only one request in eleven hits.</p>
 
-<p>Other articles in this collection count a product’s requests by hand, evenly spaced, and so get slightly different fractions; real requests arrive at random, and the formula gives the answer to use.</p>
-
-<p>The shop-wide hit ratio is the average of these, weighted by how much traffic each product brings. For north’s model at 30 seconds, counting expiry alone, it comes to 91%. North’s catalogue was chosen to land near the overview’s 90%, so this does not confirm that number; it shows how such a number arises, and what moves it.</p>
+<p>Weight each product’s hit ratio by its traffic, and you have the shop’s. For north at 30 seconds it comes to 91%.</p>
 
 <BenefitsFigure kind="popularity" number={4} />
 
-<p>Change the lifetime and the picture changes. Still counting expiry alone, at 5 seconds, the shop-wide hit ratio falls to 78%; at a minute, it rises to 95%; at five minutes, 99%. Doubling the lifetime from 30 seconds to a minute removes about 40% of the misses, but every further doubling removes less, because the products that still miss are the ones asked for least.</p>
+<p>Lengthen the lifetime and the tail catches up. At 5 seconds, north’s hit ratio falls to 78%; at a minute it rises to 95%; at five minutes, 99%. Doubling from 30 seconds to a minute removes about 40% of the misses, but each further doubling removes fewer, because the products still missing are the ones asked for least.</p>
 
-<p>And each step buys its hits with something. A longer life means copies that can be older, which is a freshness question. It also means more copies alive at once, which is a memory question. About 6,350 of the 10,000 cards are cached at any moment with a 30-second life, and about 9,400 with a five-minute life. So far, three things set the hit ratio a cache can reach: how skewed the traffic is, how long the tail is, and how long each copy may live. There is a fourth, and it depends on what the card shows.</p>
+<p>Each step buys its hits with something. Copies can be older, which is a freshness question. And more of them are alive at once, which is a memory question: about 6,350 cards with a 30-second life, and about 9,400 with a five-minute life.</p>
 
-<h3 id="changes">How changes end copies early</h3>
+<p>The shape of the curve matters as much as the lifetime, and real traffic is usually flatter than north’s. Breslau and colleagues studied the logs of six web proxies and found “Zipf-like” popularity with exponents from 0.64 to 0.83. North’s is 1.</p>
 
-<p>Every copy so far has lived its full 30 seconds. A copy can end sooner. North follows <strong>commit-then-delete</strong>: once a change to the database is committed, it deletes the cached copy of every card the change affects, so the next request builds a fresh one. A copy’s life ends at whichever comes first: its expiry, or the next change to anything the card shows. So what the card shows decides how long its copies live.</p>
+<p>Spread north’s 2,450 requests a second with an exponent of 0.64, and the mug draws 33 a second instead of 250. The hit ratio barely moves, from 91% to 89%. But misses rise from 8.7% of requests to 11.2%, so the database builds nearly a third more cards. Two and a half points of hit ratio, a third more work: that is why you replay your own log rather than borrow someone else’s hit ratio.</p>
 
-<p>Take the stock. Suppose the card showed the stock level, “7 left”. Then every sale would change the card. In north’s model, about one card request in a hundred ends in a sale of that product. So the busiest cards would change most often: at peak, the mug sells about two and a half times a second.</p>
+<h3 id="changes">What the card shows decides how long copies live</h3>
 
-<p>Expiry alone ends the mug’s copy twice a minute. Sales would end it about 150 times a minute, and the request after each sale would miss and build the card again.</p>
+<p>So far every copy has lived its full 30 seconds. But north also follows <strong>commit-then-delete</strong>: when a change to the database commits, it deletes the copy of every card the change affects, and the next request builds a fresh one. A copy’s life ends at whichever comes first, its expiry or the next change to anything the card shows. So what the card shows decides how long its copies live.</p>
+
+<p>Take the stock. Suppose the card showed the stock level, “7 left”. Then every sale would change it. About one card request in a hundred ends in a sale, so the busiest cards would change most often: at peak, the mug sells about two and a half times a second. Expiry ends the mug’s copy twice a minute. Sales would end it about 150 times a minute, and each time the next request would miss and build the card again.</p>
 
 <BenefitsFigure kind="changes" number={5} />
 
-<p>The formula still works if you put the copy’s average life in place of the lifetime. As a rough rule, a key that changes every <em>D</em> seconds on average behaves as if its lifetime were the shorter of its 30 seconds and <em>D</em>. The mug would sell every 0.4 seconds or so, so its copies would live about 0.4 seconds.</p>
+<p>The formula still works if you put a copy’s average life in place of the lifetime. Roughly, a key that changes every <em>D</em> seconds on average behaves as if its lifetime were the shorter of 30 seconds and <em>D</em>. The mug would sell every 0.4 seconds or so, so its copies would live about that long. Its hit ratio would still be 99%, because 250 requests a second soon refill it. But its misses would rise more than seventy-fold, on exactly the product that carries the most hits.</p>
 
-<p>Its hit ratio would still be 99%, because 250 requests a second soon refill it. But its misses would rise more than seventy-fold, and on exactly the product that carries the most hits.</p>
+<p>So north’s card says whether a product is in stock, not how many are left. That changes only when a product sells out or comes back, about three times a minute across the whole shop, and it doesn’t happen to the mug at peak. The sales still happen; they just no longer touch the card.</p>
 
-<p>So north’s card shows whether a product is in stock, not how many are left. That changes only when a product sells out or comes back, which north’s model puts at about three products a minute across the shop, and which does not happen to the mug at peak. The sales still happen; they just no longer change the card.</p>
+<p>What still changes the card is its price and its rating. Prices change about twice a second across the shop, but spread over 10,000 products, so the mug’s changes about once every 80 minutes. Reviews follow popularity, about one for every 500 sales. The mug gets one about every three minutes at peak, so about one of its copies in seven ends a little early. The bowl’s card changes about once every 80 minutes, so nearly every copy of it simply expires.</p>
 
-<p>What still changes the card is its price and its rating. Prices change about twice a second across the shop, the rate that <a href={hrefFor('freshness')}>Freshness and invalidation</a> uses. Those changes are spread over the whole catalogue, so any one product’s price changes rarely: the mug’s about once every 80 minutes.</p>
+<p>Across the shop, these changes cost almost nothing. Most fall on quiet products that have no copy to delete. The hit ratio stays at 91%, and the database builds about 210 cards a second, less than one more than expiry alone would cause.</p>
 
-<p>The rating changes with each new review. About one sale in 500 brings one, so reviews follow popularity, and the mug gets one about every three minutes at peak. Last, the dispatch cut-off changes the delivery promise on every card, once a day; Freshness and invalidation deals with that.</p>
+<p>Had the card shown the stock level, the database would build about 15 cards a second more, mostly for the most popular products. And a sale that sent the mug’s traffic up tenfold would send its deletes up tenfold too.</p>
 
-<p>For the mug, that means most copies live their full 30 seconds, and about one in seven is ended early by a review. Its copy needs replacing about twice a minute, nearly always at expiry. For the bowl, something on its card changes only about once every 80 minutes, so nearly every copy simply expires.</p>
+<p>The Redis documentation’s advice is to cache keys that are “requested often and change at a reasonable rate”. What an answer shows decides its rate of change. A coarse value that changes rarely, such as “in stock”, can do more for a cache than any tuning of it. Where the exact number matters, as at checkout, read the source.</p>
 
-<p>Across the shop, the changes now cost almost nothing. There are about two a second, and most are price changes to quiet products that have no copy to delete. Counting them, the hit ratio is still 91.3%, and card builds rise by less than one a second, to about 212. Every number from here on includes the changes, and every later article uses the same ones: about 91% hits and about 210 builds a second.</p>
+<h2 id="work-saved">Weighing hits by the work they save</h2>
 
-<p>Had the card shown the stock level, sales would have added about 15 builds a second across the shop, taking the hit ratio to 90.7%. That is small, but it falls on the products that carry the most hits. And a sale that sends the mug’s traffic up tenfold sends its deletes up tenfold too.</p>
+<p>A hit ratio counts every hit as equal, and they aren’t. A hit is worth what it avoided. The trace shows that a card’s 20 ms is three different things: the database’s queries, waiting on the delivery service, and the server’s own work. So count what a hit spares in each of those, and keep the waiting apart from the work.</p>
 
-<p>The Redis documentation puts the general rule plainly: cache keys that are “requested often and change at a reasonable rate”. So what a cached answer shows is part of the caching decision. A coarse value that changes rarely, such as “in stock”, can do more for the cache than any tuning of it. Where the exact number matters, as at checkout, read the source.</p>
-
-<h2 id="work-saved">Weighing hits by what they spare</h2>
-
-<p>A hit ratio counts hits as if they were all worth the same, and they are not. A hit is worth what it avoided, and what it avoided is not one thing. The trace shows what a card’s 20 ms is made of. There are three queries the database runs, 10.5 ms of waiting while the delivery service works out its answer, and 2 ms of the server’s own work. A hit spares each of those, and it spares the customer the wait.</p>
-
-<p>So count a hit’s saving in the units of each thing it spares, and keep the waiting apart from the work. North has three candidates on its list.</p>
+<p>North has three candidates to compare.</p>
 
 <ul>
-<li><strong>The category menu</strong> at the top of every page. It is asked for 3,000 times a second and almost never changes, so nearly every lookup hits. Each hit spares the database a 0.5 ms query: 3,000 small queries a second between them. But each spares the customer only 0.1 ms, the query less the 0.4 ms lookup.</li>
-<li><strong>Search results.</strong> About 150 searches a second, each taking 80 ms in north’s search service. Most search strings never repeat, as the overview warned, and three lookups in four miss. But the popular ones, “mug” and “blue mug”, repeat constantly. The 38 hits a second spare the search service a quarter of its searches, and each spares the customer nearly 80 ms.</li>
-<li><strong>Product cards</strong>, at 2,450 requests a second and 91% hits: about 2,230 hits a second. Each spares the database a card’s three queries, the delivery service a call, the server 2 ms of assembly, and the customer 19.6 ms. Together that is about 2,230 card builds a second the database does not run, as many calls the delivery service does not answer, and, if assembly is all processor time, about 4.5 seconds of the servers’ own work every second: a little over a fifth of a processor core on each of the twenty servers.</li>
+<li><strong>The category menu</strong> at the top of every page. It is asked for 3,000 times a second and almost never changes, so nearly every lookup hits. Each hit spares the database a 0.5 ms query, so 3,000 small queries a second between them. But each spares the customer only 0.1 ms: the query, less the 0.4 ms lookup.</li>
+<li><strong>Search results</strong>, about 150 searches a second, each taking 80 ms in north’s search service. Most search strings never repeat, and three lookups in four miss. But the popular ones, “mug” and “blue mug”, repeat constantly. The 38 hits a second spare the search service a quarter of its searches, and each spares the customer nearly 80 ms.</li>
+<li><strong>Product cards</strong>: 2,450 requests a second at 91% hits, so about 2,230 hits a second. Each spares the database a card’s three queries, the delivery service a call, the server 2 ms of assembly, and the customer 19.6 ms. Together that is about 2,230 card builds a second the database doesn’t run, as many calls the delivery service doesn’t answer, and about 4.5 seconds of server work every second, if assembly is all processor time. That is a little over a fifth of a core on each of the twenty servers.</li>
 </ul>
 
 <BenefitsFigure kind="work" number={6} />
 
-<p>It is tempting to add the cards’ saving up into one number: 2,230 hits a second, each 19.6 ms faster, is about 44 seconds saved every second. That is true of the customers’ waiting, and worth having, because it is why the pages feel quick. But it is not work, and it is not 44 servers’ worth of capacity. For more than half of each build, the server is waiting for the delivery service, and the database’s part is the database’s. Take the cache away and the servers need their 4.5 seconds of work back; the database and the delivery service need far more.</p>
+<p>It is tempting to add up the cards’ saving as one number. Each of 2,230 hits a second is 19.6 ms faster, which comes to about 44 seconds saved every second. That is true of the customers’ waiting. It is worth having, too, because it is why the pages feel quick.</p>
 
-<p>The misses go on the other side of the scale. Each one adds a lookup and a save to a build that had to happen anyway: 0.8 ms more for the customer, and two more operations for the shared cache. Search’s 112 misses a second each add 0.8 ms to a search that takes 80, which hardly matters. For an answer that almost never repeats, though, the misses are nearly all there is.</p>
+<p>But it isn’t work, and it isn’t 44 servers’ worth of capacity. For more than half of each build the server is only waiting, and the database’s part is the database’s. Take the cache away and the servers need their 4.5 seconds back. The database and the delivery service need far more.</p>
 
-<p>Then ask whose work it is. A saving on a service that is short of capacity is worth far more than the same saving on one with room to spare. North’s database can run about 1,200 card builds a second at full stretch, and peak traffic asks for 2,450. So without its cache, north could not serve its peak at all, which the section on testing comes back to. The cards are the only candidate whose hits take that load off it, and they take off nearly twice what it could carry. Search’s saving matters if the search service is the one struggling. The menu’s queries are small, and its hits barely change what a customer waits.</p>
+<p>Misses go on the other side of the scale. Each adds a lookup and a save, 0.8 ms, to work that had to happen anyway. On an 80 ms search that hardly matters. For an answer that almost never repeats, though, misses are nearly all you get.</p>
 
-<p>The menu is still worth caching, but somewhere cheaper: in each server’s own memory, where a hit costs about a microsecond and so spares the customer nearly the whole 0.5 ms. Where copies live comes up below. This way of weighing hits is also how <a href={hrefFor('cache-memory')}>Cache memory and eviction</a> judges which entries deserve the room once memory runs short.</p>
+<p>Then ask whose work it is. A saving on a service short of capacity is worth far more than the same saving on one with room to spare. North’s database can build about 1,200 cards a second at full stretch, and peak asks for 2,450. The cards’ hits take off nearly twice what the database could carry: without its cache, north can’t serve its busiest hour at all. Search’s saving matters if the search service is the one struggling. The menu’s hits barely change what anyone waits.</p>
 
-<h2 id="percentiles">Reading latency percentiles, not just the mean</h2>
+<p>The menu is still worth caching, but somewhere cheaper: in each server’s own memory, where a hit costs about a microsecond and so spares nearly the whole 0.5 ms.</p>
 
-<p>The average card now takes about 2.2 ms instead of 20. That number is true, and it describes almost no request. Hits take around 0.4 ms and misses take around 20, so the times fall into two separate clumps, and the average sits in the empty space between them.</p>
+<h2 id="percentiles">Latency percentiles: why the average misleads</h2>
 
-<p>Percentiles describe the clumps. The <strong>p50</strong>, or median, is the time that half of all requests beat. The <strong>p99</strong> is the time that 99 requests in 100 beat, so it is the time of the slowest request in a hundred. For a page people wait on, the p99 often matters most, because a customer who loads many pages meets the slow one in a hundred many times a day.</p>
+<p>With 91% hits, the average card takes about 2.2 ms instead of 20. That is true, and it describes almost no request. Hits take around 0.4 ms and misses around 20, so the times fall into two clumps, and the average sits in the empty space between them.</p>
+
+<p>Percentiles describe the clumps. The <strong>p50</strong>, or median, is the time that half of all requests beat. The <strong>p99</strong> is the time that 99 requests in 100 beat: the time of the slowest request in a hundred. For a page people wait for, the p99 often matters most, because someone who loads many pages meets the slow one in a hundred many times a day.</p>
 
 <BenefitsFigure kind="percentiles" number={7} />
 
-<p>In north’s model, with no cache and a database that is keeping up, cards have a p50 of about 18 ms and a p99 of 56 ms. With the card cache at 91% hits, the p50 falls to 0.4 ms, because more than half of all requests are hits. But the p95 is still 17 ms, and the p99 is 33 ms.</p>
+<p>Without a cache, north’s cards have a p50 of about 18 ms and a p99 of 56 ms. With the cache, the p50 falls to 0.4 ms, because more than half of all requests are hits. But the p95 is still 17 ms, and the p99 is 33 ms.</p>
 
-<p>There is a simple way to see why. About 9% of requests are misses, and they are all slower than any hit. So the slowest 1% of all requests are the slowest 1% out of that 9%, which is the slowest 11% of the misses. The cache’s p99 is therefore roughly the miss path’s 89th percentile.</p>
+<p>Here is why. About 9% of requests are misses, and every miss is slower than every hit. So the slowest 1% of all requests are the slowest 1% out of that 9%: the slowest eleventh of the misses. The cache’s p99 is roughly the miss path’s 89th percentile. To improve it, make misses rarer or make the miss path faster, and mark each span as a hit or a miss, so you can watch the two paths separately.</p>
 
-<p>To improve it, you either make misses rarer or make the miss path faster. That is why it pays to mark each span as a hit or a miss and measure the two paths separately, rather than only watching the overall line.</p>
+<p>Jeff Dean and Luiz André Barroso made the same point about Google’s services in “The Tail at Scale”: caching layers do not directly address tail latency, unless the whole working set fits in the cache.</p>
 
-<p>Jeff Dean and Luiz André Barroso made the same point about large services at Google in “The Tail at Scale”: caching layers do not directly address tail latency, unless the whole working set fits in the cache. A cache improves the tail only as far as it makes misses rare.</p>
+<h3 id="fan-out">Pages that fan out to many lookups</h3>
 
-<h3 id="fan-out">A page that fans out to many lookups</h3>
+<p>Pages that show many cards make the tail matter more. A category page with 24 products needs 24 cards. Even if the server looks them all up at once and builds any misses in parallel, the page is ready only when its slowest card is.</p>
 
-<p>Fan-out makes the tail matter more. A category page that shows 24 products needs 24 cards. Suppose the server looks them all up at once and builds any misses in parallel. The page is ready only when its slowest card is ready, so one miss among the 24 makes the whole page wait for a build.</p>
-
-<p>Suppose the 24 cards are drawn from the catalogue the way traffic draws them, so each hits 91% of the time. All 24 hit together only 0.91<sup>24</sup> of the time, about one page in nine, treating the cards as independent, which is near enough here. The other eight pages in nine wait for at least one build. For this page, the typical case is a miss.</p>
+<p>If each card hits 91% of the time, all 24 hit together only 0.91<sup>24</sup> of the time, about one page in nine. The other eight wait for at least one build. On this page, a miss is the usual case.</p>
 
 <BenefitsFigure kind="fanout" number={8} />
 
-<p>The hit ratio that matters is the one for the keys this page asks for. A category sorted by name shows quiet products as often as popular ones, and a product picked regardless of popularity hits only 63% of the time. A page of 24 such cards almost never escapes a build.</p>
+<p>The hit ratio that counts is the one for the keys the page asks for. A category sorted by name shows quiet products as often as popular ones, and a product picked without regard to popularity hits only 63% of the time. A page of 24 of those almost never escapes a build.</p>
 
-<p>The cheap-products list on north’s home page goes the other way. Its cards are asked for with every view of the busiest page in the shop, so they are among the hottest keys there are, and they nearly always hit. So measure the hit ratio for each kind of page, from the keys it requests.</p>
+<p>The list of cheap products on north’s home page goes the other way: its cards are asked for on every visit to the busiest page in the shop, so they nearly always hit. Measure the hit ratio for each kind of page, from the keys it requests.</p>
 
-<p>How the lookups are sent matters too. Sent one after another, 24 lookups at 0.4 ms spend 9.6 ms on round trips before any build starts. Sent together in one request, they cost about one round trip; how to do that is shown in <a href={hrefFor('redis')}>Caching with Redis</a>.</p>
+<p>How the lookups are sent matters too. Sent one after another, 24 lookups at 0.4 ms spend 9.6 ms on round trips before any build starts. Sent together in one batch, they cost about one round trip; <a href={hrefFor('redis')}>Caching with Redis</a> shows how.</p>
 
 <h2 id="placement">Where the copy lives: in-process, shared or both</h2>
 
-<p>The overview compared two places to keep the copy, using three products and two servers. A copy can live inside each server’s own memory, as an <strong>in-process</strong> or local cache, or in one <strong>shared</strong> store such as Redis that every server reaches over the network. A local lookup costs about a microsecond and a shared one 0.4 ms, but a local copy can answer only its own server. Now count what that means across north’s twenty servers and its whole catalogue.</p>
+<p>A copy can live inside each server’s own memory, as an <strong>in-process</strong> or local cache, or in one <strong>shared</strong> store such as Redis that every server reaches over the network. A local lookup costs about a microsecond, and a shared one 0.4 ms. But a local copy can answer only its own server, and north has twenty.</p>
 
-<h3 id="counting">Counting fills, memory and invalidation across twenty servers</h3>
+<h3 id="counting">Twenty servers, twenty copies</h3>
 
-<p>Start with the hit ratio. The load balancer spreads requests evenly, so each server sees a twentieth of every product’s traffic. For the mug that hardly matters: each server still sees 12.5 requests a second, and its local copy is reused 375 times in 30 seconds. For the bowl it matters a great deal. Each server sees a bowl request only every 200 seconds, so its local copy almost always expires unused.</p>
+<p>The load balancer spreads requests evenly, so each server sees a twentieth of every product’s traffic. For the mug that hardly matters: each server still sees 12.5 requests a second, and reuses its copy hundreds of times. For the bowl it matters a great deal. One server sees a request for the bowl only once every 200 seconds, so its copy almost always expires unused.</p>
 
-<p>Use the lifetime formula with each product’s rate divided by twenty, and with the same changes ending every copy. It gives a hit ratio of 66% for local caches, against 91% for one shared cache.</p>
+<BenefitsFigure kind="spread" number={9} />
 
-<p>Those lost hits land on the database. With one shared cache, north builds about 210 cards a second. With a local cache in each server and no shared cache, it builds about 830, four times as many.</p>
+<p>Run the lifetime formula with each product’s rate divided by twenty, and the shop’s hit ratio falls from 91% to 66%. The lost hits land on the database: about 830 builds a second instead of 210, four times as many.</p>
 
-<p>The popular products’ twenty separate fills are not the cause; at one fill every 30 seconds per server, they are few. Nearly all the extra builds come from the middle and the tail of the catalogue. Those products are asked for often enough to hit in one shared cache, but less than once per server per lifetime, so each server’s copy expires unused.</p>
+<p>The popular products’ twenty separate copies aren’t the problem. Each server fills them only once every 30 seconds. Nearly all the extra builds come from the middle and the tail of the catalogue. Those products are asked for often enough to hit in one shared cache, but less than once per server per lifetime.</p>
 
-<p>The Amazon Builders’ Library warns of the general problem: with local caches, the load on the service behind them grows with the number of servers. With forty servers, north’s local hit ratio would fall to 59%.</p>
+<p>The Amazon Builders’ Library describes the general effect: with local caches, the load on the service behind them grows with the number of servers. With forty servers, north’s local hit ratio would fall to 59%.</p>
 
-<p>Memory follows the same pattern. One shared cache holds about 6,300 cards at a time. Twenty local caches hold about 25,000 between them, including twenty copies of the mug.</p>
-
-<p>And so does invalidation. When the mug’s price changes, commit-then-delete removes its shared copies in one place, one delete for each variant of the card. With local caches, twenty copies of each variant, in twenty processes, must each hear about the change, or each will show the old price until its own copy expires. How a local copy hears is covered in <a href={hrefFor('freshness')}>Freshness and invalidation</a>; the point here is that there are twenty of them to reach.</p>
+<p>Memory goes the same way. One shared cache holds about 6,350 cards at a time. Twenty local caches hold about 25,000 between them, including twenty copies of the mug. And so does invalidation. When the mug’s price changes, commit-then-delete removes the shared copy in one place. With local caches, twenty copies in twenty processes must each hear about the change, or each will show the old price until it expires.</p>
 
 <div class="cache-table-scroll"><table>
-<caption>North’s cards in three placements, from a replay of the modelled peak hour, changes included (lifetimes in brackets)</caption>
+<caption>North’s cards at peak in three placements, changes included (lifetimes in brackets)</caption>
 <thead><tr><th scope="col"></th><th scope="col">Local only (30 s)</th><th scope="col">Shared only (30 s)</th><th scope="col">Local (5 s) in front of shared (30 s)</th></tr></thead>
 <tbody>
 <tr><th scope="row">Answered from the server’s memory</th><td>66%</td><td>none</td><td>48%</td></tr>
@@ -285,21 +263,19 @@ Revisit if:
 </tbody>
 </table></div>
 
-<BenefitsFigure kind="layers" number={9} />
-
 <h3 id="cold-starts">Cold starts in each placement</h3>
 
-<p>Every cache starts empty, and each placement empties at different moments, at a different cost.</p>
+<p>Every cache starts empty, and each placement empties at different moments.</p>
 
-<p>Local caches empty whenever a server starts, and servers start often: on every deploy, after every crash, and whenever a server is added at a busy moment. Each restart is small, though. One server carries a twentieth of the traffic, so its empty cache adds a little to the database while it refills.</p>
+<p>Local caches empty whenever a server starts: on every deploy, after every crash, and whenever a server is added at a busy moment. Each restart is small, since one server carries a twentieth of the traffic. But a deploy restarts all twenty in turn. Local caches alone already send the database about 830 builds a second, not far short of its limit, and a deploy adds up to about 150 more.</p>
 
-<p>A deploy that restarts all twenty, one after another, adds a little more for longer. In north’s model that matters. Local caches alone already send the database about 830 builds a second, more than two-thirds of the 1,200 it can run, and a deploy adds up to about 150 more. As the Builders’ Library points out, a shared cache stays full through all of this, because a deploy restarts the application servers and not the cache.</p>
+<p>A shared cache stays full through a deploy, as the Builders’ Library points out, because only the application servers restart. It empties rarely, when it restarts or fails over without its data, but then it empties for everyone. Every lookup misses. Until the first builds finish, the database is asked for cards at the full 2,450 a second. That is ten times its usual load, and twice what it can run.</p>
 
-<p>A shared cache empties rarely, when the cache itself restarts or fails over without its data, but then it empties for everyone. At the moment it comes back, every lookup misses, and until the first builds finish, 20 ms later, the database is asked for cards at the full 2,450 a second instead of about 210. That is ten times its usual load, as the overview warned, and twice what it can run.</p>
+<p>Then copies come back, the busiest first, and the rate falls fast. North’s model puts the first quarter-second at about 1,400 builds a second, and the first second as a whole at about 1,000.</p>
 
-<p>Then the copies come back, the busiest first, and the rate falls fast. In north’s modelled replay, the first quarter of a second still brings builds at about 1,400 a second, above the database’s limit, and the first second as a whole brings about 1,000, against the usual 210. The figure below counts whole seconds, so it shows that average, which sits under the limit; the overload is inside the first second. The model is also kind, because it saves each new copy the moment it is needed. Real builds take 20 ms, requests for the same card that arrive meanwhile miss too, and a database pushed past its limit slows down, so builds take longer and still more requests miss while they wait.</p>
+<p>Even that is kind, because the model saves each new copy the instant it is needed. Real builds take 20 ms, requests for the same card that arrive meanwhile miss too, and a database pushed past its limit slows down, so still more requests miss while they wait.</p>
 
-<p>The load then falls away over the next half-minute, until the copies saved in that first rush all expire together and bring a smaller second wave. Spreading those expiries out, and refilling without overwhelming the database, belong to <a href={hrefFor('cache-misses')}>Handling cache misses</a>.</p>
+<p>Half a minute later, the copies saved in that first rush all expire together and bring a smaller second wave. Refilling without overwhelming the database is the subject of <a href={hrefFor('cache-misses')}>Handling cache misses</a>.</p>
 
 <BenefitsFigure kind="coldstart" number={10} />
 
@@ -307,41 +283,39 @@ Revisit if:
 
 <h3 id="two-layers">A local layer in front of a shared cache</h3>
 
-<p>Put a small local cache in each server in front of the shared one. Each request then tries three places in turn: its own server’s memory, the shared cache, and the database. North’s modelled replay, with a 5-second local life in front of the shared cache’s 30 seconds, sorts the requests like this.</p>
+<p>Put a small local cache in each server, in front of the shared one. Each request then tries three places in turn: its own server’s memory, the shared cache and the database.</p>
 
-<p>About 48% are answered from the server’s own memory, almost all of them for popular products. The other 52% go on to the shared cache, which answers 83% of what reaches it, so 43% of all requests. The remaining 9% go to the database, about 210 builds a second, much as with the shared cache alone.</p>
+<p>Give the local copies a 5-second life, and the shared ones their 30 seconds. Then about 48% of requests are answered from the server’s memory, almost all of them for popular products. The other 52% go on to the shared cache, which answers 83% of what reaches it. That is 43% of all requests. The remaining 9% are built, about 210 a second, much as with the shared cache alone.</p>
 
-<p>Notice two things. First, the local layer did not raise the overall hit ratio. It moved about half the hits somewhere far cheaper, a microsecond instead of 0.4 ms. It also halved the lookups crossing the network, from 2,450 a second to about 1,270. That matters when the shared cache, or the network to it, is the busy part.</p>
+<BenefitsFigure kind="layers" number={11} />
 
-<p>Second, the shared cache’s own hit ratio fell, from 91% to 83%, although nothing got worse. Each layer’s hit ratio is <strong>conditional</strong>: it is measured only on the requests that reached that layer, and the layer in front has already taken the easiest ones. The share answered without the database is the first layer’s hit ratio, plus the rest multiplied by the second layer’s:</p>
+<p>The local layer didn’t raise the hit ratio. It moved half the hits somewhere far cheaper, a microsecond instead of 0.4 ms, and halved the lookups crossing the network, from 2,450 a second to about 1,270. That matters when the shared cache, or the network to it, is the busy part.</p>
+
+<p>Notice, too, that the shared cache’s own hit ratio fell, from 91% to 83%, although nothing got worse. Each layer’s hit ratio is <strong>conditional</strong>: it counts only the requests that reached that layer, after the layer in front has taken the easiest ones. The share answered without the database is the first layer’s hit ratio, plus the rest times the second layer’s:</p>
 
 <p class="cache-formula">48% + (52% × 83%) ≈ 91%</p>
 
-<p>So never judge a layer by its own hit ratio when comparing designs. Compare what reaches the database, and how long requests take.</p>
+<p>So never compare designs by one layer’s hit ratio. Compare what reaches the database, and how long requests take.</p>
 
-<p>The local layer has a cost, and it is freshness. A local copy does not hear the delete that commit-then-delete sends to the shared cache. With nothing else in place, it can show the old price for up to 5 seconds after the change.</p>
-
-<p>That is why its life is kept short, and why a local layer suits small, popular answers that rarely change, such as the category menu. For the cards, accepting a 5-second gap would be a freshness choice that north has not had to make.</p>
+<p>The local layer’s cost is freshness. A local copy doesn’t hear the delete that commit-then-delete sends to the shared cache, so with nothing more in place it can show an old price for up to 5 seconds. That is why its life is kept short, and why a local layer suits small, popular answers that rarely change, such as the category menu.</p>
 
 <h3 id="client-side-caching">Server-assisted client-side caching</h3>
 
-<p>Redis offers a way to close that gap, which it calls <strong>client tracking</strong>; its documentation calls the pattern server-assisted client-side caching. Redis remembers which keys each server’s connection has read, and tells that server when one of them changes, so the server can drop its local copy. Commit-then-delete keeps working unchanged: the one delete it sends to Redis now reaches every local copy too, so the local layer can afford a longer life.</p>
-
-<p>For a placement decision, what matters is what tracking costs.</p>
+<p>Redis can close that gap with <strong>client tracking</strong>, which its documentation calls server-assisted client-side caching. Redis remembers which keys each server’s connection has read, and tells that server when one of them changes, so it can drop its local copy. The one delete north already sends to Redis then reaches every local copy too, and the local layer can afford a longer life. It costs something in three places.</p>
 
 <ul>
-<li><strong>Memory and messages in Redis.</strong> Redis keeps a table of which connections have read which keys, limited by <code>tracking-table-max-keys</code>, a million keys by default on the version tested. When the table is full, Redis makes room by sending invalidations for keys that have not changed, so local copies are dropped early. A broadcasting mode, which reports every change under a key prefix, needs no table, at the cost of more messages and of processor time in Redis for each prefix.</li>
-<li><strong>Code in every server.</strong> Each server must receive the messages, drop the right copies, and know what to do when messages are lost. Client libraries have begun to do this for you. Redis’s Python client, redis-py, keeps a tracked local cache from version 5.1, but only against Redis 7.4 or later; pointed at the Redis 7.0 on the test machine, it refused to start one.</li>
-<li><strong>The store.</strong> Redis has tracking from version 6, and Valkey supports the same commands. Memcached has no equivalent, because its servers never send a client anything it did not ask for.</li>
+<li><strong>Redis’s memory and messages.</strong> Redis keeps a table of which connections have read which keys, up to <code>tracking-table-max-keys</code>, a million keys by default on the version tested. When the table is full, Redis makes room by sending invalidations for keys that haven’t changed, so local copies are dropped early. A broadcasting mode, which reports every change under a key prefix, needs no table, but sends more messages and costs Redis processor time for each prefix.</li>
+<li><strong>Code in every server.</strong> Each server must receive the messages, drop the right copies, and know what to do when messages are lost. Client libraries have begun to do this for you. Redis’s Python client, redis-py, keeps a tracked local cache from version 5.1, but only against Redis 7.4 or later; pointed at a Redis 7.0, it refused to start one.</li>
+<li><strong>The store.</strong> Redis has tracking from version 6, and Valkey supports the same commands. Memcached has nothing like it, because its servers never send a client anything it didn’t ask for.</li>
 </ul>
 
-<p>Tracking does not make a local copy as fresh as the shared one. Messages can be lost or overtaken, and the rules that keep a tracked copy right belong to <a href={hrefFor('freshness')}>Freshness and invalidation</a>, which follows them through on the test machine.</p>
+<p>Even then, a tracked copy isn’t as fresh as the shared one, because messages can be lost or overtaken. Freshness and invalidation works through the rules that keep it right.</p>
 
-<p>North’s choice is to keep the cards in the shared cache alone for now, and to keep the menu in each server’s memory, where it costs a microsecond and changes perhaps once a week. A tracked local layer for the busiest cards is ready if the shared cache or its network becomes the limit.</p>
+<p>North keeps its cards in the shared cache alone for now, and the menu in each server’s memory, where it costs a microsecond and changes perhaps once a week. A tracked local layer for the busiest cards can wait until the shared cache or its network becomes the limit.</p>
 
 <h2 id="store">Choosing a shared store: Redis, Valkey or Memcached</h2>
 
-<p>For a card cache that uses <code>GET</code>, <code>SET</code> with an expiry and <code>DEL</code>, all three common shared stores will do the job, and none is so much faster on those commands that speed decides it. What decides it is a short list of properties, and which of them your design leans on.</p>
+<p>A card cache needs only <code>GET</code>, <code>SET</code> with an expiry, and <code>DEL</code>. Any of the three common shared stores will do that, and none is so much faster at it that speed decides. A handful of properties do.</p>
 
 <div class="cache-table-scroll"><table>
 <caption>Properties that separate the three stores for an application cache</caption>
@@ -356,64 +330,58 @@ Revisit if:
 </tbody>
 </table></div>
 
-<p>Read the table through north’s design.</p>
+<p>Which of these matter depends on what the design leans on. A replica that takes over with its copies intact avoids the empty-cache burst; Redis and Valkey can do that, while a failed Memcached node’s keys simply start empty.</p>
+
+<p>Replication is asynchronous, though. A replica can take over without the last few writes, a delete among them, and then serve an old card until it expires. Redis and Valkey can also save their data to disk and reload it on restart. But a cache reloaded that way has missed every delete since it was saved.</p>
+
+<p>If you might add a tracked local layer, Memcached is out. If you want counters, sets or sorted lists kept in the cache, you need Redis or Valkey; north’s cards are plain bytes, so that decides nothing here.</p>
+
+<p>Memcached spreads its work across threads on one large machine, while Redis runs commands on one thread and grows by adding nodes, so a very busy cache of plain values on big machines is where Memcached’s model pays. And the licence matters if you or your provider host the store. Amazon ElastiCache, for example, offers Redis only in its BSD-licensed versions, alongside Valkey and Memcached.</p>
+
+<p>North chooses Redis, which it already runs, with a replica ready to take over. Valkey would serve equally well, since it accepts the same commands and the same client code. Memcached would be a sound choice for a shop that kept only plain values on large machines, and accepted that a lost node starts empty.</p>
+
+<h2 id="baseline">Load testing against an uncached baseline</h2>
+
+<p>Everything so far came from a trace, a log and arithmetic. Before the cache carries real customers, check the design against real behaviour, and compare it with the service as it is now, without a cache.</p>
+
+<p>So measure that first. Replay the peak hour against the service with no cache. Record the card’s p50 and p99 and the page’s p99. Record the database’s builds a second and how busy it is, and the calls to the delivery service. That is the <strong>baseline</strong>. Every claim the cache makes is a claim about how much better than this it does.</p>
+
+<p>North’s baseline brings bad news before the cache is even built. Its database was sized when the shop was smaller. At peak, uncached, the shop now asks for 2,450 card builds a second, and the database can run about 1,200. Builds queue, card times climb, and the replay finds the limit at about half of peak. The cache won’t just make north faster. It will carry load the database cannot, and so it becomes part of the shop’s capacity.</p>
+
+<p>The Amazon Builders’ Library describes how services drift into this state. A cache works, “dependencies reduce their fleet sizes accordingly, and the database is scaled down”, and then a cold or failed cache sends the full load to a database that can no longer take it. The Library calls such a service “addicted to its cache”.</p>
+
+<p>North got there by growing rather than by shrinking, but the danger is the same. The advice is to decide what happens without the cache, by shedding load or capping the requests sent to the database, and to “run load tests with caches disabled” to prove it.</p>
+
+<p>Then replay the same hour with the cache, and make the load as real as you can.</p>
 
 <ul>
-<li><strong>Cold starts.</strong> A replica that takes over with its copies intact avoids the empty-cache burst in the cold-start figure. Redis and Valkey can do that; with Memcached, a failed node’s share of the keys simply starts empty. Replication is asynchronous, though, so a replica can take over without the last few writes, a delete among them, and serve an old card until its lifetime ends. Redis and Valkey can also save their data to disk and load it again on restart, though a cache reloaded that way has missed every delete since it was saved. Choosing and running that setup is covered in <a href={hrefFor('operating-caches')}>Operating a cache</a>.</li>
-<li><strong>Local copies.</strong> If you expect to add a tracked local layer, Memcached is out.</li>
-<li><strong>Using the cores.</strong> Memcached spreads its work across threads on one large machine. Redis runs commands on one thread and grows by adding nodes, and Valkey 8 moved more of each node’s network work onto threads. A very busy cache of plain values on big machines is where Memcached’s model pays.</li>
-<li><strong>Values beyond plain bytes.</strong> Counters, sets and sorted lists kept in the cache need Redis or Valkey. North’s cards are plain bytes, so this decides nothing for north.</li>
-<li><strong>Licence and who runs it.</strong> Redis is no longer BSD-licensed from version 7.4, and Valkey continues the last BSD-licensed version; the table gives the detail. It matters if you or your provider host the store. Amazon ElastiCache, for example, offers Redis only in its BSD-licensed versions, alongside Valkey and Memcached.</li>
+<li><strong>The real mix of keys</strong>, from the log, so the popular head and the long tail are both there.</li>
+<li><strong>The real rate.</strong> The hit ratio depends on how often each key is asked for, so a test at a tenth of the traffic shows a lower hit ratio than service will.</li>
+<li><strong>The writes as well as the reads</strong>: price changes, reviews and products selling out, at their usual rate, so the deletes happen as they will in service.</li>
+<li><strong>A start from empty</strong>, run long enough to see the warm-up, the settled state and several lifetimes.</li>
 </ul>
 
-<p>North chooses Redis, which it already runs, with a replica ready to take over. Valkey would serve equally well, since it accepts the same commands and the same client code. Memcached would be a sound choice for a shop that kept only plain values on large machines and accepted that a lost node starts empty.</p>
+<p>Tests that skip these tell stories that aren’t true, some comforting and some alarming. Asking for the same card over and over reports 100% hits. Picking products at random, at a tenth of peak, reports 42%. The real mix at a tenth of peak reports 72%. Only the real log at the real rate, with its changes, shows north’s 91%, and its first ten seconds from empty show 80%.</p>
 
-<h2 id="baseline">Testing against an uncached baseline before rollout</h2>
+<BenefitsFigure kind="loadtest" number={12} />
 
-<p>Everything so far comes from a trace, a log and arithmetic. Before the cache carries real customers, north checks the design against real behaviour under realistic load, and the comparison that matters is with the service as it is now, without the cache.</p>
+<p>The design passes if four things hold. The cached card’s p99 is no worse than the baseline’s. The database’s builds a second stay within what it can carry, warm-up included. The settled hit ratio and the builds spared match the replay within a few points. And with the cache switched off at peak, the database stays under its limit, even if some customers wait longer or see a simpler page.</p>
 
-<p>So measure that first. Replay the peak hour against the service with no cache. Record the card’s p50 and p99 and the page’s p99. Record the database’s builds per second and how busy it is, and the calls to the delivery service. That is the <strong>baseline</strong>. Every claim the cache makes is a claim about how much better than this it does.</p>
+<p>North passes the first three. The fourth can’t hold on its own. With the cache off, peak asks for twice what the database can run, and even a cache that merely restarts empty sends about 1,400 builds a second through its first quarter-second.</p>
 
-<p>For north, the baseline gives a warning before the cache is even built. North’s database was sized when the shop was smaller, and its traffic has since outgrown it. At peak, uncached, the shop now asks for 2,450 card builds a second, and its database can run about 1,200.</p>
-
-<p>So the uncached service cannot carry today’s peak at all: builds queue, card times climb, and the replay finds the limit at about half of peak. The cache will not only make north faster. It will carry load the database cannot, and so it becomes part of the shop’s capacity.</p>
-
-<p>The Amazon Builders’ Library describes how this creeps up. A cache works, “dependencies reduce their fleet sizes accordingly, and the database is scaled down”. Then a cold or failed cache sends the full load to a database that can no longer take it. It calls a service in that state “addicted to its cache”.</p>
-
-<p>North arrives there by another road, by growing rather than by scaling down, but the state is the same, and so is the danger. The Library’s advice is to decide what happens without the cache, by shedding load or capping the requests sent to the database, and to “run load tests with caches disabled” to prove it. So north’s decision records that dependence, and the test below checks the answer to it.</p>
-
-<p>Then replay the same hour with the cache, and make the load as realistic as you can.</p>
-
-<ul>
-<li><strong>The real mix of keys</strong>, taken from the log, so that the popular head and the long tail are both there.</li>
-<li><strong>The real rate</strong>, at peak. The hit ratio depends on how often each key is asked for, so a test at a tenth of the traffic shows a lower hit ratio than the real one.</li>
-<li><strong>The writes as well as the reads</strong>: price changes, new reviews and products selling out, at their usual rate, so the deletes happen as they will in service.</li>
-<li><strong>A start from empty</strong>, run long enough to see the warm-up, the settled state and several lifetimes, so the test includes a cold start and the expiries that follow it.</li>
-</ul>
-
-<p>Load tests that skip these tell stories that are not true, some comforting and some alarming. A test that asks for the same card over and over reports 100% hits. One that picks products at random, at a tenth of peak traffic, reports 42%. The real mix at a tenth of peak reports 72%. Only a replay of the real log at the real rate, with its changes, shows north’s 91%, and its first ten seconds from empty show 80%. All five come from north’s model.</p>
-
-<BenefitsFigure kind="loadtest" number={11} />
-
-<p>The design passes if four things hold. The cached card’s p99 is no worse than the baseline’s. The database’s builds per second stay within what it can carry, warm-up included. The settled hit ratio and the builds spared match the replay within a few points. And with the cache switched off at peak, the database stays under its limit, even if some customers wait longer or see a simpler page.</p>
-
-<p>In north’s model the first three hold. The fourth cannot hold by itself: with the cache off, peak asks for 2,450 builds a second, twice what the database can run. Even a cache that merely restarts empty sends builds at about 1,400 a second through its first quarter-second, in a model where every fill is instant, and real fills make that worse.</p>
-
-<p>So north needs a <strong>fill limit</strong>: a cap on the card builds a second that the whole shop sends to the database, with any request over it given a reduced card instead of a build. <a href={hrefFor('cache-misses')}>Handling cache misses</a> sets it at 1,000 builds a second and shows how it works. North needs it before rollout, not after. Running the same test with the cache switched off, as a standing check that the service survives without it, belongs to <a href={hrefFor('operating-caches')}>Operating a cache</a>.</p>
+<p>So north needs a <strong>fill limit</strong> before rollout. It caps the card builds a second that the whole shop sends to the database, and any request over the cap gets a reduced card, just the name and price, instead of a build. Handling cache misses sets that limit at 1,000 builds a second. Running the cache-off test again as a standing check is part of <a href={hrefFor('operating-caches')}>Operating a cache</a>.</p>
 
 <h2 id="decision">North’s decision, and what would overturn it</h2>
 
-<p>A good caching decision is short enough to write down, and it says what evidence would change it. If nobody wrote down why the cache exists, nobody will notice when the reason has gone. Here is north’s.</p>
+<p>A good caching decision is short enough to write down, and it says what evidence would change it. If nobody writes down why a cache exists, nobody notices when the reason has gone. Here is north’s.</p>
 
 <pre class="cache-code"><code>{decision}</code></pre>
 
-<p>Each line points back to evidence in this article. The hit ratio comes from the log, the lifetime and the changes. What a hit spares, and whose work it is, comes from the trace. The “Depends on” line records what the cache has become at peak: part of the database’s capacity. The delivery promise and the local layer are the next steps that the trace and the placement counts already suggested. And the last line is the overview’s rule: where only the current value will do, as at checkout, read the source.</p>
-
-<p>The decision leaves several questions to the articles that follow. <a href={hrefFor('cache-keys')}>Cache keys</a> decides what goes into the card’s key, and with it how many variants share each product’s traffic. <a href={hrefFor('freshness')}>Freshness and invalidation</a> decides how far behind each part of the card may be, how the delete hears about reviews and availability as well as prices, and what happens to every card at the dispatch cut-off. <a href={hrefFor('cache-misses')}>Handling cache misses</a> decides how to refill an empty cache without overloading the database, and <a href={hrefFor('cache-memory')}>Cache memory and eviction</a> decides what happens when the copies no longer fit.</p>
+<p>Every line rests on something the trace, the log or the test showed, and every “revisit” names something someone can check. The last line is the one to keep closest. A cache is a promise to show something slightly old, and some answers, like the price a customer pays at checkout, are never given that promise.</p>
 
 <section class="essay-sources" aria-labelledby="sources">
 <h2 id="sources">Sources and further reading</h2>
-<p id="numbers"><strong>About the numbers.</strong> North and its products are invented, and this collection shares them. North’s trace and its spans, the build-time distribution (20 ms on average, about 56 ms at the 99th percentile), the 10,000-product catalogue, its peak traffic and its Zipf-shaped popularity, the rates at which cards change (a sale for one card request in a hundred, a review for one sale in 500, two price changes a second across the shop, and about three products a minute selling out or coming back), the database’s capacity of about 1,200 card builds a second, and the menu and search candidates are all chosen at a realistic scale. North’s Zipf exponent of 1 is steeper than the published web traces cited below. The hit ratios, copy counts, build rates, percentiles and cold-start curves are calculated from that workload, partly by replaying a simulated log with a fixed random seed. They are calculations, not measurements of a running service. Where changes arrive at random, δ a second, the model gives a copy with a 30-second lifetime an average life of (1 − e<sup>−30δ</sup>) ÷ δ seconds, which is where the rough rule in the article comes from. The model, and a script that prints every number taken from it, are kept with this article’s working files.</p>
+<p id="numbers"><strong>About the numbers.</strong> North and its products are invented, and the other articles on application caching share them. North’s trace and its spans, the build-time distribution (20 ms on average, about 56 ms at the 99th percentile, a log-normal), the 10,000-product catalogue, its peak traffic and its Zipf-shaped popularity, the rates at which cards change (a sale for one card request in a hundred, a review for one sale in 500, two price changes a second across the shop, and about three products a minute selling out or coming back), the database’s capacity of about 1,200 card builds a second, and the menu and search candidates are all chosen at a realistic scale. North’s Zipf exponent of 1 is steeper than the published web traces cited below, and its catalogue was chosen to land near a round 90% hit ratio, so the model shows how such a number arises rather than confirming it. The hit ratios, copy counts, build rates, percentiles, cold-start curves and load-test results are calculated from that workload, partly by replaying a simulated log with a fixed random seed. They are calculations, not measurements of a running service. Where changes arrive at random, δ a second, a copy with a 30-second lifetime lives (1 − e<sup>−30δ</sup>) ÷ δ seconds on average, which is where the rough rule for changing keys comes from. The 12.5 ms for a build with the delivery call run in parallel is the 10.5 ms call plus the 2 ms of assembly. The bowl’s twelve requests in Figure 9 are drawn by hand at the bowl’s rate, to show the mechanism; the 66% beside it comes from the model. The model, and a script that prints every number taken from it, are kept with this article’s working files.</p>
 <p>Observed on 1 December 2026 on a shared four-core virtual machine, with Redis 7.0.15 and redis-py 8.2.0 on the same host: over 20,000 calls on one connection, the Python client saw the 843-byte card’s <code>GET</code> take a median of 59 microseconds and a 99th percentile of 106 microseconds, while Redis’s <code>INFO commandstats</code> reported 0.55 microseconds per call; decoding the card took 3 microseconds. On the same instance, <code>tracking-table-max-keys</code> was 1,000,000, and redis-py refused to start its client-side cache against Redis 7.0. One machine’s loopback shows an order of magnitude, not a production network’s latency.</p>
 <ul>
 <li>OpenTelemetry, <a href="https://opentelemetry.io/docs/concepts/signals/traces/">Traces</a>: traces, spans and their attributes.</li>
