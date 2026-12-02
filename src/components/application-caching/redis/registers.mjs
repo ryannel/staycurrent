@@ -9,13 +9,17 @@ const outcome = (now, at, W, H, lines, small) => now >= at ? text(W / 2, H - 18,
 
 // ---- The time budget ---------------------------------------------------------------
 const SLOT = '--c3';
-const PARTS = { lookup: [REQ, 'lookup'], reserve: [REQ, 'reserve'], slot: [SLOT, 'slot'], db: [DB, 'database'], save: [REQ, 'save'], wait: [STALE, 'no reply'] };
-const LEGEND = [[REQ, 'cache call', 1], [STALE, 'no reply', 0.45], [SLOT, 'fill slot', 1], [DB, 'database read', 1]];
+const PARTS = { lookup: [REQ, 'lookup'], reserve: [REQ, 'reserve'], slot: [SLOT, 'slot'], db: [DB, 'database'], cut: [STALE, 'cut off'], save: [REQ, 'save'], release: [REQ, 'release'], wait: [STALE, 'no reply'] };
+const LEGEND = [[REQ, 'cache call', 1], [STALE, 'no reply', 0.45], [SLOT, 'fill slot', 1], [DB, 'database read', 1]];   // 'cut off' shares the no-reply colour
+// The slowest one cache call can be: 2 ms for a pooled connection, 10 ms to connect
+// afresh and 10 ms for the reply. No step starts unless its worst case fits in what is
+// left, so in the last row the slot wait and the database read shrink to fit.
 const ROWS = [
   { name: 'Hit', total: '0.4 ms', parts: [['lookup', 0.4]] },
   { name: 'Usual miss', total: '21.2 ms', parts: [['lookup', 0.4], ['reserve', 0.4], ['db', 20], ['save', 0.4]] },
   { name: 'Cache stalled', total: '30 ms', parts: [['wait', 10], ['db', 20]] },
-  { name: 'Every limit reached', total: '96 ms', parts: [['lookup', 12], ['reserve', 12], ['slot', 10], ['db', 50], ['save', 12]] },
+  { name: 'Database stalled', phone: 'Database stalled', total: '78 ms', parts: [['lookup', 0.4], ['reserve', 0.4], ['slot', 40], ['cut', 37], ['release', 0.4]] },
+  { name: 'Every limit reached', total: '100 ms', parts: [['lookup', 22], ['reserve', 22], ['slot', 29], ['db', 5], ['save', 22]] },
 ];
 const BD = 11;
 function drawBudget(t, variant, small) {
@@ -50,7 +54,7 @@ function drawBudget(t, variant, small) {
     row.parts.forEach(([kind, ms]) => {
       const [colour, label] = PARTS[kind];
       const visible = Math.max(0, Math.min(ms, shown - at));
-      if (visible > 0) s += bar(u(at), Math.max(u(at) + 3, u(at + visible)), y, colour, 18, kind === 'wait' ? 0.45 : 1);
+      if (visible > 0) s += bar(u(at), Math.max(u(at) + 3, u(at + visible)), y, colour, 18, kind === 'wait' || kind === 'cut' ? 0.45 : 1);
       if (visible >= ms && ms >= 10 && u(ms) - u(0) > label.length * 7.5) s += text(u(at + ms / 2), y + (small ? 36 : 36), label, { size: small ? 14 : 15, colour: MUTED });
       at += ms;
     });
@@ -61,14 +65,14 @@ function drawBudget(t, variant, small) {
   });
   return svg(s + outcome(now, 9.6, W, H, ['Even with every wait at its limit, the card is ready inside 100 ms', 'Every path fits inside 100 ms'], small), small, W, H);
 }
-const budgetAlt = 'Four bars on a scale from 0 to 100 milliseconds, the card’s deadline. A hit takes one 0.4 ms lookup. A usual miss takes a lookup, a reservation, a 20 ms database read and a save: 21.2 ms. With the cache stalled, the lookup gives up at 10 ms and the database read brings the total to 30 ms. With every wait at its limit (12 ms for each cache call, 10 ms for a fill slot and 50 ms for the database), the total is 96 ms, inside the deadline.';
+const budgetAlt = 'Five bars on a scale from 0 to 100 milliseconds, the card’s deadline. A hit takes one 0.4 ms lookup. A usual miss takes a lookup, a reservation, a 20 ms database read and a save: 21.2 ms. With the cache stalled, the lookup gives up at 10 ms and the database read brings the total to 30 ms. With the database stalled behind another fill, the request waits 40 ms for the fill slot, its read is cut off after the 37 ms that are left once room for one cache call is kept back, and it releases its token: about 78 ms, then the fallback. With every cache call at its slowest, 22 ms each, the slot wait shrinks to 29 ms and the read to 5 ms, and the save still ends at 100 ms.';
 export const budget = makeScene({
   title: 'Where the card’s 100 ms go',
   duration: BD * 1000,
   draw: drawBudget,
   alt: budgetAlt,
   textAlternative: budgetAlt,
-  caption: 'The card has 100 ms. Each path through the read path, drawn to scale. The last bar is the slowest the code allows: every wait runs to its limit, and the card is still on time.',
+  caption: 'The card has 100 ms. Each path through the read path, drawn to scale. No step starts unless its worst case fits in what is left, so in the last bar, with every cache call at its slowest, the later steps shrink and the card is still on time.',
 });
 
 // ---- What a lookup can return ------------------------------------------------------
@@ -121,12 +125,12 @@ export const answers = makeScene({
 });
 
 // ---- A stalled cache, with and without a cool-off ----------------------------------
-const MEASURED = [11.0, 11.1, 10.9, 11.0, 11.1, 0.6, 0.4, 0.8];   // lab run, ms per request
+const MEASURED = [11.2, 11.2, 11.3, 11.3, 11.0, 0.7, 0.6, 0.6];   // lab run of 2 December, ms per request
 const CO = 11;
 function drawCooloff(t, variant, small) {
   const now = t * CO;
   const cool = variant === 'cool';
-  const times = cool ? MEASURED : MEASURED.map((m, i) => (i < 5 ? m : 11.0));
+  const times = cool ? MEASURED : MEASURED.map((m, i) => (i < 5 ? m : 11.2));
   const W = small ? 440 : 760;
   const X0 = small ? 110 : 200, X1 = small ? 416 : 720;
   const gap = small ? 46 : 40, top = 64;
@@ -159,7 +163,7 @@ function drawCooloff(t, variant, small) {
 }
 const coolAlts = {
   plain: 'Redis has stopped answering. Eight requests for the mug in a row each wait about 10 milliseconds for the cache, then read the database, taking about 11 milliseconds each.',
-  cool: 'Redis has stopped answering. Measured in the lab: the first five requests each waited about 10 milliseconds and took 10.9 to 11.1 milliseconds. After five failures in a row the code skipped the cache for a second, so requests six to eight went straight to the database and took 0.4 to 0.8 milliseconds.',
+  cool: 'Redis has stopped answering. Measured in the lab: the first five requests each waited about 10 milliseconds and took 11.0 to 11.3 milliseconds. After five failures in a row the code skipped the cache for a second, so requests six to eight went straight to the database and took 0.6 to 0.7 milliseconds.',
 };
 export const cooloff = makeScene({
   title: 'Eight requests while Redis is stalled',

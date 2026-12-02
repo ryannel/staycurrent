@@ -191,50 +191,70 @@ export const lookalikes = makeScene({
 });
 
 // ---- How long a placeholder lives ---------------------------------------------------
+// Milliseconds after Server A reserves. The token lives 200 ms; a fill's database read is
+// cut off at 50 ms; requests arrive every 4 ms (250 a second).
 const life = {
   slow: {
     lanes: [{ id: 'db', name: 'Database' }, { id: 'cache', name: 'Cache' }, { id: 'a', name: 'Server A' }, { id: 'b', name: 'Server B' }],
     items: [
-      { kind: 'chip', lane: 'db', at: 0.02, label: 'read 1', colour: '--db', anchor: 'start' },
-      { kind: 'chip', lane: 'db', at: 2.05, label: 'read 2', colour: '--db', anchor: 'start' },
-      { kind: 'bar', lane: 'cache', from: 0, to: 2.0, colour: A, ghost: true, label: 'filling A, 2 s' },
-      { kind: 'bar', lane: 'cache', from: 2.1, to: 3, colour: GOOD, label: '£20', open: true },
-      { kind: 'bar', lane: 'a', from: 0, to: 2.5, colour: A, opacity: 0.3 },
-      { kind: 'chip', lane: 'a', at: 0.02, label: 'reserves, reads', phone: 'reserves', colour: A, anchor: 'start' },
-      { kind: 'chip', lane: 'a', at: 1.2, label: 'slow', colour: '--muted' },
-      { kind: 'chip', lane: 'a', at: 2.5, label: 'refused', colour: OLD },
-      { kind: 'chip', lane: 'b', at: 2.05, label: 'reserves, saves', phone: 'saves', colour: B, anchor: 'start' },
+      { kind: 'chip', lane: 'db', at: 2, label: 'read 1', colour: '--db', anchor: 'start' },
+      { kind: 'chip', lane: 'db', at: 205, label: 'read 2', colour: '--db', anchor: 'start' },
+      { kind: 'bar', lane: 'cache', from: 0, to: 200, colour: A, ghost: true, label: 'filling A, 200 ms' },
+      { kind: 'bar', lane: 'cache', from: 226, to: 300, colour: GOOD, label: '£20', open: true },
+      { kind: 'bar', lane: 'a', from: 0, to: 250, colour: A, opacity: 0.3 },
+      { kind: 'chip', lane: 'a', at: 2, label: 'reserves, reads', phone: 'reserves', colour: A, anchor: 'start' },
+      { kind: 'chip', lane: 'a', at: 120, label: 'paused', colour: '--muted' },
+      { kind: 'chip', lane: 'a', at: 250, label: 'refused', colour: OLD },
+      { kind: 'chip', lane: 'b', at: 205, label: 'reserves, saves', phone: 'saves', colour: B, anchor: 'end', dx: -3 },
     ],
     outcome: ['Two database reads for one card: A’s work is thrown away', 'Two reads, one card'],
-    alt: 'Server A reserves the mug’s key for 2 seconds and reads the database, but its fill is slow. The placeholder expires at 2 seconds. Server B then reserves, reads the database again and saves the card. At 2.5 seconds A’s save is refused. The cache holds a correct card, but the database did the work twice.',
+    alt: 'Server A reserves the mug’s key for 200 milliseconds and reads the database, then pauses for 250 milliseconds. The placeholder expires at 200 milliseconds. Server B then reserves, reads the database again and saves the card. At 250 milliseconds A’s save is refused. The cache holds a correct card, but the database did the work twice.',
   },
   crash: {
     lanes: [{ id: 'db', name: 'Database' }, { id: 'cache', name: 'Cache' }, { id: 'a', name: 'Server A' }, { id: 'others', name: 'Other requests' }],
     items: [
-      { kind: 'bar', lane: 'db', from: 0.01, to: 2.0, colour: '--db', opacity: 0.45, label: 'about 500 reads', dx: 60, phoneDx: 40 },
-      { kind: 'bar', lane: 'cache', from: 0, to: 2.0, colour: A, ghost: true, label: 'filling A, 2 s' },
-      { kind: 'bar', lane: 'cache', from: 2.05, to: 3, colour: GOOD, label: '£20', open: true },
-      { kind: 'chip', lane: 'a', at: 0.02, label: 'reserves', colour: A, anchor: 'start' },
-      { kind: 'chip', lane: 'a', at: 1.1, label: 'crashes', colour: OLD },
-      { kind: 'bar', lane: 'others', from: 0.01, to: 2.0, colour: B, opacity: 0.3 },
-      { kind: 'chip', lane: 'others', at: 1.0, label: 'miss, read, no save', phone: 'miss, no save', colour: B },
-      { kind: 'chip', lane: 'others', at: 2.03, label: 'reserves, saves', phone: 'saves', colour: B, anchor: 'start' },
+      { kind: 'bar', lane: 'db', from: 1, to: 200, colour: '--db', opacity: 0.45, label: 'about 50 reads', dx: 60, phoneDx: 40 },
+      { kind: 'bar', lane: 'cache', from: 0, to: 200, colour: A, ghost: true, label: 'filling A, 200 ms' },
+      { kind: 'bar', lane: 'cache', from: 222, to: 300, colour: GOOD, label: '£20', open: true },
+      { kind: 'chip', lane: 'a', at: 2, label: 'reserves', colour: A, anchor: 'start' },
+      { kind: 'chip', lane: 'a', at: 130, label: 'crashes', colour: OLD },
+      { kind: 'bar', lane: 'others', from: 1, to: 200, colour: B, opacity: 0.3 },
+      { kind: 'chip', lane: 'others', at: 100, label: 'miss, read, no save', phone: 'miss, no save', colour: B },
+      { kind: 'chip', lane: 'others', at: 202, label: 'reserves, saves', phone: 'saves', colour: B, anchor: 'start' },
     ],
-    outcome: ['A crashed holder: two seconds of misses, about 500 database reads', 'Crashed holder: about 500 reads'],
-    alt: 'Server A reserves the mug’s key and crashes. Its placeholder stays for 2 seconds, and every request in that time, about 500 at 250 a second, misses, reads the database and cannot save. When the placeholder expires, the next request reserves and saves the card.',
+    outcome: ['A crashed holder: 200 ms of misses, about 50 database reads', 'Crashed holder: about 50 reads'],
+    alt: 'Server A reserves the mug’s key and crashes. Its placeholder stays for 200 milliseconds, and every request in that time, about 50 at 250 a second, misses, reads the database and cannot save. When the placeholder expires, the next request reserves and saves the card.',
+  },
+  release: {
+    lanes: [{ id: 'db', name: 'Database' }, { id: 'cache', name: 'Cache' }, { id: 'a', name: 'Server A' }, { id: 'b', name: 'Server B' }],
+    items: [
+      { kind: 'chip', lane: 'db', at: 2, label: 'read 1 fails', phone: 'fails', colour: OLD, anchor: 'start' },
+      { kind: 'chip', lane: 'db', at: 56, label: 'read 2', colour: '--db', anchor: 'start' },
+      { kind: 'bar', lane: 'cache', from: 0, to: 52, colour: A, ghost: true, label: 'filling A' },
+      { kind: 'bar', lane: 'cache', from: 56, to: 76, colour: B, ghost: true, label: 'filling B', phone: 'B' },
+      { kind: 'bar', lane: 'cache', from: 77, to: 112, colour: GOOD },
+      { kind: 'bar', lane: 'cache', from: 112, to: 160, colour: GOOD, label: '£20', open: true },
+      { kind: 'bar', lane: 'a', from: 0, to: 52, colour: A, opacity: 0.3 },
+      { kind: 'chip', lane: 'a', at: 2, label: 'reserves, reads', phone: 'reserves', colour: A, anchor: 'start' },
+      { kind: 'chip', lane: 'a', at: 52, label: 'releases', colour: A, anchor: 'start', dx: 3 },
+      { kind: 'chip', lane: 'b', at: 56, label: 'reserves at once, saves', phone: 'saves', colour: B, anchor: 'start' },
+    ],
+    span: [0, 160], ticks: [0, 50, 100, 150],
+    outcome: ['A failed fill gives its claim back: the next request fills at once', 'Released: filled at once'],
+    alt: 'Server A reserves the mug’s key and reads the database, but the read fails at its 50 millisecond limit. A deletes its own placeholder straight away. Server B, the next request, finds the key empty, reserves, reads the database and saves the card at about 76 milliseconds, instead of waiting out A’s 200 millisecond placeholder.',
   },
 };
-const lifeDraws = Object.fromEntries(Object.entries(life).map(([v, s]) => [v, laneDraw({ span: [0, 3], ticks: [0, 1, 2, 3], tick: x => `${x} s`, outcome: s.outcome, lanes: s.lanes, items: s.items })]));
+const lifeDraws = Object.fromEntries(Object.entries(life).map(([v, s]) => [v, laneDraw({ span: s.span ?? [0, 300], ticks: s.ticks ?? [0, 100, 200, 300], tick: ms, outcome: s.outcome, lanes: s.lanes, items: s.items })]));
 export const lifetime = makeScene({
   title: 'How long a placeholder lives',
   duration: 10000,
   defaultVariant: 'slow',
-  actions: [{ value: 'slow', label: 'A slow fill' }, { value: 'crash', label: 'A crashed server' }],
+  actions: [{ value: 'slow', label: 'A slow fill' }, { value: 'crash', label: 'A crashed server' }, { value: 'release', label: 'A failed fill' }],
   draw: (t, v, small) => (lifeDraws[v] ?? lifeDraws.slow)(t, small),
   alt: life.slow.alt,
   altFor: v => (life[v] ?? life.slow).alt,
-  textAlternative: `A slow fill: ${life.slow.alt} A crashed server: ${life.crash.alt}`,
-  caption: 'The placeholder’s lifetime never makes a wrong save possible; it decides how much work is wasted. Too short, and slow fills lose their claim. Too long, and a crashed server stops anyone saving the card.',
+  textAlternative: `A slow fill: ${life.slow.alt} A crashed server: ${life.crash.alt} A failed fill: ${life.release.alt}`,
+  caption: 'The placeholder’s lifetime never makes a wrong save possible; it decides how much work is wasted. Too short, and slow fills lose their claim. Too long, and a crashed server stops anyone saving the card. A fill that fails gives its claim back at once.',
 });
 
 // ---- Comparing source revisions ------------------------------------------------------

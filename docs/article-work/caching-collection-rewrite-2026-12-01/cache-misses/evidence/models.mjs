@@ -52,7 +52,7 @@ for (const [name, opts] of Object.entries(variants)) {
 }
 
 console.log('\n== Sensitivity: the lease alone, with other fill time limits and database sizes');
-for (const [timeoutMs, capacity] of [[100, 24], [150, 24], [250, 24], [100, 30], [100, 40]]) {
+for (const [timeoutMs, capacity] of [[50, 24], [75, 24], [100, 24], [50, 30], [50, 36]]) {
   const { rows } = emptyCache({ timeoutMs, capacity, seconds: 20, show: 0, bucket: 250 });
   const s = rows.filter(r => r.t >= 10);
   console.log(`fill time limit ${timeoutMs} ms, capacity ${capacity} at once: hit ratio 10-20 s ${pct(s.reduce((a, r) => a + r.hit, 0) / s.length)}`);

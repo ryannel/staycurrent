@@ -6,6 +6,10 @@ Every protection in "Versioned cache fills" is run twice: once without it, where
 the old card must get in, and once with it, where it must not. The source
 database is a Python dictionary the script changes step by step; the Redis
 servers, replication, snapshots, eviction and cluster checks are real.
+
+The fill token is the collection's one design: the card's own key holds
+"filling:<token>:<run_id>" for at most 200 ms, and a fill that fails releases it.
+RESERVE, PUBLISH_ON_RUN and RELEASE are the article's scripts, byte for byte.
 """
 import argparse
 from contextlib import AbstractContextManager, contextmanager
@@ -25,21 +29,24 @@ import tempfile
 import time
 
 
-KEY = 'product:v1:north:P7:en-GB:GBP'
-REV = 'rev:product:v1:north:P7:en-GB:GBP'
-LEASE = 'lease:product:v1:north:P7:en-GB:GBP'
-PRODUCT = {'id': 'P7', 'name': 'Blue mug', 'price_pence': 2000,
+KEY = 'card:north:mug'
+REV = 'rev:north:mug'
+LEASE = 'lock:card:north:mug'
+FILLING_MS = 200          # the token's lifetime, as in the article
+PRODUCT = {'id': 'mug', 'name': 'Blue mug', 'price_pence': 2000,
            'currency': 'GBP', 'revision': 1}
 
 
 # The scripts, as printed in the article.
 
-# Fill token design.
-PUBLISH = """if redis.call('GET', KEYS[1]) ~= 'loading:' .. ARGV[1] then
-  return 0                                    -- deleted, expired or replaced
+# Fill token design: the simple publish, without the run_id.
+PUBLISH = """
+if redis.call('GET', KEYS[1]) ~= 'filling:' .. ARGV[1] then
+  return 0                                  -- not our placeholder any more
 end
-redis.call('SET', KEYS[1], 'ready:' .. ARGV[2], 'PX', ARGV[3])
-return 1"""
+redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
+return 1
+"""
 
 # The node's identity for this start: new on every restart, different on a
 # promoted replica, unchanged by FLUSHALL.
@@ -49,14 +56,33 @@ end
 """
 
 # Fill token design, hardened against restored state: the reservation records
-# the node it was made on, and the publish requires the same node.
-RESERVE_ON_NODE = RUN_ID + """local record = 'loading:' .. ARGV[1] .. '@' .. run_id()
-return redis.call('SET', KEYS[1], record, 'NX', 'PX', ARGV[2])"""
-PUBLISH_ON_NODE = RUN_ID + """if redis.call('GET', KEYS[1]) ~= 'loading:' .. ARGV[1] .. '@' .. run_id() then
-  return 0                          -- deleted, expired, replaced or restored
+# the node it was made on, and the publish and the release require the same node.
+RESERVE = """
+local run = string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
+local placeholder = 'filling:' .. ARGV[1] .. ':' .. run
+if redis.call('SET', KEYS[1], placeholder, 'NX', 'PX', ARGV[2]) then
+  return 1
 end
-redis.call('SET', KEYS[1], 'ready:' .. ARGV[2], 'PX', ARGV[3])
-return 1"""
+return 0
+"""
+
+PUBLISH_ON_RUN = """
+local run = string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
+if redis.call('GET', KEYS[1]) ~= 'filling:' .. ARGV[1] .. ':' .. run then
+  return 0              -- deleted, expired, evicted, replaced or restored
+end
+redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
+return 1
+"""
+
+RELEASE = """
+local run = string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
+if redis.call('GET', KEYS[1]) ~= 'filling:' .. ARGV[1] .. ':' .. run then
+  return 0              -- not ours any more: leave it alone
+end
+redis.call('DEL', KEYS[1])
+return 1
+"""
 
 # Remembered maximum design.
 INVALIDATE = """local heard = tonumber(redis.call('GET', KEYS[2]))
@@ -97,7 +123,7 @@ if tonumber(ARGV[1]) < heard then return 0 end
 redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
 return 1"""
 PUBLISH_IF_LEASE = """if redis.call('GET', KEYS[2]) ~= ARGV[1] then return 0 end
-redis.call('SET', KEYS[1], 'ready:' .. ARGV[2], 'PX', ARGV[3])
+redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
 return 1"""
 
 
@@ -289,7 +315,7 @@ def encoded(product):
 
 
 def card(product):
-    return 'ready:' + encoded(product)
+    return encoded(product)
 
 
 def committed(source):
@@ -301,9 +327,9 @@ def state(redis, key=KEY):
     raw = redis.command('GET', key)
     if raw is None:
         return {'state': 'absent'}
-    if raw.startswith('loading:'):
-        return {'state': 'loading', 'record': raw}
-    return {'state': 'ready', 'revision': json.loads(raw[6:])['revision'],
+    if raw.startswith('filling:'):
+        return {'state': 'filling', 'record': raw}
+    return {'state': 'card', 'revision': json.loads(raw)['revision'],
             'pttl': redis.command('PTTL', key)}
 
 
@@ -312,8 +338,8 @@ def cached_revision(redis, key=KEY):
     return found.get('revision')
 
 
-def reserve(redis, token, lifetime=5000):
-    return redis.command('SET', KEY, 'loading:' + token, 'NX', 'PX', lifetime) == 'OK'
+def reserve(redis, token, lifetime=FILLING_MS):
+    return redis.command('SET', KEY, 'filling:' + token, 'NX', 'PX', lifetime) == 'OK'
 
 
 def publish(redis, token, product, key=KEY):
@@ -387,7 +413,7 @@ def token_cases(redis):
     source = reset()
     assert reserve(redis, 'A')
     old = deepcopy(source)
-    assert redis.command('GET', KEY) == 'loading:A'   # WRONG: the check...
+    assert redis.command('GET', KEY) == 'filling:A'   # WRONG: the check...
     committed(source)
     assert redis.command('DEL', KEY) == 1
     assert reserve(redis, 'B')
@@ -451,7 +477,7 @@ def token_cases(redis):
     assert (deleted_with, executed_with) == (1, None) and state(redis)['state'] == 'absent'
     results.append({'case': 'placeholder-in-the-key',
                     'without': 'WATCH absent key: DEL replied 0, EXEC ran; revision 1 cached',
-                    'with': 'WATCH a loading record: DEL replied 1, EXEC replied nil'})
+                    'with': 'WATCH a placeholder: DEL replied 1, EXEC replied nil'})
 
     # The token lives in the record the invalidation deletes. Without: a lease key.
     source = reset()
@@ -466,10 +492,25 @@ def token_cases(redis):
                     'without': 'separate lease: DEL replied 0, lease check passed; revision 1 cached',
                     'with': 'see old-fill-last: publish replied 0'})
 
+    # A fill that fails gives its claim back. Without: the claim blocks the key for
+    # its whole lifetime, so the next miss cannot reserve.
+    reset()
+    assert redis.eval(RESERVE, [KEY], 'A', FILLING_MS) == 1
+    blocked = redis.eval(RESERVE, [KEY], 'B', FILLING_MS)       # A's read failed; no release
+    redis.command('DEL', KEY)
+    assert redis.eval(RESERVE, [KEY], 'A', FILLING_MS) == 1
+    released = redis.eval(RELEASE, [KEY], 'A')                  # A's read failed: release
+    taken = redis.eval(RESERVE, [KEY], 'B', FILLING_MS)
+    late = redis.eval(RELEASE, [KEY], 'A')                      # a late release leaves B's claim
+    assert (blocked, released, taken, late) == (0, 1, 1, 0) and state(redis)['state'] == 'filling'
+    results.append({'case': 'release-after-a-failed-fill',
+                    'without': 'no release: the next reserve replied 0 for the token\'s lifetime',
+                    'with': 'release replied 1; the next reserve replied 1; A\'s late release replied 0'})
+
     # SET ... IFEQ is not available on older servers.
     reset()
     try:
-        redis.command('SET', KEY, 'ready:x', 'IFEQ', 'loading:A', 'PX', 30000)
+        redis.command('SET', KEY, '{}', 'IFEQ', 'filling:A', 'PX', 30000)
         ifeq = 'accepted'
     except RedisError as error:
         ifeq = str(error)
@@ -724,7 +765,7 @@ def restart_cases(binary):
                 if script == 'plain':
                     assert reserve(redis, 'A', lifetime)
                 else:
-                    assert redis.eval(RESERVE_ON_NODE, [KEY], 'A', lifetime) == 'OK'
+                    assert redis.eval(RESERVE, [KEY], 'A', lifetime) == 1
                 assert redis.command('SAVE') == 'OK'
                 assert redis.command('DEL', KEY) == 1     # the revoking delete, after the snapshot
                 before.stop()
@@ -736,7 +777,7 @@ def restart_cases(binary):
                 if script == 'plain':
                     replied = publish(redis, 'A', PRODUCT)
                 else:
-                    replied = redis.eval(PUBLISH_ON_NODE, [KEY], 'A', encoded(PRODUCT), 30000)
+                    replied = redis.eval(PUBLISH_ON_RUN, [KEY], 'A', encoded(PRODUCT), 30000)
                 found[(lifetime, script)] = {'restored_record': back, 'publish': replied,
                                              'cached': cached_revision(redis)}
     assert found[(60000, 'plain')]['publish'] == 1 and found[(60000, 'plain')]['cached'] == 1
@@ -781,7 +822,7 @@ def failover_cases(binary):
             if script == 'plain':
                 assert reserve(p, 'A', 30000)
             else:
-                assert p.eval(RESERVE_ON_NODE, [KEY], 'A', 30000) == 'OK'
+                assert p.eval(RESERVE, [KEY], 'A', 30000) == 1
             acknowledged = p.command('WAIT', 1, 1000)
             replica_run_ids = promote(primary, replica)
             assert p.command('DEL', KEY) == 1          # reaches only the old primary
@@ -789,7 +830,7 @@ def failover_cases(binary):
             if script == 'plain':
                 replied = publish(r, 'A', PRODUCT)
             else:
-                replied = r.eval(PUBLISH_ON_NODE, [KEY], 'A', encoded(PRODUCT), 30000)
+                replied = r.eval(PUBLISH_ON_RUN, [KEY], 'A', encoded(PRODUCT), 30000)
             outcomes[script] = {'wait_before': acknowledged, 'wait_after': lost,
                                 'publish': replied, 'cached': cached_revision(r),
                                 'primary_run_id': primary.run_id,
@@ -888,12 +929,12 @@ def cluster_case(binary):
                 apart = 'ran'
             except RedisError as error:
                 apart = str(error).split(' ')[0]
-            tagged = ['product:v1:{north:P7}:en-GB:GBP', 'rev:product:v1:{north:P7}:en-GB:GBP']
+            tagged = ['card:{north:mug}', 'rev:{north:mug}']
             redis.eval(INVALIDATE, tagged, 2)
             together = redis.command('GET', tagged[1])
     assert apart == 'CROSSSLOT' and together == '2'
     return {'case': 'one-slot', 'without': 'keys in different slots: CROSSSLOT',
-            'with': 'hash tag {north:P7}: the script ran; number 2'}
+            'with': 'hash tag {north:mug}: the script ran; number 2'}
 
 
 redis_path = None

@@ -5,12 +5,17 @@ fills them from PostgreSQL, and keeps working when either is slow or gone. Every
 the article shows is cut from this file, so the two cannot differ.
 
     redis==8.2.0, psycopg[binary]==3.3.9, psycopg-pool==3.3.3, Python 3.11 or later
+
+The fill token is the collection's one design, from Versioned cache fills: the card's own
+key holds "filling:<token>:<run_id>" for at most 200 ms while one request fills it.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import secrets
+import socket
 import threading
 import time
 from collections import Counter
@@ -22,20 +27,21 @@ from redis.backoff import NoBackoff
 from redis.retry import Retry
 
 # ---- Limits -----------------------------------------------------------------------
-# Every number below is in seconds. The card must be ready within CARD_DEADLINE, and
-# each limit is chosen so that the slowest path through the code still fits inside it.
+# Every number below is in seconds. The card must be ready within CARD_DEADLINE. No step
+# starts unless its worst case fits in the time left, so the slowest path still fits.
 CARD_DEADLINE = 0.100     # the whole card, from lookup to answer
 CACHE_REPLY = 0.010       # one cache command: the overview's 10 ms
 CACHE_CONNECT = 0.010     # opening a new connection to Redis
 POOL_WAIT = 0.002         # waiting for a free connection from the pool
-POOL_SIZE = 16            # connections each server may hold open to Redis
+CACHE_CALL_MAX = POOL_WAIT + CACHE_CONNECT + CACHE_REPLY   # the slowest one call can be
+POOL_SIZE = 16            # connections each server may hold: one per request thread
 FILL_SLOTS = 1            # database fills this server may run at once
 QUEUED = 2                # fills that may wait for a slot
-SLOT_WAIT = 0.010         # how long one may wait before giving up
-DB_LIMIT = 0.050          # one fill's database work (PostgreSQL statement_timeout)
-FILL_WAIT = 0.050         # waiting for another request's fill to arrive
+SLOT_WAIT = 0.040         # how long one may wait: the build ahead and most of the next
+DB_LIMIT = 0.050          # one fill's database read, cut off at this limit
+MIN_READ = 0.005          # a fill with less time than this left is not started
 POLL = 0.005              # how often a waiting request looks again
-TOKEN_LIFETIME = 2.0      # a placeholder vanishes if its fill never comes back
+TOKEN_LIFETIME = 0.200    # a placeholder vanishes if its holder dies: twice the deadline
 COOL_OFF = 1.0            # skip the cache this long after ERRORS_IN_A_ROW failures
 ERRORS_IN_A_ROW = 5
 
@@ -43,6 +49,7 @@ ERRORS_IN_A_ROW = 5
 CARD_MAX_AGE = 30         # no card older than 30 s, counted from its database read
 ABSENT_TTL = 10           # "no such product" is kept for 10 s
 CARD_FORMAT = 1           # the shape of the stored value; the v1 in the key
+FORMATS_IN_USE = (1,)     # every format a running release reads: (1, 2) during a deploy
 
 
 # ---- Keys (from Cache keys) -------------------------------------------------------
@@ -68,13 +75,15 @@ class CardContext:
                 raise ValueError(f"bad {name}: {getattr(self, name)!r}")
 
 
-def card_key(c: CardContext) -> str:
-    return ":".join(["card", f"v{CARD_FORMAT}", *astuple(c)])
+def card_key(c: CardContext, version: int = CARD_FORMAT) -> str:
+    return ":".join(["card", f"v{version}", *astuple(c)])
 
 
 def card_keys_for(shop: str, product: str) -> list[str]:
-    """Every card key one product has: one per locale, currency and audience."""
-    return [card_key(CardContext(shop, product, locale, currency, audience))
+    """Every card key one product has: one per format still read, locale, currency
+    and audience."""
+    return [card_key(CardContext(shop, product, locale, currency, audience), version)
+            for version in FORMATS_IN_USE
             for locale in sorted(ALLOWED["locale"])
             for currency in sorted(ALLOWED["currency"])
             for audience in sorted(ALLOWED["audience"])]
@@ -105,6 +114,7 @@ def make_redis(host: str, port: int) -> redis.Redis:
         socket_connect_timeout=CACHE_CONNECT,
         socket_timeout=CACHE_REPLY,           # wait this long for each reply
         retry=Retry(NoBackoff(), 0),          # no retries: the deadline has no room
+        protocol=2,                           # send nothing extra on connect
         socket_keepalive=True,
     )
     return redis.Redis(connection_pool=pool)
@@ -112,13 +122,13 @@ def make_redis(host: str, port: int) -> redis.Redis:
 
 # ---- The fill token (from Versioned cache fills) ----------------------------------
 # One key, two jobs. A miss reserves the card's own key with a placeholder,
-# "filling:<token>:<run_id>", before reading the database. Other requests that find
-# it know a fill is under way and wait for it (the lease of Handling cache misses).
-# The update's delete removes it along with any card, so a fill that read the old
-# price finds its placeholder gone and its save is refused. The run_id names the
-# Redis process: after a restart or a failover it differs, and a placeholder Redis
-# cannot vouch for is refused too. Unknown means refuse. These two scripts are the
-# ones Versioned cache fills builds, unchanged.
+# "filling:<token>:<run_id>", for at most 200 ms, before reading the database. Other
+# requests that find it wait for that fill (the lease of Handling cache misses). The
+# update's delete removes it along with any card, so a fill that read the old price
+# finds its placeholder gone and its save is refused. A holder whose fill fails or is
+# refused releases the placeholder at once. The run_id names the Redis process: after
+# a restart or a failover it differs, so a placeholder Redis cannot vouch for is
+# refused too. Unknown means refuse. These are Versioned cache fills' scripts, unchanged.
 RESERVE = """
 local run = string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
 local placeholder = 'filling:' .. ARGV[1] .. ':' .. run
@@ -137,11 +147,20 @@ redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
 return 1
 """
 
+RELEASE = """
+local run = string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
+if redis.call('GET', KEYS[1]) ~= 'filling:' .. ARGV[1] .. ':' .. run then
+  return 0              -- not ours any more: leave it alone
+end
+redis.call('DEL', KEYS[1])
+return 1
+"""
+
 
 # ---- Reading what came back -------------------------------------------------------
 @dataclass(frozen=True)
 class Entry:
-    kind: str              # "hit", "absent", "miss", "filling" or "unusable"
+    kind: str              # "hit", "absent", "miss", "filling", "unusable" or "failed"
     card: dict | None = None
 
 
@@ -155,7 +174,7 @@ def read_entry(raw: bytes | None, c: CardContext) -> Entry:
     except ValueError:
         return Entry("unusable")
     if not isinstance(value, dict) or value.get("format") != CARD_FORMAT:
-        return Entry("unusable")              # written by another release
+        return Entry("unusable")              # a format this code does not know
     if value.get("context") != list(astuple(c)):
         return Entry("unusable")              # two contexts built one key: count it
     if value.get("found") is False:
@@ -174,11 +193,10 @@ def stored(c: CardContext, answer: Found | Absent, observed_at: float) -> str:
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
-
-
 # ---- The database side ------------------------------------------------------------
 def make_db(dsn: str):
-    """One pool of database connections per server, opened at start-up."""
+    """One pool of database connections per server, opened at start-up. The database
+    must use UTF-8, or psycopg returns bytes and every name looks missing."""
     from psycopg_pool import ConnectionPool
     return ConnectionPool(dsn, min_size=2, max_size=FILL_SLOTS + 3, open=True)
 
@@ -193,6 +211,35 @@ select pr.product, n.name, p.amount::text
  where pr.shop = %(shop)s and pr.product = any(%(products)s)"""
 
 
+class CutOff:
+    """Closes a database connection's socket if its work outlives `seconds`.
+    statement_timeout is enforced by PostgreSQL, so it cannot fire if the server or
+    the network has stopped; this limit is enforced here, by the client."""
+
+    def __init__(self, conn, seconds: float):
+        self.conn, self.lock, self.done, self.fired = conn, threading.Lock(), False, False
+        self.timer = threading.Timer(seconds, self.fire)
+        self.timer.start()
+
+    def fire(self):
+        with self.lock:
+            if self.done:
+                return
+            self.fired = True
+            try:
+                with socket.socket(fileno=os.dup(self.conn.pgconn.socket)) as s:
+                    s.shutdown(socket.SHUT_RDWR)        # the blocked read returns at once
+            except OSError:
+                pass
+
+    def finish(self):
+        with self.lock:
+            self.done = True
+        self.timer.cancel()
+        if self.fired:
+            self.conn.close()                           # the pool discards it
+
+
 def fetch_cards(db, contexts: list[CardContext], limit: float) -> list[Found | Absent]:
     """Read cards that share a shop, locale, currency and audience, in one query.
     A product with no row is Absent. A timeout or an error raises: it is never Absent."""
@@ -200,13 +247,18 @@ def fetch_cards(db, contexts: list[CardContext], limit: float) -> list[Found | A
     started = time.monotonic()
     with db.connection(timeout=limit) as conn:
         left = limit - (time.monotonic() - started)
-        with conn.transaction():
-            conn.execute("set transaction isolation level repeatable read")
-            conn.execute(f"set local statement_timeout = {max(1, int(left * 1000))}")
-            rows = conn.execute(CARD_QUERY, {
-                "shop": first.shop, "locale": first.locale, "currency": first.currency,
-                "audience": first.audience, "products": [c.product for c in contexts],
-            }).fetchall()
+        cut_off = CutOff(conn, left)                    # the client's own limit
+        try:
+            with conn.transaction():                    # a fresh transaction, after the
+                conn.execute(                           # reservation: PostgreSQL's limit
+                    f"set local statement_timeout = {max(1, int(left * 1000) - 5)}")
+                rows = conn.execute(CARD_QUERY, {
+                    "shop": first.shop, "locale": first.locale,
+                    "currency": first.currency, "audience": first.audience,
+                    "products": [c.product for c in contexts],
+                }).fetchall()
+        finally:
+            cut_off.finish()
     by_product = {product: {"name": name, "price": price, "currency": first.currency}
                   for product, name, price in rows}
     return [Found(by_product[c.product]) if c.product in by_product else Absent()
@@ -223,7 +275,6 @@ class Deadline:
 
 
 FAILED = object()        # a cache call that gave no answer. It is not a miss.
-SAVE_ROOM = POOL_WAIT + CACHE_REPLY      # time kept back for the save after a fill
 
 
 def ms(seconds: float) -> int:
@@ -238,11 +289,9 @@ class CardCache:
         self.slots = threading.BoundedSemaphore(fill_slots)
         self.queued, self.max_queued, self.slot_wait = 0, max_queued, slot_wait
         self.token_lifetime = token_lifetime
-        self.reserve = cache.register_script(RESERVE)
-        self.publish = cache.register_script(PUBLISH)
         self.counts = Counter()              # export these to your metrics system
         self.lock = threading.Lock()
-        self.errors_in_a_row, self.skip_until = 0, 0.0
+        self.errors_in_a_row, self.skip_until, self.probing = 0, 0.0, False
 
     def count(self, name: str, n: int = 1):
         with self.lock:
@@ -250,26 +299,30 @@ class CardCache:
 
     # -- One card -----------------------------------------------------------------
     def card(self, c: CardContext) -> Found | Absent:
-        """The card for c, or Unavailable. Returns within CARD_DEADLINE."""
+        """The card for c within CARD_DEADLINE, or Unavailable."""
         deadline = Deadline(CARD_DEADLINE)
         key = card_key(c)
         entry = self.look(key, c)
-        if entry.kind == "miss":
-            token = self.reserve_fill(key)
-            if token is None:                       # another request reserved it first
-                entry = Entry("filling")
-            elif token is not FAILED:
-                return self.fill_and_save(key, token, c, deadline)
-        if entry.kind == "filling":
-            entry = self.wait_for_fill(key, c, deadline)
-        if entry.kind == "hit":
-            return Found(entry.card)
-        if entry.kind == "absent":
-            return Absent()
-        # Unusable, a cache that gave no answer, or a fill we waited for in vain:
-        # build the card for this request, and leave the cache as it is.
-        answers, _ = self.fill([c], deadline)
-        return answers[0]
+        while True:
+            if entry.kind == "hit":
+                return Found(entry.card)
+            if entry.kind == "absent":
+                return Absent()
+            if entry.kind == "miss":
+                token = self.reserve_fill(key, deadline)
+                if token is None:                   # another request reserved it first
+                    entry = Entry("filling")
+                elif token is FAILED:               # Redis did not answer
+                    entry = Entry("failed")
+                else:
+                    return self.fill_and_save(key, token, c, deadline)
+            if entry.kind == "filling":
+                entry = self.wait_for_fill(key, c, deadline)    # or Unavailable
+                continue
+            # Unusable, or a cache that gave no answer: build the card for this
+            # request, within the fill limit, and leave the cache as it is.
+            answers, _ = self.fill([c], deadline)
+            return answers[0]
 
     def look(self, key: str, c: CardContext, counted: bool = True) -> Entry:
         raw = self.call("lookup", self.cache.get, key)
@@ -278,28 +331,29 @@ class CardCache:
             self.count(entry.kind)
         return entry
 
-    def reserve_fill(self, key: str):
+    def reserve_fill(self, key: str, deadline: Deadline):
+        if deadline.left() < CACHE_CALL_MAX:
+            return FAILED
         token = secrets.token_hex(20)
-        reply = self.call("reserve", self.reserve, keys=[key],
-                          args=[token, ms(self.token_lifetime)])
+        reply = self.call("reserve", self.cache.eval, RESERVE, 1, key, token,
+                          ms(self.token_lifetime))
         if reply is FAILED:
             return FAILED
         return token if reply == 1 else None
 
     def wait_for_fill(self, key: str, c: CardContext, deadline: Deadline) -> Entry:
-        # Wait for the request that holds the token, but keep enough time to fill
-        # the card ourselves if its fill never arrives.
-        until = min(time.monotonic() + FILL_WAIT, deadline.at - SLOT_WAIT - DB_LIMIT)
-        while time.monotonic() + POLL <= until:
+        # Wait for the request that holds the token. Never read the database instead:
+        # a request still waiting at its deadline gets the page's fallback.
+        while deadline.left() >= POLL + CACHE_CALL_MAX:
             time.sleep(POLL)
             entry = self.look(key, c, counted=False)
+            if entry.kind == "filling":
+                continue
             if entry.kind in ("hit", "absent"):
                 self.count("waited for a fill")
-                return entry
-            if entry.kind != "filling":
-                break
+            return entry          # a miss: the holder let go, so try to take over
         self.count("wait gave up")
-        return Entry("gave up")
+        raise Unavailable("the fill this request waited for did not arrive in time")
 
     def fill(self, contexts: list[CardContext], deadline: Deadline):
         """Read cards from the database within this server's limit on fill work."""
@@ -311,7 +365,8 @@ class CardCache:
             self.count("fill refused: queue full")
             raise Unavailable("this server's fill queue is full")
         try:
-            got = self.slots.acquire(timeout=max(0.0, min(self.slot_wait, deadline.left())))
+            wait = min(self.slot_wait, deadline.left() - CACHE_CALL_MAX - MIN_READ)
+            got = wait > 0 and self.slots.acquire(timeout=wait)
         finally:
             with self.lock:
                 self.queued -= 1
@@ -319,8 +374,8 @@ class CardCache:
             self.count("fill refused: no slot")
             raise Unavailable("this server is already running its limit of fills")
         try:
-            limit = min(DB_LIMIT, deadline.left() - SAVE_ROOM)
-            if limit < 0.001:
+            limit = min(DB_LIMIT, deadline.left() - CACHE_CALL_MAX)   # room to save
+            if limit < MIN_READ:
                 self.count("fill refused: no time")
                 raise Unavailable("no time left for a fill")
             observed_at = time.time()               # before the read, as Freshness says
@@ -334,35 +389,51 @@ class CardCache:
         return answers, observed_at
 
     def fill_and_save(self, key, token, c, deadline) -> Found | Absent:
-        [answer], observed_at = self.fill([c], deadline)
-        self.save([(key, token, c, answer)], observed_at)
+        try:
+            [answer], observed_at = self.fill([c], deadline)
+        except Unavailable:
+            self.release({key: token}, deadline)    # refused or failed: let go at once
+            raise
+        self.save([(key, token, c, answer)], observed_at, deadline)
         return answer
 
-    def save(self, items, observed_at: float):
-        """Save fills whose tokens are still valid. A failure costs the copy, never
-        the answer, which the caller already has."""
-        calls = []
+    def release(self, tokens: dict[str, str], deadline: Deadline):
+        """Give claims back at once, so the next request need not wait them out."""
+        if not tokens:
+            return
+        if deadline.left() < CACHE_CALL_MAX:
+            self.count("release skipped: no time")  # the tokens lapse by themselves
+            return
+        pipe = self.cache.pipeline(transaction=False)
+        for key, token in tokens.items():
+            pipe.eval(RELEASE, 1, key, token)
+        replies = self.call("release", pipe.execute, raise_on_error=False)
+        if replies is not FAILED:
+            self.count("released", sum(1 for reply in replies if reply == 1))
+
+    def save(self, items, observed_at: float, deadline: Deadline):
+        """Save fills whose tokens are still valid, in one round trip. A failure costs
+        the copy, never the answer, which the caller already has."""
+        if deadline.left() < CACHE_CALL_MAX:
+            self.count("save skipped: no time", len(items))   # the tokens lapse
+            return
+        pipe, publishing = self.cache.pipeline(transaction=False), []
         for key, token, c, answer in items:
             ttl = ABSENT_TTL if isinstance(answer, Absent) \
                 else CARD_MAX_AGE - (time.time() - observed_at)
             if ttl > 0:
-                calls.append(([key], [token, stored(c, answer, observed_at), ms(ttl)]))
+                pipe.eval(PUBLISH, 1, key, token, stored(c, answer, observed_at), ms(ttl))
             else:
                 self.count("too old to save")       # return it, but don't keep it
-        if len(calls) == 1:                         # one card: one round trip
-            replies = [self.call("save", self.publish, keys=calls[0][0], args=calls[0][1])]
-        elif calls:                                 # many: one pipeline
-            pipe = self.cache.pipeline(transaction=False)
-            for keys, args in calls:
-                self.publish(keys=keys, args=args, client=pipe)
-            replies = self.call("save", pipe.execute, raise_on_error=False)
-            replies = [] if replies is FAILED else replies
-        else:
-            replies = []
-        for reply in replies:
-            if reply is FAILED:
-                pass                                # already counted by call()
-            elif isinstance(reply, redis.OutOfMemoryError):
+                pipe.eval(RELEASE, 1, key, token)
+            publishing.append(ttl > 0)
+        replies = self.call("save", pipe.execute, raise_on_error=False)
+        if replies is FAILED:
+            return                                  # already counted by call()
+        for published, reply in zip(publishing, replies):
+            if not published:
+                continue
+            if isinstance(reply, redis.OutOfMemoryError):
                 self.count("save refused: out of memory")
             elif isinstance(reply, Exception):
                 self.count("save failed")
@@ -370,9 +441,10 @@ class CardCache:
                 self.count("saved" if reply == 1 else "save refused: token gone")
 
     # -- Many cards in one round trip -------------------------------------------------
-    def cards(self, contexts: list[CardContext]) -> list[Found | Absent]:
+    def cards(self, contexts: list[CardContext]) -> list[Found | Absent | None]:
         """Cards that share a shop, locale, currency and audience, as on a list page.
-        One MGET, one database query for whatever is missing, one pipeline of saves."""
+        One MGET, one database query for whatever is missing, one pipeline of saves.
+        A card that could not be had in time is None: show a reduced card there."""
         deadline = Deadline(CARD_DEADLINE)
         keys = [card_key(c) for c in contexts]
         raws = self.call("lookup", self.cache.mget, keys)
@@ -385,22 +457,27 @@ class CardCache:
         todo = [i for i, answer in enumerate(answers) if answer is None]
         if not todo:
             return answers
-        tokens = self.reserve_many([i for i in todo if entries[i].kind == "miss"], keys)
-        built, observed_at = self.fill([contexts[i] for i in todo], deadline)
+        tokens = self.reserve_many([i for i in todo if entries[i].kind == "miss"],
+                                   keys, deadline)
+        try:
+            built, observed_at = self.fill([contexts[i] for i in todo], deadline)
+        except Unavailable:
+            self.release({keys[i]: token for i, token in tokens.items()}, deadline)
+            return answers                          # the missing cards stay None
         for i, answer in zip(todo, built):
             answers[i] = answer
         if tokens:
             self.save([(keys[i], token, contexts[i], answers[i])
-                       for i, token in tokens.items()], observed_at)
+                       for i, token in tokens.items()], observed_at, deadline)
         return answers
 
-    def reserve_many(self, misses: list[int], keys: list[str]) -> dict[int, str]:
-        if not misses:
+    def reserve_many(self, misses: list[int], keys: list[str], deadline) -> dict[int, str]:
+        if not misses or deadline.left() < CACHE_CALL_MAX:
             return {}
         pipe = self.cache.pipeline(transaction=False)
         tokens = {i: secrets.token_hex(20) for i in misses}
         for i, token in tokens.items():
-            self.reserve(keys=[keys[i]], args=[token, ms(self.token_lifetime)], client=pipe)
+            pipe.eval(RESERVE, 1, keys[i], token, ms(self.token_lifetime))
         replies = self.call("reserve", pipe.execute, raise_on_error=False)
         if replies is FAILED:
             return {}
@@ -409,8 +486,8 @@ class CardCache:
 
     # -- The update: commit, then delete --------------------------------------------
     def forget(self, shop: str, product: str) -> bool:
-        """Delete every card the product has. The delete also revokes any fill token,
-        because the token lives in the card's own key."""
+        """Delete every card the product has, in every format still read. The delete
+        also revokes any fill token, because the token lives in the card's own key."""
         try:
             self.cache.delete(*card_keys_for(shop, product))
             return True
@@ -420,33 +497,44 @@ class CardCache:
 
     # -- Every cache call goes through here ------------------------------------------
     def call(self, what: str, command, *args, **kwargs):
-        if time.monotonic() < self.skip_until:
-            self.count("cache skipped")
-            return FAILED
+        with self.lock:
+            if time.monotonic() < self.skip_until or self.probing:
+                self.counts["cache skipped"] += 1
+                return FAILED
+            if self.errors_in_a_row >= ERRORS_IN_A_ROW:
+                self.probing = True             # after the cool-off, one call tries
         try:
             result = command(*args, **kwargs)
         except redis.OutOfMemoryError:
             self.count(f"{what} refused: out of memory")    # Redis is up, but full
-            return FAILED
+            return self.answered(True)
         except redis.TimeoutError:
-            self.failed(what, "timeout")
-            return FAILED
-        except redis.ConnectionError:
-            self.failed(what, "connection")
-            return FAILED
+            return self.failed("timeout")
+        except redis.ConnectionError as error:
+            if str(error) == "No connection available.":    # redis-py's pool wait
+                self.count("cache pool busy")   # a burst on this server, not Redis
+                return self.answered(False)
+            return self.failed("connection")
         except redis.RedisError:
-            self.failed(what, "error")
-            return FAILED
-        with self.lock:
-            self.errors_in_a_row = 0
+            return self.failed("error")
+        self.answered(True)
         return result
 
-    def failed(self, what: str, how: str):
+    def answered(self, redis_answered: bool):
+        with self.lock:
+            self.probing = False
+            if redis_answered:
+                self.errors_in_a_row = 0
+        return FAILED
+
+    def failed(self, how: str):
         with self.lock:
             self.counts[f"cache {how}"] += 1
             self.errors_in_a_row += 1
+            self.probing = False
             if self.errors_in_a_row >= ERRORS_IN_A_ROW:
-                self.skip_until = time.monotonic() + COOL_OFF   # then one call tries again
+                self.skip_until = time.monotonic() + COOL_OFF
+        return FAILED
 
 
 def change_price(db, cards: CardCache, shop, product, currency, audience, amount) -> bool:
