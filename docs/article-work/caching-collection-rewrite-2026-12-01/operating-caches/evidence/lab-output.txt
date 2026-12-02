@@ -1,0 +1,174 @@
+redis-server: Redis server v=7.0.15 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=d064f9f48c901a92
+redis-py: 8.2.0 | python: 3.13.18
+date: 2026-12-01 23:21:10 UTC
+
+==============================================================================
+1. What Redis counts as a hit, and what the application can use
+==============================================================================
+INFO server: {'redis_version': '7.0.15', 'tcp_port': 56408, 'run_id': '912ea54de8540aa8eebedd27e283c418aae67f21'}
+application outcomes: {'usable': 0, 'unusable': 1000, 'miss': 100, 'error': 10}
+Redis keyspace_hits  + 1000
+Redis keyspace_misses + 100
+(the timed-out lookups appear in neither Redis counter)
+
+==============================================================================
+2. Counters across a restart and CONFIG RESETSTAT
+==============================================================================
+before restart: run_id 912ea54de8540aa8eebedd27e283c418aae67f21 uptime 1 keyspace_hits 1000 total_commands_processed 1110
+after restart:  run_id 116d5f088fdee2e9856f7d28dbcb46966c350545 uptime 0 keyspace_hits 0 total_commands_processed 3
+before RESETSTAT: run_id 116d5f088fdee2e9856f7d28dbcb46966c350545 keyspace_hits 50
+after RESETSTAT:  run_id 116d5f088fdee2e9856f7d28dbcb46966c350545 keyspace_hits 0 uptime 0
+
+==============================================================================
+3. One slow command holds up every lookup behind it
+==============================================================================
+keys loaded: 80001  used_memory_human: 81.60M
+slowlog-log-slower-than: {'slowlog-log-slower-than': '10000'}
+KEYS card:*:north:mug*: took 21.646 ms at the client; result size 1
+  probe GETs before: n=361 median 0.116 ms max 1.910 ms
+  probe GETs during: n=3 median 0.104 ms max 21.295 ms
+  SLOWLOG entry: 0 21172 us b'KEYS card:*:north:mug*'
+  LATENCY LATEST: [[b'command', 1796167272, 21, 21]]
+SCAN MATCH card:*:north:mug* COUNT 1000 (whole keyspace): took 62.204 ms at the client; result size 1
+  probe GETs before: n=364 median 0.124 ms max 0.801 ms
+  probe GETs during: n=34 median 0.628 ms max 2.104 ms
+  SLOWLOG entries after SCAN: 0
+
+==============================================================================
+4. A large reply: execution time against the client’s time
+==============================================================================
+20 MiB GET, client times: ['69.284 ms', '63.003 ms', '55.394 ms']
+           slowlog execution: ['9794 us', '10532 us', '9199 us']
+
+==============================================================================
+5. Connection churn: a new connection for every lookup
+==============================================================================
+reused connection: median 0.021 ms, connections received +1
+new connection each time: median 0.240 ms, connections received +2000
+connected_clients now: 2
+
+==============================================================================
+6. Memory signals: refused writes under noeviction, evictions under allkeys-lru
+==============================================================================
+maxmemory, policy: {'maxmemory': '4194304'} {'maxmemory-policy': 'noeviction'}
+SET errors seen by the client: 2968 | last: command not allowed when used memory > 'maxmemory'.
+errorstat_OOM: {'count': 2968} | cmdstat_set: {'calls': 3032, 'usec': 7521, 'usec_per_call': 2.48, 'rejected_calls': 2968, 'failed_calls': 0}
+GETs of saved cards that still succeed: 200 of 200
+used_memory_human 4.02M evicted_keys 0
+under allkeys-lru, 2,000 more fills: evicted_keys 48 -> 2049
+
+==============================================================================
+7. Failover through Sentinel, down-after-milliseconds = 30000
+==============================================================================
+card replicated: WAIT 1 1000 -> 1
+SENTINEL MASTER cards: {'down-after-milliseconds': '30000', 'quorum': '2', 'failover-timeout': '180000', 'parallel-syncs': '1', 'num-slaves': '1', 'num-other-sentinels': '2'}
+get-master-addr-by-name: ['127.0.0.1', '56481']
+primary killed with SIGKILL at t = 0
+probe errors by type: {'ConnectionError': 8}
+first successful read at t = 32.4 s from ['127.0.0.1', '56482'], card present: True
+  sentinel log: # +sdown master cards 127.0.0.1 56481
+  sentinel log: # +odown master cards 127.0.0.1 56481 #quorum 2/2
+  sentinel log: # +promoted-slave slave 127.0.0.1:56482 127.0.0.1 56482 @ cards 127.0.0.1 56481
+  sentinel log: # +failover-end master cards 127.0.0.1 56481
+  sentinel log: # +switch-master cards 127.0.0.1 56481 127.0.0.1 56482
+
+==============================================================================
+7. Failover through Sentinel, down-after-milliseconds = 5000
+==============================================================================
+card replicated: WAIT 1 1000 -> 1
+SENTINEL MASTER cards: {'down-after-milliseconds': '5000', 'quorum': '2', 'failover-timeout': '180000', 'parallel-syncs': '1', 'num-slaves': '1', 'num-other-sentinels': '2'}
+get-master-addr-by-name: ['127.0.0.1', '56481']
+primary killed with SIGKILL at t = 0
+probe errors by type: {'ConnectionError': 2}
+first successful read at t = 8.4 s from ['127.0.0.1', '56482'], card present: True
+  sentinel log: # +sdown master cards 127.0.0.1 56481
+  sentinel log: # +odown master cards 127.0.0.1 56481 #quorum 2/2
+  sentinel log: # +promoted-slave slave 127.0.0.1:56482 127.0.0.1 56482 @ cards 127.0.0.1 56481
+  sentinel log: # +failover-end master cards 127.0.0.1 56481
+  sentinel log: # +switch-master cards 127.0.0.1 56481 127.0.0.1 56482
+
+==============================================================================
+8. A delete acknowledged by the old primary, lost by the promoted replica
+==============================================================================
+SET £20 card on primary; WAIT 1 100 -> 1
+replica has the card: True
+replica promoted with REPLICAOF NO ONE (as Sentinel would, across a partition)
+price commits £22; DEL on the old primary -> 1 ; WAIT 1 100 -> 0
+new primary GET -> 20.00 ; TTL 30
+replay recent outbox deletes against the new primary: DEL -> [1]
+new primary GET -> None
+old primary with min-replicas-to-write 1 and no replica: SET -> NOREPLICAS Not enough good replicas to write.
+
+==============================================================================
+9. A primary without persistence restarts empty and empties its replica
+==============================================================================
+before: primary keys 5000 replica keys 5000
+repl-diskless-sync-delay: {'repl-diskless-sync-delay': '5'}
+primary killed and restarted at once (as a supervisor would)
+  t = 0.0 s: replica keys 5000, primary keys 0
+  t = 6.0 s: replica keys 0, primary keys 0
+  replica log: * Full resync from master: 115207a82becc41ef50746790fb7df3d7ec0aaf8:0
+  replica log: * MASTER <-> REPLICA sync: Flushing old data
+  replica log: * Done loading RDB, keys loaded: 0, keys expired: 0.
+  replica log: * Full resync from master: 654667393540ed1690bc0b7e14a8b3809f30862e:0
+  replica log: * MASTER <-> REPLICA sync: Flushing old data
+  replica log: * Done loading RDB, keys loaded: 0, keys expired: 0.
+
+==============================================================================
+10. Persistence defaults, and what a restart restores
+==============================================================================
+no config file: save = {'save': '3600 1 300 100 60 10000'} appendonly = {'appendonly': 'no'} appendfsync = {'appendfsync': 'everysec'}
+saved a snapshot of 1,000 cards (30 s life) and 1,000 menu entries (1 hour)
+Redis stopped; restart 31 s later from the snapshot
+after restart: keys 1000 | rdb_last_load_keys_loaded 1000 | rdb_last_load_keys_expired 1000
+  log: Done loading RDB, keys loaded: 1000, keys expired: 1000.
+AOF everysec: £20 card saved, then Redis killed
+price changes to £22; its delete fails: ConnectionError Error 111 connecting to localhost:56408. Connection refused.
+after restart from the AOF: GET -> 20.00 ; TTL 25
+
+==============================================================================
+11. Access control: users, key patterns and keyless commands
+==============================================================================
+default user: [b'user default on nopass ~* &* +@all']
+  ACL DRYRUN card-server   GET card:v1:north:mug:en-GB:GBP:public        -> b'OK'
+  ACL DRYRUN card-server   SET card:v1:north:mug:en-GB:GBP:public x      -> b'OK'
+  ACL DRYRUN card-server   GET card:v1:south:mug:en-GB:GBP:public        -> b'OK'
+  ACL DRYRUN card-server   GET session:abc                               -> b"This user has no permissions to access the 'session:abc' key"
+  ACL DRYRUN card-server   FLUSHALL                                      -> b"This user has no permissions to run the 'flushall' command"
+  ACL DRYRUN card-server   KEYS card:*                                   -> b"This user has no permissions to run the 'keys' command"
+  ACL DRYRUN card-server   CONFIG SET maxmemory                          -> b"This user has no permissions to run the 'config|set' command"
+  ACL DRYRUN price-updater DEL card:v1:north:mug:en-GB:GBP:public        -> b'OK'
+  ACL DRYRUN price-updater SET card:v1:north:mug:en-GB:GBP:public £22    -> b"This user has no permissions to run the 'set' command"
+  ACL DRYRUN loose         FLUSHALL                                      -> b'OK'
+unauthenticated connection, default user on: DBSIZE -> 1
+unauthenticated connection after default off: DBSIZE -> -NOAUTH Authentication required.
+
+==============================================================================
+12. Rotating a password
+==============================================================================
+second password added, first removed
+  connection opened with the old password: GET -> b'mug card'
+  new connection with old password: invalid username-password pair or user is disabled.
+  new connection with new password: PING -> True
+  after ACL SETUSER card-server off, old connection GET -> b'mug card'
+  CLIENT KILL USER card-server -> 1
+
+==============================================================================
+13. Cluster slots, hash tags and hot keys
+==============================================================================
+  CLUSTER KEYSLOT card:v1:north:mug:en-GB:GBP:public            7617
+  CLUSTER KEYSLOT card:v1:north:mug:en-GB:GBP:trade             1359
+  CLUSTER KEYSLOT card:v1:north:bowl:en-GB:GBP:public           14553
+  CLUSTER KEYSLOT card:v1:south:mug:en-GB:GBP:public            12696
+  CLUSTER KEYSLOT card:v1:{north:mug}:en-GB:GBP:public          5619
+  CLUSTER KEYSLOT card:v1:{north:mug}:en-GB:GBP:trade           5619
+  CLUSTER KEYSLOT card:v1:{north}:bowl:en-GB:GBP:public         1043
+  MGET mug and bowl cards -> Keys in request don't hash to the same slot
+  MGET two {north:mug} cards -> [None, None]
+  redis-cli --hotkeys under noeviction: Error: ERR An LFU maxmemory policy is not selected, access frequency not tracked. Please note that when switch
+  under allkeys-lfu, after 300 reads of the mug and one of each other card:
+    hot key found with counter: 1	keyname: "card:v1:north:p019:en-GB:GBP:public"
+    hot key found with counter: 12	keyname: "card:v1:north:mug:en-GB:GBP:public"
+  OBJECT FREQ mug -> 12 ; a quiet card -> 1
+
+all servers stopped; work directory removed
