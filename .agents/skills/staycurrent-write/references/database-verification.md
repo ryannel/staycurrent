@@ -1,7 +1,10 @@
 # Database verification
 
-When an example relies on engine behaviour, check its consequential claims against primary sources and verify claimed execution on an owned disposable local database. Record the version, commands, data, relevant source and verifier with the results. A conceptual illustration need not claim an observed run. Check promised runnable downloads from the files the reader receives.
+An article that presents engine behaviour as measured or observed needs a run behind
+it: one made on a disposable database started for the purpose, with its version,
+commands, data and results written down, whether by you or in an earlier work record.
 
-Control inherited connection settings and verify the client reaches the owned instance before creating or changing data. Clean up owned sessions, server and temporary files on success and failure.
-
-For each claimed protection, include a counterexample that fails without it, using data that makes the difference visible. A conceptual illustration may show this as an explicitly illustrative state transition; that alone does not require an engine run. Reuse evidence only while its relevant source, data, environment and verifier still apply.
+Before creating or changing data, make sure the client is talking to the instance you
+started, because inherited connection settings can point at a shared or production
+database. Clean up the instance and its files afterwards. Downloads the article
+promises are checked by running the files the reader receives.

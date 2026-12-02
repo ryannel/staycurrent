@@ -1,825 +1,216 @@
 title: Application caching
-status: reviewed draft collection
-commission: docs/article-work/application-caching-2026-10-28/commission.md
+status: replanned 2026-12-01 for the collection rewrite; plan review findings repaired
+commission: docs/article-work/caching-collection-rewrite-2026-12-01/README.md
 example: docs/coverage/application-caching-2026-10-28-example.md
 reading_order:
 - index
 - cache-benefits
 - cache-keys
 - freshness
+- versioned-fills
 - cache-misses
 - cache-memory
 - redis
 - operating-caches
-optional:
-- versioned-fills
 articles:
 - key: index
   parent: null
-  topic: Application caching
   title: Application caching
-  brief: Understand how an application reuses a saved answer, judge whether that reuse earns
-    another copy, and recognise the freshness, capacity and failure decisions it introduces.
-    Follow the shop's product P7 from one source read to a cache hit, a price change and a cache
-    miss. Make those decisions intelligible here; the children own their detailed designs and
-    working procedures. Redis supplies concrete practice as one implementation among several.
-  exit_questions:
-  - "With the record's values, a card fill takes about 20 ms, a Redis lookup about 0.4 ms, and the steady hit ratio is near 94% at 20,000 card requests a second. Roughly what does the card path cost on average with the cache and without it, how many fills a second reach the database, and how much slower is a miss than having no cache at all?"
-  - "North's list of products under GBP 21.00 costs about 150 ms of database time and is requested about 400 times a second. P7's card costs about 20 ms at about 250 requests a second. A search page whose query strings almost never repeat costs a few milliseconds (invented). Which of the three earns a cache, and roughly how much database time a second does a 30-second shared entry save for the list?"
-  - "The shop runs 20 `Server` instances. Defend a starting point for P7's card: a cache inside each process, or the shared Redis. Say what each arrangement costs in fills after an expiry, in lookup time, and when the price changes to GBP 22.00."
-  - "After shop `south` launches, a south customer sees the blue mug at GBP 20.00, though south's source says GBP 18.00. The logs show cache hits and no errors. What is wrong, what is the corrected key, and why would adding the request ID or user ID to the key be the wrong fix for this public catalogue?"
-  - "The price change commits revision 2 (GBP 22.00) and the server then deletes P7's key. A read that obtained revision 1 just before the commit saves its card just after the deletion. What do browsing readers see, for how long at most, and what does a customer pay at checkout? Why delete after the commit rather than before? A colleague proposes write-through instead (put the GBP 22.00 card after the commit), quoting vendor guidance that write-through data is never stale. What does that change, and what does it not?"
-  - "P7's entry expires at about 250 requests a second with a 20 ms fill. Roughly how many callers miss before the first fill lands, and what does sharing the fill change? Then Redis restarts empty at peak. Roughly how does fill demand compare with the 2,000-a-second source allowance, why does sharing per key no longer close the gap, and what should requests beyond the allowance receive?"
-  - "In the 8 KiB illustration, the cache holds the mug (2 KiB), spoon (1 KiB), bowl (2 KiB) and plate (2 KiB), saved in that order and each requested often, with the mug least recently used, 1 KiB free and no expiry. A 5 KiB answer that will be requested once (an invented price-history export) arrives, and the cache saves every result. Under least-recently-used eviction, what leaves, what happens to the next requests for those products, and why is this not expiry? What would an admission rule change, and what would a limit of five entries have hidden?"
-  - "Write the cache-aside read and the price update for P7 against Redis, in about 15 lines of pseudocode or your language, using `GET`, `SET … EX 30` and `DEL` on the full key. Treat a cache error differently from a miss, return the card when only the save fails, and do not invent a card or absence when the source read fails. Which of these steps would a read-through cache library take over, and which decisions would still be yours?"
-  - "A before-and-after view (rates and latency invented beyond the record): card requests rise from 20,000 to 36,000 a second, the hit ratio stays at 94%, cache errors stay at zero, card p95 rises from 25 ms to 90 ms and checkout misses its latency objective. Is the cache broken? What does the view show, what would you look at next, and what should have been tested before the shop depended on the cache's warm performance?"
-  - "A teammate argues that PostgreSQL already keeps the product rows in memory, so a product-card cache adds nothing. What does the card cache save that the database's cached pages do not, what does it add, and when is the teammate right?"
-  heading:
-  - title: Reusing an answer
-    brief: Follow the first product request through the application, cache and source, then
-      the next request through the same drawing. Establish key, value, hit, miss and cache-aside
-      through the operations. The cached product card saves source work; the database still
-      owns the price and checkout still reads it. Distinguish an application result from a database's
-      cached storage pages.
-  - title: What a hit saves
-    brief: Compare the work on the hit and miss paths with one small invented workload. Show
-      why repeated expensive answers offer reuse and unique cheap answers may not. Place the
-      copy inside one application process, then beside two instances in a shared service; make
-      the extra hop and separate local copies visible. Readers can choose a plausible starting
-      point here.
-    nested_article:
-      topic: Choosing whether and where to cache
-      title: Choosing a cache
-      brief: Decide whether to cache a measured workload and where to put the copy. Compare
-        source improvements, local caches, shared caches and justified combinations through
-        saved work, latency, reuse, cost and ownership. Treat Redis, Valkey, Memcached and language
-        cache libraries as choices where their differences affect this decision. Own the workload
-        evaluation and placement trade-offs; the root supplies the hit and miss model.
-  - title: Which requests can share an answer
-    brief: Change the shop or language while keeping product ID P7. Show how a key that names
-      only the product can return the wrong card. Establish that a key identifies an answer
-      for a particular context, including its representation. Show the corrected key without
-      turning the section into a key-format guide.
-    nested_article:
-      topic: Cache keys and cached representations
-      title: Cache keys
-      brief: Design keys and values so that only requests entitled to the same answer share
-        it. Work through shop, locale, currency, query parameters, authorisation-dependent results,
-        representation changes and cached absence. Own key identity, encoding and value compatibility.
-        Freshness owns when a previously correct answer or absence ceases to be usable.
-  - title: When the source changes
-    brief: Raise P7's source price from 20.00 to 22.00 while the cache still holds 20.00. Explain
-      expiry and invalidation as ways of ending reuse, with a short concrete source-write-then-delete
-      sequence. Establish that separate cache and source operations can leave a stale copy,
-      and keep checkout's current price check visible. The deeper article owns race analysis
-      and stronger freshness designs.
-    nested_article:
-      topic: Cache freshness and invalidation
-      title: Freshness and invalidation
-      brief: Choose a freshness promise and a source/cache update path that can meet it. Distinguish
-        entry lifetime from source age; follow concurrent fills, delayed source reads, missed
-        invalidations, deletions and newly created records. Compare accepting stale answers,
-        expiry, invalidation, updating copies and version-based approaches, including the work
-        and remaining assumptions of each. Give read-after-write needs an explicit solution
-        or route to the source. The root owns the first price-change example.
-  - title: When requests arrive together
-    brief: Expire one popular product while several callers arrive. Draw the repeated source
-      reads and then a shared fill, so the reader can see why hit rate alone misses the burst.
-      Empty the whole cache to reveal the larger source demand. Explain that rebuilding a copy
-      requires capacity and that returning an error can protect work the source must still perform.
-    nested_article:
-      topic: Cache misses, refresh and source protection
-      title: Handling cache misses
-      brief: Keep useful service within the source's capacity through popular-key expiry, cache
-        failure and a cold start. Develop request coalescing, bounded waiting, refresh timing,
-        permitted stale serving and admission of source work from visible request traces. Explain
-        the limits of per-process coalescing and any shared refresh lease, including a slow
-        former owner. Distinguish protecting one hot key from protecting the source across many
-        keys. Freshness owns which stale answers are acceptable.
-  - title: When the cache fills
-    brief: Fill a small cache with product cards, then add a large, rarely requested answer.
-      Show which useful copies must leave and which source reads return. Distinguish eviction
-      under memory pressure from expiry after a time limit. Explain why admitting every result
-      or counting entries alone can waste the memory budget.
-    nested_article:
-      topic: Cache admission, eviction and memory
-      title: Cache memory and eviction
-      brief: Choose which answers deserve limited memory and evaluate that choice against changing
-        requests. Work through entry sizes, overhead, working sets, admission, eviction and
-        expiry using trace replay and a byte budget. Compare recency and frequency where they
-        change saved work, keeping illustrative policies distinct from Redis's implementation.
-        Own memory sizing and retention choices; operating the cache uses the resulting signals
-        to diagnose changes.
-  - title: Using Redis for the worked cache
-    brief: Connect the cache box to a concrete GET, SET with expiry and deletion of P7's key.
-      Explain that the application supplies the source reads and update logic. Position Redis
-      as the collection's worked implementation, alongside other shared stores and local libraries.
-      Show what the upcoming practical article lets the reader try, with no claim that commands
-      alone establish the freshness or failure policy.
-    nested_article:
-      topic: Implementing an application cache with Redis
-      title: Caching with Redis
-      brief: Build and exercise a source-backed product cache with a pinned Redis and client
-        version. Follow reads, fills, expiry and committed source updates through actual application
-        code. Handle missing, malformed and obsolete entries, cache errors, timeout budgets,
-        connections and pending work. Apply the collection's decisions rather than surveying
-        Redis features. Own runnable integration and its demonstrated behaviour; introduce deeper
-        Redis topology or client work only where a distinct practical need earns it.
-  - title: Keeping the cache useful
-    brief: 'Read a small before-and-after service view: request latency, source work, cache
-      errors and freshness. Show why a high hit ratio can coexist with poor service. End with
-      the decisions a reader can now make and routes to the deeper work, including testing a
-      cold or unavailable cache before depending on its warm performance.'
-    nested_article:
-      topic: Operating and changing an application cache
-      title: Operating a cache
-      brief: Diagnose whether a cache still improves the application and change it without losing
-        control of source demand or answer validity. Join application and cache observations
-        in concrete incidents; distinguish cache slowness, source slowness, low reuse, memory
-        pressure and stale results. Rehearse a bounded rollout, cold recovery and rollback,
-        with appropriate access and deployment choices for the Redis example. Use earlier mechanisms
-        rather than teaching them again; include topology and failover depth only as the selected
-        deployment requires.
+  brief: >-
+    What an application cache is and the bargain it strikes. The application keeps
+    a disposable copy of an answer the source has already worked out and reuses it while
+    it is good enough; the source still owns the truth, and checkout still reads it.
+    Covers the cache-aside read and the commit-then-delete update for north's blue mug,
+    what a hit saves and a miss costs, when a cache loses to fixing the source, how an
+    application cache differs from the database's own page cache, and the names of the
+    other fill and write patterns. Names what the copy commits the application to and
+    leaves each to its child: whether and where to cache to Deciding what and where to
+    cache, key design to Cache keys, staleness and its races to Freshness and
+    invalidation, expiry bursts and cold starts to Handling cache misses, limited memory
+    to Cache memory and eviction, working code to Caching with Redis, and running and
+    changing a cache to Operating a cache. Redis is the worked store, one choice among
+    Valkey, Memcached and in-process libraries.
+  replanned: 2026-12-01
 - key: cache-benefits
   parent: index
-  topic: Choosing an application cache
   title: Deciding what and where to cache
-  brief: Decide whether reusing an application result earns the cost of caching, then choose
-    no cache, an in-process cache, a shared cache or a justified combination. Trace the work
-    saved by the shop's product-card requests, measure reuse and the whole request path, and
-    test the choice under changing load and cold starts. Redis is one possible shared implementation.
-    This article owns the selection and evaluation decision; neighbouring articles own correctness
-    and operation.
-  exit_questions:
-  - "With the shared Redis cache at a 0.4 ms lookup, a 20 ms median fill and a 94% hit ratio, roughly what is the mean card-request cost, and at what hit ratio would the cache stop saving mean time? Without any cache, how many fills a second would the source face against the 2,500 it sustains? What does that answer change about how you must evaluate the cache?"
-  - "A teammate proposes a 30-second in-process cache on each of the 20 Servers instead of Redis, to remove the network hop. Under the example's popularity model, roughly how many fills a second reach the source in each design, and how many copies of cards does the fleet hold? Which do you choose, what do a rolling deploy and growth to 40 Servers do to each, and what would have to be true for the local design to win?"
-  - "After a 1-second local layer is added in front of Redis, Redis's own hit ratio falls from about 94% to about 89%, its lookups fall from 20,000 to about 11,000 a second, and source fills stay near 1,200 a second. Has caching got worse? What is the overall hit ratio, how much request time did the layer save, and what two costs did it add that the dashboard does not show? What would let the local copies hear of a price change, and what can each option still miss?"
-  - "A category page shows 24 cards drawn from across the catalogue, fetched from the card cache. If each card lookup hits independently about 94% of the time, like card requests in general, what fraction of page views wait for at least one fill? Which hit ratio, per lookup or per page, should the decision record report, and why?"
-  - "Rank three candidates by source time saved each second: P7's card (about 250 requests a second, 20 ms), the under-GBP-21.00 list (400 a second, 150 ms) and the card ranked 40,000th (about one request every 23 seconds). Why do the hit counts not give the same ranking? What makes the list harder to keep correct than a card, and when would you improve the list query rather than cache its result?"
-  - "The case for the cache rests on two results: `redis-benchmark` reports a GET p99 of 0.3 ms, and a 64-client closed-loop test against the warmed staging application reports a 1.8 ms mean. Name what each result leaves out or overstates, and specify the run that would replace them: arrivals, keys, payloads, phases and the measurements kept beside latency."
-  - "Hits take about 0.4 ms; misses follow the fill distribution (median 20 ms, p99 60 ms). Roughly where does the request p99 fall at a 94% hit ratio, compared with about 60 ms uncached? What hit ratio would make p99 a hit, and why is raising the TTL to reach it not a decision this article can make alone?"
-  - "An uncached P7 trace shows three queries using about 17 ms of database time, with their pages already in PostgreSQL's buffer cache, and about 3 ms of card assembly on the Server. What would caching the product rows remove, and what would caching the assembled card remove? Does the buffer-cache hit make an application cache pointless? If a query fix later cuts the database time to 2 ms, what case for the card cache remains, and what would you measure before keeping it?"
-  - "Write the decision record for the shared card cache in about eight lines: the uncached baseline it is compared with, acceptance conditions for a 5% canary, the behaviour it commits to when Redis is unavailable, the freshness promise it relies on (by reference), the shared store chosen and the property that decided it, and two observations that would overturn the choice later."
-  heading:
-  - title: Find the work a hit would remove
-    brief: Follow the request for P7's product card through source lookup, assembly and response.
-      Show what caching the row, an assembled card or a computed result would skip, and what
-      still runs on every request. Compare with the existing uncached path, including a database
-      whose pages are already in memory. Identify a measurable latency, source-load or cost
-      problem before choosing another copy. An adequate uncached path is a useful outcome.
-  - title: Look for answers that will be reused
-    brief: 'Read a short request trace with repeated P7 requests and less popular products.
-      Define a hit ratio through actual hits and requests, then show why a changing popular
-      set, short useful lifetime and many request variants reduce reuse. Contrast a frequently
-      reused cheap answer with a costly miss: counts of hits alone do not measure saved work.
-      Carry one stable unit of cache lookup through the comparison.'
-  - title: Count the cost of both paths
-    brief: Draw no-cache, hit and miss paths with the added lookup, decoding and fill work visible.
-      Derive an illustrative weighted mean from those paths and find when the cache saves time.
-      Keep latency and source work distinct. A mean improvement can coexist with worse slow
-      requests; show the miss population in the latency distribution before explaining percentiles.
-      End-to-end measurements decide the result when contention changes timings.
-  - title: Choose where the copy lives
-    brief: Compare one process's memory with a shared service by following the same requests
-      across several application instances. Make duplicate copies, separate warming and differing
-      cached versions visible for local caches; make the network trip and shared dependency
-      visible for remote caches. Use an in-process library such as Caffeine and shared stores
-      such as Redis, Valkey or Memcached as concrete choices where their properties matter.
-    heading:
-    - title: When a second layer earns its place
-      brief: Add a small local layer ahead of a shared cache only after showing the hot repeated
-        remote lookups it removes. Count conditional hit ratios at each layer rather than adding
-        them. Show that each layer has its own age and invalidation problem; a hit in the first
-        layer never asks the second whether the value changed. Link to freshness for mechanisms.
-  - title: Test the workload you expect
-    brief: Compare the proposed design against an uncached baseline using realistic key popularity,
-      payloads, updates, concurrency and network placement. Measure application latency distributions,
-      useful source work and cache overhead. Include cold start, a shifted popular set and cache
-      unavailability. A fast GET benchmark does not establish application benefit. Demonstrate
-      why a warmed-cache-only result cannot justify the choice; source protection is developed
-      in the misses article.
-  - title: Make a decision you can revisit
-    brief: Return to the product-card workload and select a placement from the evidence. Weigh
-      saved source capacity and latency against memory, transfer, cache service cost and ongoing
-      maintenance. State the required freshness and failure behaviour, the observation that
-      would overturn the choice, and the smallest rollout that can test it. Route the reader
-      to key identity, freshness and capacity for the chosen design's next decisions.
+  brief: >-
+    Takes over whether a given answer earns a cache and where the copy lives. Starts
+    from the overview's two paths and break-even point (a 0.4 ms lookup, a 20 ms card
+    build, 90% shop-wide) without deriving them again, and turns them into measurements
+    on a real request path. Covers finding the part of a request a hit would remove, by
+    tracing the mug's card build and choosing what to cache: rows, the assembled card or
+    a computed result. Owns the collection's model of reuse: measured from request logs,
+    skewed popularity, the long tail and each copy's lifetime set the hit ratio a cache
+    can reach, and hits are weighed by the work they save, so a few hits on a costly
+    answer can save more than many on a cheap one. Cache memory and eviction starts from
+    this model. Reads the latency
+    distribution as well as the mean, including a page that fans out to many lookups.
+    Chooses between an in-process cache, a shared store and a local layer in front of a
+    shared one, counting fills, memory, cold starts and invalidation across north's
+    servers, the cost of each placement's cold start, conditional hit ratios across
+    layers, and server-assisted client-side caching as one option; and chooses a shared store among Redis, Valkey and Memcached
+    on the properties that decide it. Checks the design against an uncached baseline
+    with realistic load before rollout, and ends with a decision that names what would
+    overturn it. Leaves key design to Cache keys, how each copy hears of a change to
+    Freshness and invalidation, refilling an empty cache without overloading the database
+    to Handling cache misses, memory as a second limit on reuse to Cache memory and
+    eviction, and the standing test with the cache disabled, with running the chosen
+    store, to Operating a cache.
+  replanned: 2026-12-01
 - key: cache-keys
   parent: index
-  topic: Cache keys and cached representations
   title: Cache keys
-  brief: Design a key and value that let requests reuse the same permitted answer. Derive the
-    shop's product key from the request, then account for query options, access context, encoding,
-    representation changes and cached absence. A reader should be able to explain why two requests
-    may share an entry and recognise when an extra key field merely wastes reuse. The introduction
-    supplies the hit/miss model; freshness owns how an answer loses validity over time, and
-    the Redis article owns the complete runnable client and error handling.
-  exit_questions:
-  - "A south customer sees the blue mug at GBP 20.00, although south's independent P7 costs GBP 18.00. The new mobile endpoint builds its key as `card:P7:en-GB:GBP`, and its log records a cache hit. Explain why the cache reported a hit and returned the wrong card, what the key is missing, and why sharing would still be wrong on a day both shops charge the same. Which check on the stored envelope would have refused this value, and why does that check not replace correct key construction?"
-  - "North's list of products under GBP 21.00 (first page, 24 products, sorted by ascending price) costs about 150 ms of database time and is requested about 400 times a second. One release keys it as `list:v1:north:max=2100`. What does a request for page 2, or for descending price, receive? A later release keys it on the raw query string, which carries a per-request `trace` parameter. With the 30-second TTL, roughly how many computations a second does each design cause, how much database time is that, and which fields belong in the key?"
-  - "The list contract defaults `page` to 1 and `sort` to `price_asc`, treats `tag` as an unordered set, treats `locale` as a case-insensitive language tag, and rejects an explicit empty `q`. For each pair, say whether the requests may share one key, and why sorting the raw query string by parameter name is not a safe canonicaliser: `?max_price_pence=2100` and `?sort=price_asc&page=1&max_price_pence=2100`; `?tag=blue&tag=mug` and `?tag=mug&tag=blue`; `?locale=en-gb` and `?locale=en-GB`; no `q` and `?q=`."
-  - "Write a key constructor of about ten lines for the product list. It takes the already parsed and validated fields (shop, locale, currency, price limit in pence, sort, page, page size, projection), keeps a readable namespace and format version, encodes the fields in a fixed order without ambiguity, and rejects fields of the wrong type. Give the test pair, using shop `north:outlet`, that would fail a colon-joined version and pass yours. A prewarm job in another language builds the same keys with its JSON library's defaults; what test would show whether its keys match yours, and what happens to the hit ratio if they do not?"
-  - "A search endpoint's canonical request can reach 2 KB, and the team wants to reuse its key scheme with a store that limits key length. Defend replacing the encoded request with a readable prefix plus a SHA-256 digest of its canonical bytes. Name two mistakes the digest cannot repair, and say why a digest of a guessable input, such as an email address, does not keep that input out of logs and diagnostic tools. If the store is Redis Cluster, what does hashing the encoded request also prevent when a search term contains `{` and `}`?"
-  - "In a labelled variant, signed-in trade buyers may see a trade price on the card and retail readers may not. Compare (a) caching the full product data and filtering after a per-request access check with (b) caching each audience's filtered card under a key that includes the audience. Trace a denied reader arriving just after a permitted reader's fill under each design. Where must the audience value come from, and why does neither a `trade:` prefix nor a user ID in the key grant or refresh permission?"
-  - "Midway through a rolling deploy, new `Server` instances write P7's card with the price as the display string `\"£22.00\"` under the existing `product:v1:` keys. Old instances show a rising count of rejected cache entries and their card fills climb; a few pages that skipped validation show a blank price. Explain what happened, why bumping the product to revision 2 has nothing to do with it, and compare a compatible decoder with a `product:v2:` namespace, including what the namespace change costs while both versions run. What should the old reader have done with the entry it rejected?"
-  - "Write a read-path classifier of about 15 lines (no Redis client; the lookup returns bytes or nothing) for `product:v1:north:P99:en-GB:GBP` that returns one of: miss, product, not-found, or unusable. On a miss, save a not-found envelope only after a successful source read reports no product, and propagate a timeout. Then predict what readers would see if a source timeout were instead saved as not-found with the five-second negative TTL, at a moment when P99 exists."
-  - "A designer wants each card to show the reader's own favourite marker, and proposes caching the finished card per reader. P7 receives about 250 card requests a second at peak. Assume, as an invented figure, that a reader rarely views the same card twice within 30 seconds. Roughly what hit ratio and fill rate does P7's card get under the per-reader key, compared with one shared card, and what smaller shared result would you cache instead?"
-  heading:
-  - title: The key names an answer
-    brief: Begin with north's P7 card at GBP 20.00, then request south's independent P7 at GBP
-      18.00. Follow both lookups through a cache keyed only by product ID, making the wrong
-      returned card visible. Add shop identity and repeat. Establish that a key names the result
-      of a particular operation in a context, not merely a source row. The same reasoning applies
-      to a local cache, Redis and other shared stores.
-  - title: Which inputs change the result
-    brief: Derive product:v1:north:P7:en-GB:GBP one component at a time. Distinguish shop, product,
-      locale, currency and representation version; the application supplies the translated or
-      converted representation. Change one input and show whether the answer can still be shared.
-      Carry the reasoning to a product-list query with filter, sort, page and selected fields.
-      A request ID need not split identical answers, while an omitted sort or page can merge
-      different ones. Cache the smallest useful shared result when a complete personalised response
-      would create one entry per reader.
-    heading:
-    - title: Normalising equivalent requests
-      brief: Give two parameter spellings that the application's query contract treats identically
-        and show one canonical key. Explain that sorting parameter names, applying defaults
-        or normalising case is safe only when it preserves the query's meaning. Repeated parameters,
-        list order, missing values and explicit empty values can differ; do not teach blanket
-        string sorting as canonicalisation.
-  - title: Encoding the parts without collisions
-    brief: Show how two different tuples can become the same colon-joined string when a component
-      contains the separator. The baseline shop identifiers use a validated restricted alphabet;
-      explain that assumption. For general inputs, use an unambiguous typed or length-delimited
-      encoding with a fixed field order. A digest can shorten that encoding but cannot recover
-      an omitted input or repair ambiguous serialisation. Show the human-readable namespace
-      alongside the encoded request. Redis accepts binary-safe keys; other stores and client
-      APIs impose different limits. Colons are a naming convention, not a hierarchy or access
-      boundary.
-  - title: Sharing data without sharing permission
-    brief: Keep the baseline catalogue public. Introduce a labelled variant with an access-restricted
-      view and follow the permission check on both a miss and a hit. A hit must not skip the
-      application's authorisation decision. Distinguish sharing the underlying product data
-      after checking access from caching an already filtered or personalised answer, whose key
-      must capture the relevant audience or principal. A tenant prefix separates names; it does
-      not authenticate a caller or grant permission. Include only a brief warning that a user
-      ID does not make an old permission decision current, routing revocation and policy changes
-      to freshness. Avoid placing raw credentials or sensitive request text in observable key
-      names.
-  - title: Changing the cached representation
-    brief: Put an old and a new application reader beside the same stored card. Show how a changed
-      field name, type or meaning can make readable bytes the wrong value for one reader. Compare
-      compatible decoding with a new format namespace. Keep v1, the representation version in
-      the key, visibly distinct from revision 1 or 2, the source product revision in the value.
-      Validate the expected envelope before reuse; malformed or unsupported entries are unusable
-      cache results, not proof of a missing product. A new namespace creates misses and old
-      entries still occupy memory; link their rollout consequences to operating the cache instead
-      of developing them here.
-  - title: Remembering that a result was absent
-    brief: 'Follow a lookup of P99 through three outcomes: no cache entry, a successful source
-      read reporting no product, and a source error. Give a cached not-found result an explicit
-      tagged representation, distinct from a cache miss and from a present value that happens
-      to be empty or zero. The source failure must remain an error, not become invented absence.
-      The worked cache propagates source failures rather than saving them as results. The key
-      still includes the request''s shop and access context. Explain that later creation ends
-      the truth of this absence; freshness owns its expiry and invalidation.'
-  - title: Checking a key design
-    brief: 'Return to the product card and inspect a compact set of paired requests. Hold the
-      source state fixed while changing shop, locale, currency, query options, audience and
-      representation. Where answers differ, the entries must stay separate; where the same permitted
-      answer is safe to reuse, an accidental extra input should not defeat sharing. Check that
-      every reader and writer uses the same key construction. Finish with one understandable
-      key/value contract and the next question: how long that answer remains acceptable, developed
-      in Freshness and invalidation.'
+  brief: >-
+    Takes over which requests may share a copy. Starts from the overview's collision
+    between north's and south's mug and the per-customer key nobody reuses, and teaches
+    the reader to derive a key from what changes the answer. Covers naming every input
+    that changes it (shop, product, locale, currency, the cached format's version) and
+    nothing that does not; keys for queries with options, using north's cheap-products
+    list, where a canonical form must follow the query's meaning rather than sort a query
+    string; encoding the parts so that different inputs can never make the same key, and
+    when a readable prefix with a digest of a long request is the right form; access
+    context, where a key separates audiences but never grants permission; changing the
+    cached format during a rolling deploy, with a format version and a reader that
+    refuses entries it cannot use and leaves them in place; and caching absence, including
+    why a timeout must never be saved as not found. Ends with testing a key scheme,
+    including keys built by another program. Leaves source revisions in keys, and when an
+    answer goes out of date, to Freshness and invalidation; a key's bytes in memory to
+    Cache memory and eviction; the reader's code to Caching with Redis; and hot keys and
+    cluster slots to Operating a cache.
+  replanned: 2026-12-01
 - key: freshness
   parent: index
-  topic: Cache freshness and invalidation
   title: Freshness and invalidation
-  brief: Choose what a cached answer may lag behind and design how reuse ends when its source
-    changes. Follow P7's price from GBP 20.00 to GBP 22.00 through expiry, invalidation and
-    a delayed fill. Distinguish an entry's lifetime from the age of its source observation,
-    account for missed changes and affected answers, and choose when to reuse, validate or read
-    the source. The parent introduces the first price change; this article owns the freshness
-    decision and its races.
-  exit_questions:
-  - "A product manager asks that buyers \"never see an old price\" for P7. Explain why no design, cached or not, can deliver that wording once the page has left the server. Write the promise you would offer instead for the public card, for the merchant reading back an edit, and for checkout, and name the mechanism that meets each."
-  - "Suppose card fills read a PostgreSQL replica whose replay lag can reach 5 s, a fill's p99 is 60 ms, Redis keeps the card for its 30-second insertion TTL, and each `Server` adds a 10-second in-process copy with its own TTL. What is the oldest source observation a buyer can be shown, and what else could make it older still? What would you carry in the envelope, and check where, so the whole path honours a 30-second age limit? Can a buyer who has just seen GBP 22.00 see GBP 20.00 on the next request, and why does no TTL setting prevent it?"
-  - "The merchant's update handler deletes `product:v1:north:P7:en-GB:GBP` and *then* commits revision 2; the commit lands 40 ms after the delete. P7 receives about 250 card requests a second and a fill takes about 20 ms. What does the cache most likely hold afterwards, and for how long? What changes if you commit first and then delete, and which failure remains in that order?"
-  - "The update commits revision 2, then the `Server` is killed before its `DEL` is sent. Write the source transaction that records the invalidation work with the price change, and one batch of the consumer that deletes the affected keys and marks the work done (SQL plus pseudocode, about 15 lines). Which step can run twice after a crash, why is a repeated delete harmless to correctness, and what would a consumer that `SET`s new cards from these records need in addition? A nightly import then updates prices with plain SQL: what does the cache show, and how would a consumer of the database's change log differ from the outbox here?"
-  - "The merchant's change to GBP 22.00 committed at 10:00:00.000 and the log shows `DEL` succeeding at 10:00:00.004. At 10:00:20 a buyer still sees GBP 20.00; `GET` returns an envelope with `\"revision\":1` and `TTL` returns `18`. When was this entry written relative to the deletion, what two sequences could have produced it if fills read a replica, and which log fields or database views tell you which one happened? Why might the replica's `replay_lag`, read now, not settle it?"
-  - "To avoid the miss after an edit, a teammate replaces the post-commit `DEL` with a `SET` of the new GBP 22.00 card and wraps it in a Lua script \"to make it atomic\". Replay the agreed four-step interleaving with this change. What does the cache hold at the end, with what TTL, and why did the script not help? Name the two families of fix this article and its child offer, and what each still assumes."
-  - "Raising P7 to GBP 22.00 removes it from north's list of products under GBP 21.00 (about 400 requests a second, about 150 ms to compute). Assume, as an invented condition, that north caches 300 list variants (filters, sorts and pages), each requested several times a second, and that merchants make about 2 price changes a second at peak. Compare deleting only the card, deleting the known affected list keys, invalidating every north list on each change, and letting lists expire under a declared allowance. Estimate the database time per second the broad invalidation causes against the 2,000-fill allowance (a card fill spends about 17 ms of database time, so the allowance is about 34 database-seconds a second), and choose a design for the card and for the lists."
-  - "For each change, say how long the old answer can survive under a 30-second positive and 5-second negative TTL with post-commit deletes, and what you would add: P99 is created one second after a lookup cached it as `not-found`; P7 is deleted from the catalogue while a fill for it is in flight; and, in a restricted wholesale variant cached for 30 seconds, an account's access is revoked while the product bytes stay the same."
-  - "A teammate proposes keying cards by revision (`...:r2`) and reading P7's current revision from the primary on every request, an invented 1 ms of database time per lookup. At 20,000 card requests a second and a 94% hit ratio with 20 ms fills (about 17 ms of database time each), compare the database time with plain cache-aside. Does the design pay for the card, and does it pay for the under-GBP 21.00 list? What must the list's revision cover, and how does that choice affect its hit ratio? The card is built from three source queries: what must be true of them for the revision in its envelope to describe the whole card?"
-  - "The merchant's save returns revision 2. Write the read-back handler (about 15 lines, any language) that accepts a cached card only at revision 2 or later, otherwise reads the authoritative product within the request's 150 ms budget, and fails explicitly rather than returning revision 1 when it cannot. What changes if the fallback read goes to a replica, and why does checkout not use this handler?"
-  heading:
-  - title: What does fresh mean here?
-    brief: 'Contrast a public product card with checkout and with the merchant reading back
-      an edit. Name the requirement each actually has: an allowed age, seeing one''s completed
-      write, or using authoritative state for a decision. Keep P7''s source value beside the
-      displayed value so a reader can describe a stale answer without assuming that every use
-      needs the latest value.'
-  - title: Expiry measures time in the cache
-    brief: Put the source observation, delayed fill and expiry on one timeline. A 30-second
-      TTL begins at insertion; it does not count the time before that insertion. Extend the
-      same timeline with a lagging source replica and a second cache layer. A copied answer
-      keeps its age; moving it or renewing an expiry does not make a new source observation.
-    heading:
-    - title: Enforcing an age limit
-      brief: 'Give the product card a maximum age measured from a trustworthy source observation.
-        Reject an over-age fill and check again before returning an answer. Explain what makes
-        the timestamp meaningful: the source snapshot, elapsed time and clock assumptions. The
-        native lab''s local monotonic clock demonstrates one process only; neither a stale replica
-        nor an old transaction snapshot becomes current by being read now.'
-  - title: Invalidate after the source commits
-    brief: Follow commit then delete, and compare deleting before commit, when a miss can refill
-      the old price. Explain what happens if the source commits but deletion fails or the application
-      stops. The write remains accepted at the source; invalidation needs retry or another repair
-      route. An expiry can bound reuse only under the age assumptions already established.
-  - title: A fill can arrive after the deletion
-    brief: 'Step through the agreed race: App A reads revision 1 and pauses; App B commits revision
-      2 and deletes the key; App A fills revision 1. Show both values after each event and the
-      newly started TTL. Repeat with a cache update replacing deletion to show that an old fill
-      can overwrite that update too. Atomic Redis commands do not make these separate source
-      and cache operations one transaction.'
-  - title: Find every answer that changed
-    brief: Let P7 appear in its product card and in a cached list of products under GBP 21.00.
-      Raising the price changes both answers, including list membership. Trace the dependencies
-      rather than assuming that deleting P7's key repairs every result. Compare known affected
-      keys, a broader group invalidation and expiry where the allowed age permits it. Keep the
-      source work caused by broad invalidation visible and link to Handling cache misses.
-    heading:
-    - title: Recovering missed changes
-      brief: Explain a committed change record and retrying consumer as a repair mechanism,
-        including delayed, repeated and reordered notifications. Every writer, including imports
-        and administrative changes, must reach the repair path. A durable outbox or change stream
-        closes a particular loss gap; it does not remove delivery delay or the late-fill race.
-        Redis notifications track Redis changes and can be lost on disconnect.
-  - title: Absence, deletion and access changes
-    brief: 'Create P99 after an earlier read cached its absence, then delete a previously cached
-      product. Both change what an answer means and need the same freshness decisions as a price
-      change. A timeout is not a negative result. For a restricted variant, revoke access while
-      leaving the product bytes unchanged: a content TTL cannot replace the current access check
-      required by that policy. Key construction and representation stay with Cache keys.'
-  - title: Put the revision in the identity
-    brief: Show revision 1 and revision 2 under different keys, then explain how a reader chooses
-      the current one. Develop a complete simple design that reads the authoritative revision
-      and selects or builds a matching representation. Version selection and payload must agree;
-      a stale selector recreates the problem. This can save expensive assembly while retaining
-      a small source read. Old versions still need memory cleanup.
-    nested_article:
-      topic: Versioned cache fills and invalidation ordering
-      title: Versioned cache fills
-      brief: Design and test conditional cache publication when concurrent fills and asynchronous
-        invalidations may arrive out of order. Follow P7 through source revisions, cache generations
-        and rejected old fills; distinguish knowing a newer version from knowing the current
-        source version. Explain the lifetime of generation metadata through eviction, expiry,
-        restart and deletion, and what to do when it is missing. Compare a retained-version
-        design with the parent's authoritative revision lookup. Own protocol details and counterexamples;
-        refresh ownership and source-load control remain with Handling cache misses.
-  - title: Reading after a write
-    brief: Return to the merchant's edit and checkout. Reading the authoritative source after
-      the acknowledged commit is a clear starting solution; a replica or old transaction snapshot
-      may not meet that promise. A returned revision can express a minimum acceptable version
-      only if the chosen read path can honour it. Finish by matching the illustrated needs to
-      age-limited reuse, invalidation with repair, validated versions or a source read.
+  brief: >-
+    Takes over how long a copy may be trusted. Starts from the overview's
+    commit-then-delete, the 30-second backstop and the gaps it named, and closes or
+    bounds each. Covers choosing, for each answer, how far behind its source it may be,
+    from the mug's product page to the price checkout reads; why a TTL counts time in the
+    cache rather than the data's age, and how to enforce an age limit where one matters;
+    the gaps around an update (between commit and delete, a crash before the delete, a
+    late save) and making the delete reliable with a transactional outbox or change data
+    capture; finding every cached answer a change affects, such as north's cheap-products
+    list, through tags, dependencies or short lifetimes; local copies on each server and
+    how they hear of a change; refills from a lagging replica; caches in more than one
+    region, where every region's copy must hear of a change and a region can refill from
+    a remote replica that has not caught up (Facebook's remote markers); cached absence and changes
+    of access; putting a source revision in the key; and a customer reading their own
+    change. Explains why deleting beats writing the new value when updates race, and why
+    a second, delayed delete only narrows the gap. Hands the guard that refuses a late
+    save to Versioned cache fills, and serving an old copy while a new one is built to
+    Handling cache misses, having said here when that is acceptable. Leaves measuring
+    staleness in service, and regional deployment and failover, to Operating a cache.
+  replanned: 2026-12-01
 - key: versioned-fills
   parent: freshness
-  topic: Versioned cache fills and invalidation ordering
   title: Versioned cache fills
-  brief: Design and test a conditional fill that cannot undo an invalidation already processed
-    by the cache. Follow P7's delayed revision 1 through remembered source revisions and a revocable
-    fill token. Distinguish a known newer version from the current source state, and make missing
-    metadata reject old work. Compare this protection with the parent's authoritative revision
-    lookup; source-work scheduling remains with Handling cache misses.
-  exit_questions:
-  - "Revision 2 (GBP 22.00) commits at 12:00:00.120. The outbox worker logs `DEL product:v1:north:P7:en-GB:GBP → 1` at 12:00:00.140. At 12:00:05 the card still shows GBP 20.00, revision 1, and `PTTL` on the key returns about 25,180 ms. Redis's command log shows Server A's `SET … EX 30` for that key at 12:00:00.180. What happened, why did neither the successful deletion nor Redis's atomic commands prevent it, and until when will the old price be served if nothing else changes?"
-  - "Write the reservation command and the publication step for P7's key, about a dozen lines: a fresh token reserved before the source read, and a publish that replaces only the matching loading record with the ready card and its TTL (a Lua script, or `SET … IFEQ` on Redis 8.4 or Valkey 8.1 or later). Then say what Server A must do when the publish call times out after 10 ms, and why it must never fall back to a plain `SET`."
-  - "A revision-maximum design keeps the newest known revision for P7 in a separate key. Invalidations for revision 2 and then a delayed one for revision 1 arrive in that order; later the metadata key expires while Server A's revision 1 fill is still in flight. Trace the remembered value after each message, then the outcome of A's fill under \"missing means revision 0\" and under \"missing means unknown\". What would have to be true of the metadata's lifetime for the design to hold, and why must the remembered number come from the database's commit order rather than the invalidating server's clock?"
-  - "Redis restarts empty at peak. In the revision-maximum design, every key now has missing metadata and the correct rule refuses publication. Roughly what hit ratio do card requests get, and how many source reads a second are demanded against the 2,000-fill allowance? Which safe route lets fills publish again, and why can the delayed candidate's own revision not seed the missing knowledge?"
-  - "In the fill-token design, Redis's primary fails over to its asynchronously replicated replica, which never received the `DEL` that revoked Server A's loading record. A then publishes revision 1. What does the cache hold afterwards, why does a longer reservation lifetime or `WAIT` not fix it, and what must the deployment do instead?"
-  - "A teammate replaces random tokens with a per-key counter stored in Redis, starting at 1. Redis restarts empty while Server A holds attempt 1 for P7 with a revision 1 result; Server B then reserves P7. Trace what A's late publish does, and explain the difference between a token, a cache generation, a source revision and the key's `v1`."
-  - "A teammate proposes reusing the refresh lease from Handling cache misses (`SET lease:product:v1:north:P7:en-GB:GBP <token> NX PX 200`) as the fill token, so no new record is needed. The invalidation path deletes only the card key. Show the schedule in which Server A's revision 1 fill still publishes, and defend where the token must live and which operations must check it. Why is a lease an efficiency mechanism while this check is a correctness one?"
-  - "An implementation reads the record with `GET`, compares the token in the application, then writes with `SET … XX`. Another reserves its token only after the source read returns. A third skips the reservation and instead `WATCH`es the missing key during the source read, then publishes with `MULTI`, `SET`, `EXEC`. All three pass a test that fills P7 and reads it back. Give the controlled schedule that exposes each, with the expected source, cache and caller outcomes, and say why the passing test could not tell any of them from an unconditional write."
-  - "Compare fill tokens with the parent's authoritative revision lookup for P7's card at the production scale. Assume, as Freshness and invalidation does, that a single-row revision lookup costs about 1 ms of database time, against about 17 ms for a card fill. Roughly what source load does each design add at 20,000 requests a second, and which would you choose for the public card? What does each design establish that the other does not, and which readers still need an authoritative read whichever you choose?"
-  - "Server A reserves token A and reads revision 1; revision 2 commits, but the outbox worker is two seconds behind. A publishes. Then the delete arrives twice, and between the two deliveries Server B fills revision 2. How long is GBP 20.00 served, what does the second delete cost, and what does the public card's caller and the merchant reading back the edit each receive? Answer the same for a token reserved after the commit when the source read goes to a replica still at revision 1."
-  heading:
-  - title: The old fill arrives last
-    brief: 'Replay the parent''s exact failure: App A reads P7 at GBP 20.00, revision 1, and
-      pauses; App B commits GBP 22.00, revision 2, then deletes the cache key; App A publishes
-      revision 1. Show why successful deletion and individually atomic commands did not prevent
-      the old answer returning. Define the narrower target: a fill must not undo a deletion
-      processed after it began.'
-  - title: Remembering a newer revision
-    brief: Let an invalidation record revision 2 and reject a later fill carrying revision 1.
-      Apply comparisons atomically and never lower the remembered revision when messages arrive
-      out of order. Then evict that knowledge and replay the old fill. Missing metadata cannot
-      mean revision zero or permission to publish. Keeping a number is useful only while its
-      meaning and lifetime survive every path that changes the entry.
-  - title: Reserve permission before reading
-    brief: 'Develop a complete alternative for this race: an atomic reservation on a missing
-      key returns a new one-use token before the source read. Publishing atomically replaces
-      only the matching reservation with the ready value; invalidation deletes either state.
-      Replay P7: deletion removes App A''s permission, so its old fill is rejected. Show why
-      checking then writing in separate operations, or reserving after the read, reopens the
-      race.'
-  - title: When the permission disappears
-    brief: Remove the reservation by expiry, eviction or an empty restart. The old fill still
-      fails because missing is not a match. A new attempt reserves a new token and makes a new
-      source read; it must not reuse the earlier result. Contrast this with a generation counter
-      reset to a familiar number. Explain that restoring old state after failure is different
-      from losing state and lies outside the simple single-instance guarantee.
-  - title: What the cache has not heard
-    brief: 'Delay the revision 2 invalidation until after a fill has published: a valid token
-      cannot reveal the unseen commit. A late or repeated delete can remove a newer copy, causing
-      work without restoring an older one. Repeat with a source replica returning revision 1
-      after the reservation. State the source read and delivery assumptions beside the result,
-      and distinguish rejecting a cache write from deciding whether the waiting caller may use
-      its result.'
-  - title: Choose where to establish the revision
-    brief: Compare remembered source revisions, revocable fill tokens and the parent's authoritative
-      revision lookup. A remembered maximum prevents known regression; a token prevents an invalidated
-      attempt from publishing; an authoritative selector establishes which revision was current
-      at that read. None freezes later source changes. Choose the simpler source lookup when
-      its cost is acceptable or the cache cannot retain the required guarantees.
-  - title: Exercise the competing orders
-    brief: Give a reproducible controlled schedule, first failing with unconditional publication,
-      then rejecting the same old fill with the token check. Also test publication before deletion,
-      reservation loss followed by a new token, duplicate completion and delayed invalidation.
-      Name the expected source, cache and caller outcomes separately. Make the remaining stale
-      interval visible rather than treating every rejected write as a freshness proof.
+  brief: >-
+    Takes over the late save that Freshness and invalidation describes: a fill that read
+    the mug at £20 before the commit and saves it after the delete. Builds the guard the
+    overview promises, one that refuses a save when the entry was invalidated after the
+    read began. Covers why atomic cache commands alone cannot prevent the late save; a
+    fill token reserved before the source read and revoked by the delete, as in Facebook's
+    memcache leases; the alternative of comparing source revisions, and why only the
+    source's commit order counts as a version; what the cache has not heard, such as
+    missing metadata or a restart or failover that loses a revocation, where unknown must
+    mean refuse; where the revision comes from; and testing the competing orders
+    deterministically rather than by filling one card and reading it back. Worked in
+    Redis, where it builds the collection's one fill token. Handling cache misses extends
+    that same token so that other callers can see a fill in progress and wait on it, and
+    Caching with Redis puts the guard into the complete read path. This article hands
+    both over explicitly, saying the guard protects nothing until it is in the code
+    readers copy.
+  replanned: 2026-12-01
 - key: cache-misses
   parent: index
-  topic: Cache misses, refresh and source protection
   title: Handling cache misses
-  brief: Keep useful requests within the source's capacity when a popular answer expires or
-    the cache becomes cold or unavailable. Follow P7's callers through shared fills, bounded
-    waiting and refresh, then widen the view to many keys competing for the same source. Choose
-    which work to admit and what the other callers receive. Redis is one implementation; a cache
-    outage must not remove the source's protection.
-  exit_questions:
-  - The north list of products under GBP 21.00 costs about 150 ms to compute and is requested
-    about 400 times a second across the fleet. Its shared entry expires with no protection.
-    Roughly how many computations start before the first fill lands, how does that compare
-    with the fleet's 40 fill slots, and what happens to the count if the source slows to 600
-    ms under that load?
-  - The shop runs 20 Server instances, each with per-process coalescing. Is that enough for
-    P7's card (about 250 requests a second, 20 ms fill) and for the under-GBP-21.00 list? Defend
-    adding or refusing a shared refresh lease for each, and say why the lease is an efficiency
-    mechanism rather than what keeps a published value correct.
-  - Server A takes a 200 ms refresh lease for the list, then its query stalls for 900 ms. Trace
-    what Server B does, how many source computations run and when, and which of A's later
-    cache operations must be refused. What did the lease lifetime fail to bound, and what
-    do you add at the source?
-  - Write a per-key in-flight wrapper of about 20 lines (Go singleflight or your language's
-    equivalent) in which each caller waits only until its own deadline, the shared load runs
-    under its own 120 ms budget that the first caller's cancellation cannot end, and a caller
-    whose deadline passes returns a still-permitted stale card or an error without starting
-    another source read.
-  - With XFetch and beta 1 on the list, roughly how long before expiry does the first refresh
-    start, and about how many refreshes per expiry should you expect across the fleet? When
-    is fixed jitter on refresh points enough instead, and why does neither help when Redis
-    restarts empty?
-  - Redis becomes unreachable at peak, with 20,000 card requests a second, a hit ratio near
-    94% and a source allowance of 2,000 fills a second. If every Server falls back to the
-    database, how much source demand arrives, and how much does per-process coalescing remove?
-    With two executing fills and a short deadline-checked queue per instance, what fraction
-    of requests get a full card, and what should the rest receive?
-  - Ten minutes after a cache failover the dashboard shows a hit ratio flat at 31%, database
-    CPU at 100%, 90 identical active card queries in pg_stat_activity with the oldest at 4.8
-    s, a 1 s application timeout, almost no successful fills and 2.7 attempts per request.
-    Name the state the system is in, explain why it is not recovering on its own, and give
-    the first two changes you would make.
-  - Redis restarts empty at peak and admission holds fills at 2,000 a second. Under the example's
-    popularity model, roughly how soon are the 1,000 most-requested cards back, and what share
-    of requests do they serve? Why would prewarming all 50,000 cards first slow recovery,
-    and which two measurements tell you when to admit more traffic?
-  - A teammate proposes protecting the database with a 50-connection pool on each Server and
-    no other limit. What does that allow across 20 instances, what do callers experience when
-    fills slow from 20 ms to 200 ms, and what limits would you specify instead, including
-    what must change when the fleet scales to 30 instances?
-  - The card loader, its database client and the edge proxy each make up to three attempts.
-    During a source brownout, how many source attempts can one request for one card cause,
-    where should retries live, and how are they budgeted?
-  heading:
-  - title: One expiry can start many reads
-    brief: Begin with P7 cached and several callers arriving just after its entry expires. Follow
-      each miss until the first fill completes, counting source reads and callers still waiting.
-      Define a cache stampede through that burst. Slow the source read while keeping arrivals
-      fixed to expose more overlapping work. Contrast the short burst with a flattering daily
-      hit ratio. Keep the timings and capacity in this drawing explicitly illustrative.
-  - title: Share the work for one key
-    brief: Give App A one in-flight fill per complete cache key. The first caller starts it;
-      later callers share its result or error. Recheck the cache after gaining fill ownership,
-      and remove the in-flight entry when the work ends. Show the source-read count falling
-      while the waiting callers remain visible.
-    heading:
-    - title: Bound the wait as well as the work
-      brief: Give callers a deadline and the shared loader its own bounded lifetime. One caller
-        leaving need not cancel work that others still need. Limit waiter count and memory,
-        propagate failure, and avoid releasing a source slot while timed-out work is still running.
-        Distinguish requesting cancellation from knowing the source stopped. A waiter whose
-        budget ends receives a permitted stale result or an explicit failure; it does not automatically
-        start another source read.
-    - title: Across application instances
-      brief: 'Add App B: a per-process map can now permit one fill in each process. Decide whether
-        this bounded duplication is acceptable before adding shared refresh ownership. For a
-        lease, draw a slow owner surviving its lease and a replacement owner starting. An owner
-        token checked atomically at publication and release can protect those cache operations
-        on the selected store; it does not cancel old source work or make the source and cache
-        one transaction. Preserve the freshness article''s validity rules and source-wide admission
-        even when lease service is unavailable.'
-  - title: Refresh while an answer is still usable
-    brief: Put an early refresh point and the last allowed serving time on one timeline. One
-      caller starts a refresh while others reuse the still-permitted answer. If refreshing fails,
-      the last allowed time still holds. Compare a hot key with an unused one to show what eager
-      refreshing can waste. Spread refresh or expiry times across keys with jitter, without
-      extending the agreed age allowance. Show why staggered deadlines do not solve a burst
-      on one key or the simultaneous loss of the whole cache.
-  - title: Limit source work across all keys
-    brief: 'Replace the repeated P7 calls with misses for different products: per-key coalescing
-      now has little to combine. Draw finite source execution slots, a bounded waiting area
-      and an explicit rejection path. Separate a limit on concurrent work from a limit on starts
-      per second; neither an unbounded queue nor a connection pool alone establishes a useful
-      response deadline. Choose limits from measured source capacity with room for checkout
-      and other uncached work. Count refreshes, warming and retries in the same budget. Show
-      how per-instance limits add across the fleet, so scaling App A into more instances cannot
-      silently multiply the intended source allowance.'
-  - title: When the cache is unavailable
-    brief: Make the cache call slow or fail, then follow the remaining request budget. Distinguish
-      a cache error from a missing key. Bounded cache waits and pending calls protect the application;
-      bounded source admission protects the dependency. Returning the source answer is useful
-      only when that work can be admitted. Where it cannot, use a still-permitted local copy,
-      an explicitly reduced result or a timely failure. Show how automatic retries can consume
-      the same scarce capacity again; any retries fit the overall deadline and budget. Briefly
-      explain controlled bypass and recovery probes if used, without turning the section into
-      a general circuit-breaker course.
-  - title: Return from a cold cache
-    brief: Bring the cache back empty while requests continue. Compare demand-driven fills with
-      a bounded warm-up of useful keys, both using the existing source allowance. A whole-dataset
-      prefill can compete with users and evict useful entries; it is not automatically a recovery
-      step. Reintroduce traffic or application instances gradually and stop the ramp when source
-      latency or admitted work shows the limit has been reached. Finish by exercising the complete
-      design with a slow fill, a failed refresher, many distinct misses and cache loss. Count
-      useful replies, rejected requests and actual source work separately. Operating a cache
-      owns the production rollout procedure.
+  brief: >-
+    Takes over misses that arrive together. Starts from the overview's five-request
+    stampede at the mug's expiry, its one fill per server, the empty cache's tenfold load
+    and the overload that stops the cache refilling. Covers how large a stampede grows
+    with arrival rate, fill time and the number of servers; sharing one fill within a
+    server and across servers through the shared cache, and bounding how long callers
+    wait. Across servers it refines the overview's "short-lived lock on the key": that
+    lock is a lease, which saves work rather than guaranteeing correctness, and it is the
+    same fill token Versioned cache fills built, extended so that other callers wait on
+    it. This article explains how the two uses relate, and why a stampede lock that a
+    delete does not revoke would not stop the late save. Covers refreshing
+    a popular entry before it expires, and spreading expiry times with jitter; limiting
+    fill work across all keys so the database stays within its capacity, and what callers
+    receive when work is refused, a limit that also protects the database when the cache
+    is unreachable; and the mechanism for refilling an empty cache gradually. Uses
+    Freshness and invalidation's decision on when an old copy may be served. Leaves
+    refusing a late save to Versioned cache fills; how the read path treats a slow or
+    failed cache (timeouts, errors kept apart from misses, retries, fallback) to Caching
+    with Redis; and the cold-start runbook, the standing test with the cache disabled and
+    failover to Operating a cache.
+  replanned: 2026-12-01
 - key: cache-memory
   parent: index
-  topic: Cache admission, eviction and memory
   title: Cache memory and eviction
-  brief: Choose which reusable answers deserve a limited memory budget and check that the choice
-    saves useful source work as requests change. Follow the shop's product cards through a small
-    cache, account for the bytes beyond their values, and compare admission and eviction on
-    the same request trace. Apply that understanding to Redis as one implementation, distinguishing
-    its policies and memory accounting from the illustrative model.
-  exit_questions:
-  - "At peak, with the example's popularity and a 30-second insertion TTL, about 35,000 cards are resident at a time and fills run near 1,200 a second. A card's value is about 1,000 bytes; measured in Redis 7.0.15 with its key and expiry, each card adds about 1,172 bytes. Does a 64 MiB `maxmemory` hold that working set? Would doubling it raise the 94% hit ratio, and which counter would you check before buying the memory?"
-  - "`MEMORY USAGE product:v1:north:P7:en-GB:GBP` reports 296 bytes for a 189-byte envelope. Where do the other bytes go, what does the figure leave out, and why is 50,000 × 296 bytes the wrong budget for the card namespace?"
-  - "The card cache moves to a shared Redis where it may use only about 6 MiB, room for some 5,000 cards. Even with a perfect policy that kept exactly the 5,000 most requested cards, roughly what hit ratio and fill rate result, how does that compare with the 2,000-fill allowance, and why will LRU do worse?"
-  - "To save memory, someone shortens the card TTL from 30 to 10 seconds with room for every card. A card requested more often than once per TTL costs about one fill per TTL; a rarer one misses every time. Roughly how much memory is freed, what happens to fills, and what should have been done instead?"
-  - "A teammate proposes a 4 KiB maximum entry size so large results cannot displace cards. North's under-GBP-21.00 list is about 20 KiB (Redis charges about 24 KiB), costs 150 ms to compute and is requested 400 times a second; P7's card is charged about 1.15 KiB, costs about 17 ms of database time and is requested 250 times a second; the 40,000th card is requested about once every 23 seconds. Compare the source work each saves per KiB, and defend a rule against the proposal."
-  - "P7 is written with `EX 30` at 12:00:00, and a request at 12:00:12 misses. Give the memory-related explanation, the counter that would distinguish it from expiry, and what the application must do in either case. Why does the entry's memory not necessarily become free at 12:00:30?"
-  - "A nightly export reads every one of the 50,000 cards once through the cache-aside path at 5,000 a second, against a cache with room for 20,000 cards. Under `allkeys-lru`, which cards lose their places, how large and how long is the damage to ordinary requests, and which costs more: that damage or the export's own reads? What would `allkeys-lfu` change, and what simple rule removes most of the problem?"
-  - "After the v2 card format ships, fills begin failing with `OOM command not allowed when used memory > 'maxmemory'.` `INFO` shows `maxmemory_policy:volatile-lru`, `evicted_keys:20000` that rose sharply and then stopped, `expired_keys:0`, `errorstat_OOM:count=19429` and `db0:keys=38571,expires=0,avg_ttl=0`. What happened, in what order, and what two configuration or code changes do you make? Write the Redis lines."
-  - "The card Redis runs in a 256 MiB container with `maxmemory 200mb` and is killed by the kernel during a replica full resynchronisation at peak. Just before, `used_memory` was about 200 MB and `used_memory_rss` about 230 MB, with `mem_not_counted_for_evict` growing. Why did `maxmemory` not protect the process, and how do you choose the limit instead?"
-  - "Write a replay of about 20 lines that takes a recorded trace of `(key, bytes, source_cost)` and a byte budget, applies LRU with a maximum entry size, and reports hits, source work remaining and source work saved. Using the article's 18-request trace, show where moving from 2 to 3 KiB stops saving work. Name two things the replay cannot tell you about Redis."
-  heading:
-  - title: The catalogue, the working set and the cache
-    brief: Begin with repeated requests for P7 among requests for other product cards. Draw
-      the requests beside the copies currently resident in memory, counting hits and source
-      reads. Define a working set over a chosen interval and distinguish it from the whole catalogue
-      and the subset that is worth keeping. Show why fitting useful repeated answers can matter
-      more than storing every product, and why a change in popular products changes that judgement.
-  - title: What one entry costs
-    brief: 'Build up one entry from its encoded value, complete key and bookkeeping. Show allocator
-      rounding or unused space as a further cost, keeping the byte diagram explicitly illustrative.
-      Compare equal entry counts with unequal value sizes: one large result can take the room
-      used by many product cards. Use representative size classes rather than multiplying every
-      entry by the size of P7. Explain how narrower representations or a size limit can help,
-      and what application work they add or leave behind.'
-    heading:
-    - title: Leave room for the rest of the process
-      brief: Place cached entries inside the larger process and host budget. Include connections,
-        temporary work, allocator retention and any enabled replication or persistence activity.
-        A configured cache allowance is not a promise about total resident memory. Use measured
-        headroom for the selected deployment rather than prescribing a universal percentage.
-  - title: Expiry does not reserve a place
-    brief: 'Give a card an expiry time, then evict it earlier to make room. Contrast time-based
-      expiry with removal under pressure: a still-usable copy can be absent and an expired entry''s
-      physical memory may be reclaimed later. The application must tolerate a miss before the
-      TTL ends. Keep the shared 30-second insertion TTL distinct from a source-age guarantee,
-      linking to freshness for that contract. Shortening TTL solely to reduce memory may increase
-      source reads; it is not a substitute for a memory budget.'
-  - title: Decide what enters and what leaves
-    brief: Fill a small cache, then make another answer arrive. Name eviction as choosing residents
-      to remove and admission as deciding whether the new answer deserves space at all. Reuse
-      the same labelled requests and sizes while changing one rule, so the reader sees which
-      later source reads each decision creates. Show a large one-use result displacing useful
-      cards, then keep it out with an explicit admission rule.
-    heading:
-    - title: Recent use and frequent use
-      brief: Derive least-recently-used and least-frequently-used choices from visible histories.
-        Run a recurring hot set, a one-time scan and a shift to new popular products. Show both
-        the appeal and the failure of each prediction; frequency needs a way to forget old popularity.
-        A reuse-based admission filter can resist scans but can also delay a newly popular answer.
-        Explain that none knows future requests.
-    - title: Count the work saved by the space
-      brief: Compare hits, occupied bytes and avoided source work for unequal answers. A higher
-        hit count need not save more costly work. Use a transparent small model to expose that
-        trade-off, not an invented universal ranking formula. Explain that a library's weight
-        limit may constrain occupancy without making its eviction policy optimise benefit per
-        byte.
-  - title: Put the budget into Redis
-    brief: Translate the general choices into maxmemory and an explicit policy for the worked
-      disposable cache. Explain allkeys versus volatile candidates, and show that noeviction
-      can refuse a fill while a successful source result is still available to return. Keep
-      non-disposable state outside this eviction budget. Redis samples eviction candidates and
-      approximates LRU and LFU; the exact trace model cannot predict its next victim.
-    heading:
-    - title: Measure entries and the process separately
-      brief: Use MEMORY USAGE on representative keys and INFO memory to distinguish allocations,
-        the dataset and process RSS. Explain that summing key estimates does not account for
-        every process cost, and that maxmemory excludes some replication and AOF buffering.
-        Briefly connect this to the earlier headroom drawing. Memcached's size-class allocation
-        and Caffeine's entry or weight limits illustrate why these details change with implementation;
-        avoid a product configuration catalogue.
-  - title: Check the choice against changing requests
-    brief: Replay representative requests with sizes, update or expiry events and source costs
-      recorded. Compare a smaller and larger budget, then a policy change, using the same inputs.
-      Include cold, steady, scan and shifted-hot-set phases; show where extra memory stops saving
-      much work. Verify the chosen implementation on a disposable instance before relying on
-      the model. Use eviction, expiry, rejected-fill and source-work observations to state what
-      would overturn the choice. Route ongoing incident diagnosis and rollouts to Operating
-      a cache, and cold-miss admission to Handling cache misses.
+  brief: >-
+    Takes over a cache that runs out of room. Starts from the overview's distinction
+    between eviction and expiry and the Redis defaults it showed: no memory limit, and
+    refusing writes once a limit is set. Starts from the reuse model in Deciding what and
+    where to cache, where lifetime limits reuse, and adds memory as the second limit: the
+    working set against the whole catalogue, and the share of requests a memory budget
+    can serve; what one entry costs
+    beyond its value, and the room the process needs beyond its data; why a TTL does not
+    reserve a place, and why expired entries can hold memory until they are reclaimed;
+    eviction and admission policies compared on the same request trace, from least
+    recently and least frequently used to an admission filter such as Caffeine's, judged
+    by the database work each saves, as that model weighs hits; a large value that displaces many
+    cards; and setting the budget and policy in Redis, including its sampled approximation
+    of least recently used, the allkeys and volatile policies, and measuring entries and
+    the process separately. Ends by checking the choice as traffic shifts. Leaves whether
+    an answer deserves caching to Deciding what and where to cache, limiting database
+    work as misses rise to Handling cache misses, handling a refused write in code to
+    Caching with Redis, and memory alerts, persistence and scaling in service to Operating
+    a cache.
+  replanned: 2026-12-01
 - key: redis
   parent: index
-  topic: Implementing an application cache with Redis
   title: Caching with Redis
-  brief: Implement and exercise a source-backed product-card cache. Follow one request through
-    a real Redis client, then make the same path handle unusable entries, cache failures and
-    bounded waiting. Keep the authoritative source responsible for accepted product changes.
-    Redis is the worked shared store; the application owns the key, representation, freshness
-    policy and fallback. The reader leaves with runnable code and an understanding of the decisions
-    needed to adapt it.
-  exit_questions:
-  - "Each Server sends about 1,000 card GETs a second with a 0.4 ms median round trip, through a redis-py client created once at startup with an ordinary pool of four connections. Roughly how many commands are in flight on one Server in normal service, and how many when Redis stalls so that every GET waits for its 10 ms timeout? What happens to the commands that find no free connection, and why must they and the timed-out ones reach the source only through the same source gate?"
-  - "The downloadable adapter now takes its timing and limits from the shop: the request's remaining 150 ms, a 10 ms cache command timeout, no client retries and a source gate of 2 per Server. For each setting, say which fact or policy it comes from. A teammate raises the source gate to 8 on all 20 Servers \"to cut `Busy` responses\". By how much can the fleet now exceed its source allowance, and what would you change instead?"
-  - "The database shows a read for P99 on every request for it, yet `GET product:v1:north:P99:en-GB:GBP` returns the not-found envelope and `TTL` returns 3. The read path contains `cached = decode(raw, ctx)` followed by `if cached: return cached`. What is wrong, which other values would the same test mishandle, and what is the fix?"
-  - "In one minute of logs, a Server's `GET` for P7 raises `TimeoutError` once, and later its source read for P8 raises a statement timeout. What should the adapter do with each, and what goes wrong if it treats the two alike, in either direction? Which exceptions does the adapter catch around cache commands, and which does it let propagate?"
-  - "Write the miss branch of the read path in about 15 lines: decode with an explicit miss sentinel, read the source inside the source gate and the request's remaining deadline, choose the 30- or 5-second TTL, and attempt the fill as one `SET … EX` whose failure, timeout or lack of remaining time leaves the source answer intact while source errors and cancellation propagate."
-  - "With the 150 ms request budget and the 10 ms command timeout, a teammate enables three retries on timeout with 10 ms backoff. During a Redis stall, how long can pass before the source read starts, how much of the budget is left for the optional fill if the source takes its 60 ms p99, and what happens if the source slows to 100 ms? Another teammate instead deletes the explicit `retry=` argument, saying the client's defaults are safe: with the pinned redis-py, what would a lookup do during the stall, and what in the adapter still stops it? What would you configure?"
-  - "A GET is cancelled by the request deadline after Redis has received it. What does Redis do with the command, why must the client discard that connection rather than return it to the pool, and what does it cost when the command timeout sits below Redis's latency under load? Why does the adapter not queue the failed fill and send it after reconnecting?"
-  - "After a backfill script, `TTL product:v1:north:P7:en-GB:GBP` returns -1. The price then changes to GBP 22.00 and the invalidating DEL times out. How long can GBP 20.00 be served, compared with a key written by the adapter? What did the script do, and why is `SET` followed by `EXPIRE` not a fix?"
-  - "The source commits P7's revision 2 at GBP 22.00, then the adapter's DEL times out and it returns `invalidation_confirmed = false`. Do you retry the DEL, retry the price update, or neither? What may readers see in the meantime, and what still goes wrong when the DEL succeeds?"
-  - "The north home page shows 24 product cards. Replace the per-card lookups with one batched read and one batched fill: write the read with `MGET`, decode each reply separately, read only the misses from the source, and fill them so each keeps its own 30- or 5-second TTL. Roughly what does the batch save over 24 sequential GETs at the 0.4 ms median, and what goes wrong with `asyncio.gather` of 24 GETs on the pool of four? Name two ways a list stored under one card's key, or a move to Redis Cluster, behaves differently from single GETs."
-  heading:
-  - title: Follow a product request
-    brief: Connect the familiar application, cache and source boxes to the actual client calls.
-      Read P7's complete key with GET; on a miss read the source, encode its product card and
-      save it with SET and EX in one command. Follow a second request to its hit. Show the returned
-      value beside the command that produced it, and make clear that Redis never calls the source
-      itself. Introduce the pinned client and disposable practice setup here.
-  - title: Reuse one client through the application
-    brief: Give the cache client and its connection pool a process lifetime, with creation at
-      startup and closure at shutdown. Show several requests sharing the pool rather than opening
-      a connection per lookup. Set a finite pool size and explain what happens when no connection
-      is available. Use the selected client's tested configuration explicitly; distinguish transport
-      connection limits from the application's limit on pending requests.
-  - title: Decide whether a value can be used
-    brief: 'Develop the decoding branch using four visible replies: absent key, valid product,
-      explicit not-found envelope and malformed or unsupported content. Check the envelope''s
-      schema and expected product context before reuse. The value''s format version differs
-      from its source revision. A successful source lookup of P99 can establish absence; a failed
-      lookup cannot. Use an explicit cache-miss sentinel rather than truthiness, so empty and
-      zero values are not silently treated as misses. Key design owns the full identity argument;
-      apply its contract here.'
-  - title: Keep the source result when a fill fails
-    brief: Complete the miss branch with a bounded source call and optional cache fill. If the
-      source succeeds but SET fails, the request still has its source result. If the source
-      fails, preserve that failure instead of writing an invented absence. Keep cache errors
-      observable and distinguish a temporary unavailable cache from an authentication, schema
-      or command fault that needs repair. A cache error may allow fallback only through the
-      source-work budget; it must not create unlimited database work.
-  - title: Fit the cache inside the request deadline
-    brief: Draw a request's remaining time through connection acquisition, GET, source work
-      and optional SET. Configure connection and command limits together with an overall application
-      deadline. Make the retry policy explicit so hidden retries cannot consume the source's
-      remaining time. Contrast a slow read with a slow optional fill and show which result the
-      caller gets. Cancellation stops waiting and the selected client cleans up its connection;
-      it does not retract a command already received by Redis. Avoid unbounded detached fills
-      or replaying an old payload after reconnect. The misses article owns fleet-wide admission
-      and request coalescing.
-  - title: Change the source, then invalidate
-    brief: Update the source to revision 2 and invalidate the same key only after its commit
-      succeeds. Follow the next miss to GBP 22.00. A failed invalidation does not undo that
-      committed update, and a timed-out mutation must not be blindly repeated as though the
-      source certainly rejected it. Reuse the native lab's delayed revision-1 fill to show the
-      remaining race briefly, then link to freshness and its versioned-fill child for stronger
-      designs. SET with a fresh expiry controls entry lifetime; it cannot certify source age.
-      Reads that need authoritative current state bypass this cached card.
-  - title: Exercise the complete adapter
-    brief: Join the developed branches in one downloadable adapter and a small driver with a
-      clearly labelled source model. Demonstrate miss/hit, expiry, malformed and obsolete entries,
-      negative results, source failure, rejected optional fills, exhausted resources and cancellation.
-      Record what was run against Redis and what was injected by the test harness. Let the reader
-      change one condition and inspect the result and source-call count. End by identifying
-      the application-specific source adapter, freshness allowance, capacity and access settings
-      to supply before operating the design.
+  brief: >-
+    Takes over turning the overview's bare cache-aside sketch into the complete read
+    path, the version readers will copy. Builds north's card cache in Python against a
+    real Redis, following the mug's request: one client shared across the application,
+    with connection, command and pool limits that fit the request's deadline; telling a
+    hit, a miss, a cached absence and an unusable entry apart; and owning what the read
+    path does when the cache is slow or fails, as the overview promises: time limits on
+    cache calls, errors kept apart from misses in code and counts, no retries that spend
+    the request's time, a fallback that stays inside Handling cache misses' limits on
+    fill work, and a save that can fail without failing the request. Assembles the guarded
+    fill: the fill token from Versioned cache fills, which refuses a late save, with the
+    waiting Handling cache misses adds to it, so one token does both jobs. Also covers
+    fetching many cards in one round trip and the commit-then-delete update, saying
+    plainly that it is the overview's bare delete and that the reliable delete (outbox or
+    change data capture) is in Freshness and invalidation. Exercises every branch against
+    a local Redis, including a stalled one and a late save. Applies the key and handling
+    of unusable entries from Cache keys and lifetimes from Freshness and invalidation
+    rather than deciding them. Says where Valkey or another client differs. Leaves
+    deployment, access control and monitoring to Operating a cache.
+  replanned: 2026-12-01
 - key: operating-caches
   parent: index
-  topic: Operating and changing an application cache
   title: Operating a cache
-  brief: Decide whether the cache is still helping the application, locate the cause when it
-    is not, and change or recover it without overwhelming the source or returning unacceptable
-    answers. Follow the shop's product-card service through a latency incident, a loss of useful
-    hits and a change of cached representation. Redis supplies concrete observations and deployment
-    examples; the operating questions apply to other caches too. Earlier articles own the mechanisms;
-    this article joins their evidence into actions and checks the result.
-  exit_questions:
-  - "Ten minutes after a release, Redis `INFO stats` differences over 60 s give a 94% server hit ratio, as before, yet about 10,000 card fills a second are demanded of the source and admission is refusing most of them. The application's own outcome counters show 9,000 found values a second rejected as `unsupported schema`. What is the valid-hit ratio, why could `keyspace_hits` not show it, and what do you do first? A later 60-second sample shows `keyspace_hits` falling by 41 million: what happened, which `INFO` field confirms it, and how do you read that interval? How would the same fields differ if the endpoint had failed over to the replica?"
-  - "Two incidents each raise the product-card cache-lookup span from about 1 ms to 30 ms at p99. In the first, `SLOWLOG GET` is empty at the default 10 ms threshold, `GET`'s `usec_per_call` in `INFO commandstats` is unchanged, `total_connections_received` is climbing by thousands a second and traces show 27 ms before the command is sent. In the second, `SLOWLOG` holds repeated `KEYS product:*` entries of about 35 ms each, from an administrative script's client address. Where does each wait sit, why does a quiet slow log not clear the first, why can a lookup take 30 ms despite a 10 ms command timeout, and why is raising that timeout to 50 ms the wrong first change in both?"
-  - "Over a sale, traffic rises to 36,000 card requests a second and the hit ratio stays near 94%, because the promotion spreads requests across many products. What happens to card fills against the 2,000-a-second allowance? Separately, at normal traffic the valid-hit ratio falls from 94% to 85% over an hour. For each evidence set, name the likely cause and one intervention: (a) `evicted_keys` rising by about 900 a second with `used_memory` at `maxmemory`; (b) eviction and expiry flat, application fills failing with `OOM command not allowed`; (c) eviction flat, and distinct card keys requested per minute doubled after `en-IE` and `EUR` variants launched. After the change, which two measurements show it helped users rather than merely refusing more of them?"
-  - "P7 commits revision 2 (GBP 22.00) at 12:00:00.000 and its card key is deleted at .020. A sampler compares served cards with a later source read and flags two mismatches: a revision 1 card served at .010 and checked at .300, and a revision 1 card served at 12:00:05. The card's promise is a maximum source observation age of 30 s. Which, if either, violates the promise, what must the cached envelope carry to decide, what does the second sample tell you even if it is within the promise, and which other cached answer do you check?"
-  - "Defend either one replaceable Redis instance or a primary with one replica under Sentinel for the card cache. Assume a supervisor restarts a failed single instance empty in about 10 s (invented), Sentinel runs with its default 30 s `down-after-milliseconds`, and while the cache is unreachable admission lets about 2,000 of 20,000 requests a second get a full card. What does the replica buy in unreachable time and in warm entries, what does it add in risk, what must be true of the Sentinels' number and placement and of the primary's restart policy, and what would change your answer?"
-  - "The primary acknowledges the deletion of P7's revision 1 card, then fails before the replica applies it; Sentinel promotes the replica. Trace what the next P7 request returns, for how long under the 30-second insertion TTL, and why that bound is not the freshness promise. State the recovery rule you would adopt for the promoted node's entries, and the client behaviour you test during the switch, with the 10 ms command timeout and 150 ms budget. What changes in that test if the deployment is a managed service whose primary endpoint is a DNS name?"
-  - "An engineer enables RDB snapshots every 5 minutes so that a restart \"comes back warm\". The process crashes 2 minutes after a snapshot and restarts from it. How many card entries survive the load, and why? Would append-only persistence with `everysec` do better, and what could it restore that invalidation had meant to remove while Redis was down? Which `INFO persistence` fields show what the load kept and what it discarded as already expired? Separately, nobody configured persistence on the replicated pair at all: what does Redis do by default at 1,200 fills a second, and if the primary were set to run without persistence and restart automatically, what would happen to its replica?"
-  - "A teammate proposes a three-shard Redis Cluster \"to spread the load of the hot products\". What does it do for P7 at 250 requests a second and the list at 400, and does 50,000 cards at 20,000 lookups a second need it at all, and how would you find out which keys or slot are actually hot? Why does sharding not divide the work of one hot key, and what would you do if one key really were too hot for one instance?"
-  - "Write a Redis ACL user for the card service that may read, write and delete only north's `product:v1:` keys, plus what the client sends on connecting. Show the commands that prove a permitted `GET` and a forbidden `FLUSHALL` for that identity without risking data, and describe how you rotate its password without dropping traffic. What must change about the `default` user, and what does this ACL not decide?"
-  - "Card format v2 needs a new namespace. With v1 at 94% and 20,000 requests a second, roughly what worst-case fill demand does the first second bring if you move 1%, 10% or 50% of traffic to cold v2, and which first step fits the 2,000-a-second allowance? Write the change record's permit, stop and rollback conditions with numbers, including why rollback to v1 is unsafe if v1 invalidation stopped, and why a successful `PING` is not the readiness check after a cold restart."
-  heading:
-  - title: Measure what the application receives
-    brief: Follow one request through a valid hit, a miss, an unusable cached value and a cache
-      error. Record application outcomes, latency distributions, cache lookup and fill times,
-      source attempts and admitted source work. Distinguish a key found by Redis from an answer
-      the application can reuse. Read counter differences over the same interval, accounting
-      for restarts and resets, rather than dividing unrelated totals. Redis INFO supplies useful
-      server counters; it does not identify the application's request, freshness policy or final
-      result. Use a compact annotated service view whose signals map to the request path.
-  - title: Follow a slow request
-    brief: 'Compare two product-card incidents with the same increased client latency. In one,
-      Redis command execution grows; in the other, the wait is in the client pool, connection,
-      network or application. Locate the wait with a trace and corresponding server evidence
-      before choosing a change. Explain why a quiet SLOWLOG does not clear the whole cache path:
-      its timing excludes communication with the client. Check payload size, client resource
-      pressure and connection churn where the evidence points. Preserve the deadline and pending-work
-      limits developed in Caching with Redis.'
-  - title: Explain the extra source work
-    brief: Keep request volume beside valid hits, source work and source latency. Show that
-      a steady hit ratio can hide growing source demand when traffic grows, and that a falling
-      ratio has several causes. Compare a cold namespace, expiring entries, eviction, changed
-      request variants and repeated failures to store useful fills. Join application outcomes
-      with Redis expired and evicted counters, rejected commands and memory measurements. Choose
-      one supported intervention, then check whether useful work and user outcomes improve.
-      The memory and misses articles own policy derivation and admission mechanisms; refer to
-      them without repeating them.
-  - title: Check the answers as well as their speed
-    brief: Revisit the P7 price change with a fast cache that continues returning revision 1.
-      Show which recorded revision, observation age, invalidation progress or carefully sampled
-      source comparison would expose the problem. A later source read may observe a change made
-      after the cached response, so a difference alone does not prove that the response violated
-      its promise. Evaluate the stated age or version requirement at the appropriate point.
-      Trace all affected representations and current access checks when needed. A high hit ratio
-      and low latency cannot establish validity; the freshness article owns the repair mechanisms.
-  - title: Choose the failure you can recover from
-    brief: Draw the application, source and selected shared-cache deployment. Compare one replaceable
-      Redis instance with a replicated deployment when an outage would otherwise exceed the
-      source budget. Replication can improve cache availability but asynchronous failover can
-      lose acknowledged cache writes or invalidations and expose older copies. A recovered endpoint
-      does not prove that its data meets the freshness contract. Explain how the client discovers
-      or reconnects to the current endpoint, and test its bounded behaviour during the transition.
-      Managed services take on operational work; their client and data guarantees still need
-      checking.
-    heading:
-    - title: Memory, restart and scale
-      brief: Decide whether persistence helps the disposable cache recover a useful working
-        set, considering saved load, restart time and the validity of restored entries. An empty
-        restart can be preferable when safe rebuilding is already budgeted; replication without
-        persistence can also propagate an empty restarted primary. If one node cannot hold or
-        serve the useful set, explain that Redis Cluster distributes keys and requires a client
-        that handles redirects. One hot key still has one slot owner; adding shards does not
-        divide that key's work. Multi-key protocols must fit the chosen topology. Keep provisioning
-        commands and general cluster administration in the product documentation.
-    - title: Limit access to the cache
-      brief: Keep the shared store reachable only from the systems that need it and protect
-        connections with the deployment's TLS and authentication setup. Give the application
-        the commands and key patterns it needs, while administration uses a separate identity.
-        In Redis, a key prefix alone does not restrict commands such as FLUSHALL. Verify both
-        a permitted product operation and a forbidden administrative operation for the configured
-        identity. Rotate credentials with a tested reconnection path. These store permissions
-        do not replace the application's decision about which reader may see an answer.
-  - title: Rehearse the change and the recovery
-    brief: Follow a product-card format change from v1 to v2 through a small rollout, wider
-      traffic and possible rollback. Keep old and new readers compatible with what they can
-      encounter, or give formats separate namespaces. Show the extra memory and source demand
-      while two namespaces coexist. Source changes must still invalidate every live representation.
-      A rollback must not trust an old namespace whose invalidations have stopped. Increase
-      the rollout only while application latency, source budget, validity and error behaviour
-      meet their declared limits; stop or reverse it when they do not.
-    heading:
-    - title: Bring a cold cache back gradually
-      brief: 'Rehearse cache unavailability and an empty cache with the same bounded source
-        path used in normal service. Admit a controlled amount of warm-up and request work together,
-        observe useful hits returning, and increase traffic only as the source remains healthy.
-        A responding Redis PING is not a warm-cache or application-readiness test. Prefer rebuilding
-        useful answers to indiscriminate full-dataset warming. End with a short worked change
-        record: what changed, the observation that permits the next step, the stop condition
-        and the rollback or recovery path.'
+  brief: >-
+    Takes over running and changing a cache in service. Starts from the overview's
+    warnings that a steady hit ratio can hide trouble and that a database scaled down to
+    match its cache fails when the cache goes. Covers measuring what the application
+    receives (usable hits rather than the store's key hits, fill rate, database load and
+    request latency) and reading Redis's own counters correctly; following a slow request
+    to its cause, whether the network, the client, a slow command or the store; explaining
+    a rise in database work, from a lifetime change, eviction, a key change or new
+    traffic; checking answers as well as speed by sampling cached values against the
+    source; choosing a deployment by the failure you can recover from, a single
+    replaceable instance or a primary with a replica, and what persistence and failover
+    do and do not keep warm; caches in more than one region as a deployment, and failing
+    over between regions, using Freshness and invalidation's account of keeping each
+    region's copy current; limiting who can reach the cache; scaling, including a hot key
+    that sharding cannot spread; and rolling out a format or key change. Owns the standing
+    test with the cache disabled and the runbook for bringing a cold cache back, using
+    the refill mechanism from Handling cache misses. Earlier articles own the mechanisms;
+    this one joins their evidence into actions and checks the result.
+  replanned: 2026-12-01

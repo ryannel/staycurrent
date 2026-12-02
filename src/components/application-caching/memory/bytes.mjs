@@ -1,99 +1,311 @@
-// Figure 3: what one entry costs in Redis 7.0.15, and how much room a large answer takes.
-// Observed on a disposable Redis 7.0.15 (jemalloc 5.3.0): MEMORY USAGE 296 for the 189-byte
-// P7 envelope; 1,131 and 1,172 bytes a key added in bulk for 1,000-byte cards without and with
-// an expiry; MEMORY USAGE 1,112 for one such card and 24,664 for a 20,480-byte list
-// (evidence/cache-memory/redis-memory-runs.txt). The split of 296 follows object.c's
-// memoryCommand and jemalloc's size classes in the 7.0.15 source.
-import { block, chip, ease, makeScene, path, phase, svg, text } from './ink.mjs';
+// What one entry costs (entry) and what the process holds beyond its entries (process).
+// Byte counts are the ones observed on Redis 7.0.15 in model.mjs's `measured`.
+import { axis, bar, chip, ease, makeScene, path, phase, pulse, svg, text } from '../bounce/ink.mjs';
+import { measured, MiB } from './model.mjs';
 
-const rows = [
-  { label: 'Value · 224-byte block', note: '189 B card, 4 B header and end, 31 B rounding', parts: [[189, '--c0'], [4, '--ink'], [31, '--c0', 'dash']] },
-  { label: 'Object header · 16 B', parts: [[16, '--muted']] },
-  { label: 'Key · 32-byte block', note: '29 B key, 3 B header, end and rounding', parts: [[29, '--c1'], [3, '--ink']] },
-  { label: 'Hash-table entry · 24 B', parts: [[24, '--muted']] },
+const fmt = n => Math.round(n).toLocaleString('en-GB');
+const outcomeLine = (W, H, lines, small) => text(W / 2, H - 16, lines[small ? 1 : 0], { size: small ? 19 : 20, weight: 600 });
+
+// ---- One entry ----------------------------------------------------------------------
+// Segments in the order the article explains them. `hollow` marks allocator rounding:
+// bytes reserved but unused.
+const M = measured;
+const tableShare = M.perCard - M.mugUsage, expiryShare = M.perCardWithExpiry - M.perCard;
+// Colours by kind: blue is the card, amber the key, plum Redis's own bookkeeping, and
+// dashed boxes bytes the allocator reserves but nothing uses.
+const keyParts = [
+  { name: 'object header', bytes: 16, colour: '--c3' },
+  { name: 'the key, with its length and end', bytes: 38, colour: '--c2' },
+  { name: 'rounding the key up to 48 bytes', bytes: 10, colour: '--muted', hollow: true },
+  { name: 'table entry linking key to value', bytes: 24, colour: '--c3' },
+  { name: 'share of the table’s slots', bytes: tableShare, colour: '--c3', bulk: true },
+  { name: 'recording the expiry', bytes: expiryShare, colour: '--c3', bulk: true },
 ];
-
-function entry(t, small) {
-  const W = small ? 440 : 760, H = small ? 640 : 520;
-  const px = small ? 1.6 : 1.85, bx = small ? 40 : 330, lx = small ? 40 : 40;
-  let s = '', y = small ? 40 : 52;
-  rows.forEach((row, i) => {
-    const p = ease(phase(t, 0.05 + i * 0.13, 0.17 + i * 0.13));
-    const by = small ? y + (row.note ? 54 : 26) : y - 14;
-    s += text(lx, y + 6, row.label, { size: 19, weight: 600, anchor: 'start', opacity: p > 0 ? 1 : 0.35 });
-    if (row.note) s += text(lx, y + 32, row.note, { size: 16, colour: '--muted', anchor: 'start', opacity: p > 0 ? 1 : 0.35 });
-    let x = bx;
-    for (const [bytes, colour, style] of row.parts) {
-      const w = bytes * px * p;
-      s += block(x, by, w, 30, colour, { fill: style !== 'dash', dash: style === 'dash' ? '4 3' : '' });
-      x += bytes * px;
-    }
-    y += small ? (row.note ? 102 : 74) : (row.note ? 82 : 66);
-  });
-  const total = ease(phase(t, 0.62, 0.72));
-  const ty = small ? y + 4 : y + 10;
-  if (total > 0) {
-    s += `<g opacity="${total.toFixed(2)}">`;
-    s += path(`M${lx} ${ty - 22}H${small ? W - 40 : W - 40}`, { colour: '--line', width: 1.2 });
-    s += chip(lx, ty + 10, 'MEMORY USAGE reports 296 B', '--cache', { anchor: 'start', size: small ? 18 : 20 });
-    s += '</g>';
-  }
-  const rest = ease(phase(t, 0.78, 0.9));
-  if (rest > 0) {
-    const ry = ty + (small ? 70 : 74);
-    s += `<g opacity="${rest.toFixed(2)}">`;
-    s += text(lx, ry, 'Not in that report:', { size: 19, weight: 600, anchor: 'start' });
-    const bx2 = small ? lx : bx;
-    const by2 = small ? ry + 22 : ry - 22;
-    s += block(bx2, by2, 41 * px, 30, '--muted', { fill: false, dash: '4 3' });
-    s += text(bx2 + 41 * px + 10, by2 + 21, 'expiry entry ≈ 41 B', { size: 17, anchor: 'start' });
-    s += block(bx2, by2 + 42, 19 * px, 30, '--muted', { fill: false, dash: '4 3' });
-    s += text(bx2 + 19 * px + 10, by2 + 63, 'table buckets and other ≈ 19 B', { size: 17, anchor: 'start' });
-    s += '</g>';
-  }
-  return svg(s, small, W, H);
-}
-
-function sizes(t, small) {
-  const W = small ? 440 : 760, H = small ? 550 : 430;
-  const x0 = 40, span = W - 80, px = span / 24664;
-  let s = '';
-  const step = (i) => ease(phase(t, 0.05 + i * 0.22, 0.25 + i * 0.22));
-  // A card, charged with its key and expiry.
-  let y = 44, p = step(0);
-  s += text(x0, y, 'The shop’s real card · 1,000 B value', { size: 19, weight: 600, anchor: 'start' });
-  s += text(x0, y + 26, small ? 'not the 189 B example card' : 'larger than the 189 B example card', { size: 16, colour: '--muted', anchor: 'start' });
-  y += 26;
-  s += block(x0, y + 18, 1172 * px * p, 30, '--c0');
-  s += text(x0 + 1172 * px + 12, y + 40, small ? '1,172 B, all costs counted' : '1,172 B with key, expiry and table', { size: 17, colour: '--muted', anchor: 'start', opacity: p });
-  // The list page.
-  y += small ? 110 : 100; p = step(1);
-  s += text(x0, y, 'Under-GBP-21.00 list · 20,480 B value', { size: 19, weight: 600, anchor: 'start' });
-  s += block(x0, y + 18, 20480 * px * p, 30, '--c2');
-  s += block(x0 + 20480 * px, y + 18, (24664 - 20480) * px * phase(t, 0.4, 0.5), 30, '--c2', { fill: false, dash: '4 3' });
-  if (t >= 0.48) s += text(x0 + span, y + 82, '24,664 B: the next block up', { size: 17, colour: '--muted', anchor: 'end' });
-  // The same room, in cards.
-  y += small ? 130 : 124; p = step(2);
-  s += text(x0, y, 'The same room holds 21 cards', { size: 19, weight: 600, anchor: 'start' });
-  const n = Math.round(21 * p);
-  for (let i = 0; i < n; i++) s += block(x0 + i * 1172 * px + 1, y + 18, 1172 * px - 2, 30, '--c0', { rx: 3 });
-  if (t >= 0.85) s += chip(W / 2, y + (small ? 110 : 100), 'One list needs the room of 21 cards', '--ink', { size: small ? 18 : 20 });
-  return svg(s, small, W, H);
-}
-
-const alt = {
-  entry: 'The example’s small card in Redis 7.0.15. The 189-byte JSON value sits in a 224-byte block with a 3-byte header, a final zero byte and 31 bytes of rounding. A 16-byte object header, a 32-byte block for the 29-byte key and a 24-byte hash-table entry bring MEMORY USAGE to 296 bytes. Not in that report: an expiry entry of about 41 bytes and about 19 bytes of hash-table buckets and other overhead per key.',
-  sizes: 'The shop’s real cards are larger than the 189-byte example: a card of about 1,000 bytes costs about 1,172 bytes with its key, expiry and share of the table. The 20,480-byte list page is charged 24,664 bytes, because it needs the next block size up. The list needs the room of 21 cards.',
+const valueParts = (value, block) => [
+  { name: 'the card itself', bytes: value, colour: '--c1' },
+  { name: 'string length and end', bytes: 6, colour: '--c3' },
+  { name: `rounding up to a${block === 896 ? 'n' : ''} ${fmt(block)}-byte block`, bytes: block - value - 6, colour: '--muted', hollow: true },
+  ...keyParts,
+];
+const entryVariants = {
+  card: { value: M.cardBytes, usage: M.mugUsage, parts: valueParts(M.cardBytes, 896) },
+  fits: { value: 890, usage: M.mugUsage, parts: valueParts(890, 896) },
+  over: { value: 891, usage: M.overBoundaryUsage, parts: valueParts(891, 1024) },
 };
+function drawEntry(t, variant, small) {
+  const v = entryVariants[variant] ?? entryVariants.card;
+  const total = v.parts.reduce((s, p) => s + p.bytes, 0);
+  const usage = v.parts.filter(p => !p.bulk).reduce((s, p) => s + p.bytes, 0);
+  const W = small ? 440 : 760, X0 = small ? 20 : 40, X1 = small ? 420 : 720;
+  const rowH = small ? 44 : 34, BY = small ? 92 : 84, LY = small ? 190 : 168;
+  const H = LY + (v.parts.length + 1) * rowH + (small ? 150 : 110);
+  const scale = (X1 - X0) / 1500; // bytes to pixels, the same in both variants
+  const shown = v.parts.length * phase(t, 0.05, 0.75);
+  let marks = '', labels = '';
+  labels += text(X0, BY - 34, small ? 'card:v1:north:mug:en-GB:GBP:public' : 'card:v1:north:mug:en-GB:GBP:public, as Redis 7.0 stores it', { size: small ? 15 : 16, anchor: 'start', colour: '--muted' });
+  let x = X0, sum = 0;
+  v.parts.forEach((p, i) => {
+    const grow = Math.max(0, Math.min(1, shown - i));
+    if (grow <= 0) return;
+    const w = p.bytes * scale * ease(grow);
+    marks += p.hollow
+      ? `<rect x="${x.toFixed(1)}" y="${BY - 14}" width="${Math.max(1, w).toFixed(1)}" height="28" rx="2" fill="none" stroke="var(--muted)" stroke-width="1.2" stroke-dasharray="3 3"/>`
+      : `<rect x="${x.toFixed(1)}" y="${BY - 14}" width="${Math.max(1, w).toFixed(1)}" height="28" rx="2" fill="var(${p.colour})"/>`;
+    x += p.bytes * scale * ease(grow); sum += p.bytes * grow;
+    // The legend row, in the data register: a swatch, a name and its bytes.
+    const ry = LY + i * rowH + (i >= 7 ? rowH : 0);
+    marks += p.hollow ? `<rect x="${X0}" y="${ry - 13}" width="18" height="18" rx="2" fill="none" stroke="var(--muted)" stroke-dasharray="3 3"/>` : `<rect x="${X0}" y="${ry - 13}" width="18" height="18" rx="2" fill="var(${p.colour})"/>`;
+    labels += text(X0 + 30, ry + 2, p.name, { size: small ? 16 : 17, anchor: 'start', opacity: Math.min(1, grow * 2) });
+    labels += text(X1, ry + 2, `${fmt(p.bytes)} B`, { size: small ? 16 : 17, anchor: 'end', weight: 600, opacity: Math.min(1, grow * 2) });
+  });
+  // Where MEMORY USAGE stops: the bulk-only rows sit below a rule.
+  const ruleY = LY + 7 * rowH - 4;
+  if (shown > 7) {
+    marks += path(`M${X0} ${ruleY - rowH / 2 + 4}H${X1}`, { colour: '--line', width: 1 });
+    // Capitals run wider than chipWidth assumes, so pad the label with no-break spaces.
+    labels += chip(X1, ruleY, `\u00a0MEMORY USAGE: ${fmt(usage)}\u00a0`, '--cache', { anchor: 'end', size: 15 });
+  }
+  if (shown >= v.parts.length) {
+    const ty = LY + (v.parts.length + 1) * rowH + 4;
+    marks += path(`M${X0} ${ty - 20}H${X1}`, { colour: '--line', width: 1 });
+    labels += text(X0, ty + 8, variant !== 'card' ? (small ? 'With the same shared costs' : 'With the same shared costs, about') : (small ? 'Added to used memory' : 'Added to the server’s memory, measured in bulk'), { size: small ? 16 : 17, anchor: 'start', weight: 600 });
+    labels += text(X1, ty + 8, `${fmt(total)} B`, { size: small ? 16 : 17, anchor: 'end', weight: 600 });
+    labels += pulse(t * 10, 7.6, X0 + total * scale, BY, '--c1', 12);
+  }
+  // A running total on the bar.
+  labels += text(Math.min(x + 8, X1 - 4), BY + 46, `${fmt(sum)} bytes`, { size: 15, colour: '--muted', anchor: x + 8 > X1 - 90 ? 'end' : 'start' });
+  const jump = M.overBoundaryUsage - M.mugUsage;
+  if (t >= 0.9) labels += outcomeLine(W, H, {
+    fits: [`An 890-byte card still fits the 896-byte block: ${fmt(M.mugUsage)} bytes, as for ${fmt(M.cardBytes)}`, `890 bytes: still ${fmt(M.mugUsage)}, as for ${fmt(M.cardBytes)}`],
+    over: [`One byte more, 891: ${jump} more bytes of memory than 890`, `891 bytes: ${jump} more than 890`],
+  }[variant] ?? [`An ${fmt(M.cardBytes)}-byte card costs about ${fmt(M.perCardWithExpiry)} bytes`, `${fmt(M.cardBytes)}-byte card: ${fmt(M.perCardWithExpiry)} bytes`], small);
+  return svg(marks + labels, small, W, H);
+}
+export const entry = makeScene({
+  title: 'What one card costs',
+  duration: 11000,
+  defaultVariant: 'card',
+  actions: [{ value: 'card', label: `The ${fmt(M.cardBytes)}-byte card` }, { value: 'fits', label: 'An 890-byte card' }, { value: 'over', label: 'An 891-byte card' }],
+  draw: drawEntry,
+  alt: `The memory the mug’s ${fmt(M.cardBytes)}-byte card takes in Redis 7.0, built up piece by piece: the card, 6 bytes of string length and end, ${896 - M.cardBytes - 6} bytes of rounding up to an 896-byte block, a 16-byte object header, the 34-byte key with its length and end, 10 bytes rounding the key up to 48, and a 24-byte table entry, which together are the ${fmt(M.mugUsage)} bytes MEMORY USAGE reports. Measured in bulk, each card also adds about ${tableShare} bytes of the table’s slots and ${expiryShare} bytes for its expiry, ${fmt(M.perCardWithExpiry)} bytes in all.`,
+  altFor: v => v === 'over'
+    ? `The same entry with an 891-byte card. The card and its 6 bytes of length and end no longer fit an 896-byte block, so the allocator hands out 1,024 bytes and ${1024 - 897} bytes are rounding. MEMORY USAGE reports ${fmt(M.overBoundaryUsage)}, ${M.overBoundaryUsage - M.mugUsage} bytes more than for an 890-byte card.`
+    : v === 'fits'
+      ? `The same entry with an 890-byte card. The card and its 6 bytes of length and end fill the 896-byte block exactly, with no rounding, so MEMORY USAGE reports ${fmt(M.mugUsage)}, the same as for the ${fmt(M.cardBytes)}-byte card.`
+      : entry.alt,
+  textAlternative: `The mug’s card, ${fmt(M.cardBytes)} bytes: card ${M.cardBytes}; string length and end 6; rounding to an 896-byte block ${896 - M.cardBytes - 6}; object header 16; key with length and end 38; key rounding 10; table entry 24. That is ${fmt(M.mugUsage)}, what MEMORY USAGE reports. Measured by loading all 10,000 cards, each also adds about ${tableShare} bytes of the table’s slots and ${expiryShare} for its expiry: ${fmt(M.perCardWithExpiry)} bytes. An 890-byte card fills the 896-byte block exactly and MEMORY USAGE still reports ${fmt(M.mugUsage)}. An 891-byte card: the rounding becomes ${1024 - 897} bytes, to a 1,024-byte block, and MEMORY USAGE reports ${fmt(M.overBoundaryUsage)}.`,
+  caption: 'Where the memory for the mug’s card goes in Redis 7.0.15, measured on a test server. The bar is drawn to scale, in the order of the rows: blue is the card, amber the key, plum Redis’s own bookkeeping, and dashed boxes are bytes the allocator reserves but nothing uses.',
+});
 
-export const bytes = makeScene({
-  title: 'What one entry costs',
-  duration: 6000,
-  defaultVariant: 'entry',
-  actions: [{ value: 'entry', label: 'The 189 B example card' }, { value: 'sizes', label: 'A real card and a list' }],
-  draw: (t, v, small) => (v === 'sizes' ? sizes : entry)(t, small),
-  alt: alt.entry,
-  altFor: v => alt[v] ?? alt.entry,
-  textAlternative: 'For the example’s 189-byte P7 card under its 29-byte key, Redis 7.0.15 reports MEMORY USAGE of 296 bytes: a 224-byte block holding the value with its 3-byte header, terminator and 31 bytes of rounding; a 16-byte object header; a 32-byte block for the key; and a 24-byte hash-table entry. Loading 50,000 cards in bulk shows two more costs per key that the report omits: about 41 bytes for the expiry entry and about 19 bytes of hash-table buckets and other table overhead. The shop’s real cards are larger than the example, about 1,000 bytes, and each adds about 1,172 bytes with its key and expiry. The 20,480-byte list page is charged 24,664 bytes, the room of 21 such cards.',
-  caption: 'Measured on Redis 7.0.15 with jemalloc. The first view splits the 189-byte example card’s 296 bytes, following Redis’s source; the second uses the shop’s real 1,000-byte card. Widths are proportional to bytes within each view.',
+// ---- Entries against the process ---------------------------------------------------
+// Each stage is a column: the data Redis counts (blue), memory outside the count (plum),
+// and the line the operating system sees (RSS). All values are from lab-output.txt. The
+// three tabs share one scale so their columns can be compared.
+const LIMIT = MiB(M.replica.maxmemory);
+const MAX = 160, TICKS = [0, 40, 80, 120, 160];
+const processVariants = {
+  replica: {
+    stages: [
+      { label: ['10,000 cards,', 'replica keeping up'], counted: MiB(M.replica.before.used), rss: MiB(M.replica.before.rss) },
+      { label: ['Replica stalls;', '100,000 writes'], counted: MiB(M.replica.stalled.used - M.replica.stalled.notCounted), outside: MiB(M.replica.stalled.notCounted), outsideLabel: 'waiting for the replica', rss: MiB(M.replica.stalled.rss) },
+      { label: ['Replica', 'catches up'], counted: MiB(M.replica.after.used), rss: MiB(M.replica.after.rss) },
+    ],
+    outcome: [`The data stayed at ${Math.round(LIMIT)} MiB; the process reached ${Math.round(MiB(M.replica.stalled.rss))} MiB`, `Data ${Math.round(LIMIT)} MiB; process ${Math.round(MiB(M.replica.stalled.rss))} MiB`],
+    limit: true,
+  },
+  snapshot: {
+    stages: [
+      { label: ['Full', ''], counted: MiB(M.snapshotUsed) },
+      { label: ['Snapshot runs', 'while writes go on'], counted: MiB(M.snapshotUsed), outside: MiB(M.snapshotCow), outsideLabel: 'copied pages', above: true },
+      { label: ['Snapshot', 'finished'], counted: MiB(M.snapshotUsed) },
+    ],
+    outcome: [`The snapshot needed ${Math.round(MiB(M.snapshotCow))} MiB more, outside maxmemory`, `Snapshot: ${Math.round(MiB(M.snapshotCow))} MiB more`],
+    limit: true,
+  },
+  churn: {
+    stages: [
+      { label: ['100,000', 'cards'], counted: MiB(M.churn.full.used), rss: MiB(M.churn.full.rss) },
+      { label: ['Every other', 'card deleted'], counted: MiB(M.churn.half.used), rss: MiB(M.churn.half.rss) },
+      { label: ['50,000 small', 'values added'], counted: MiB(M.churn.refilled.used), rss: MiB(M.churn.refilled.rss) },
+      { label: ['MEMORY', 'PURGE'], counted: MiB(M.churn.refilled.used), rss: MiB(M.churn.purged.rss) },
+    ],
+    outcome: ['Half the data deleted; the process kept its memory', 'Data halved; process did not shrink'],
+    limit: false,
+  },
+};
+function drawProcess(t, variant, small) {
+  const v = processVariants[variant] ?? processVariants.replica;
+  const W = small ? 440 : 760, H = small ? 660 : 530;
+  const X0 = small ? 64 : 110, X1 = small ? 420 : 560, Y0 = small ? 400 : 380, Y1 = small ? 60 : 50;
+  const y = mib => Y0 - (Y0 - Y1) * Math.min(mib, MAX) / MAX;
+  const cols = v.stages.length, colW = (X1 - X0) / cols, bw = small ? (cols > 3 ? 44 : 56) : (cols > 3 ? 60 : 74);
+  let lines = '', marks = '', labels = '';
+  for (const g of TICKS) { lines += path(`M${X0} ${y(g)}H${X1}`, { colour: '--line', width: 1, opacity: g ? 0.4 : 1 }); labels += text(X0 - 10, y(g) + 6, `${g}`, { size: 15, colour: '--muted', anchor: 'end' }); }
+  labels += text(X0 - 10, Y1 - 24, 'MiB', { size: 15, colour: '--muted', anchor: 'end' });
+  if (v.limit) {
+    lines += path(`M${X0} ${y(LIMIT)}H${X1 + 10}`, { colour: '--cache', width: 1.6, dash: '6 4' });
+    labels += small ? text(X1, y(LIMIT) - 8, 'maxmemory', { size: 15, colour: '--cache', anchor: 'end', weight: 600 }) : text(X1 + 16, y(LIMIT) + 6, 'maxmemory 32 MiB', { size: 15, colour: '--cache', anchor: 'start', weight: 600 });
+  } else {
+    labels += text(X1, Y1 - 24, small ? 'no maxmemory in this run' : 'no maxmemory set for this run', { size: 15, colour: '--muted', anchor: 'end' });
+  }
+  const stageAt = cols * phase(t, 0.05, 0.8);
+  v.stages.forEach((s, i) => {
+    const p = Math.max(0, Math.min(1, stageAt - i));
+    if (p <= 0) return;
+    const cx = X0 + colW * (i + 0.5), e = ease(p);
+    const prev = v.stages[Math.max(0, i - 1)];
+    const counted = (i ? prev.counted : 0) + (s.counted - (i ? prev.counted : 0)) * e;
+    const outside = (s.outside ?? 0) * e;
+    marks += `<rect x="${cx - bw / 2}" y="${y(counted).toFixed(1)}" width="${bw}" height="${(Y0 - y(counted)).toFixed(1)}" fill="var(--c1)"/>`;
+    if (outside > 0.5) marks += `<rect x="${cx - bw / 2}" y="${y(counted + outside).toFixed(1)}" width="${bw}" height="${(y(counted) - y(counted + outside)).toFixed(1)}" fill="var(--c3)"/>`;
+    if (s.rss) {
+      const rss = i && prev.rss ? prev.rss + (s.rss - prev.rss) * e : s.rss * e;
+      marks += path(`M${cx - bw / 2 - 8} ${y(rss).toFixed(1)}H${cx + bw / 2 + 8}`, { colour: '--ink', width: 2 });
+      if (p >= 1) labels += text(cx, y(rss) - 10, `${Math.round(s.rss)}`, { size: 15, weight: 600 });
+    }
+    const ls = small ? (cols > 3 ? 14 : 15) : 15;
+    labels += text(cx, Y0 + 26, s.label[0], { size: ls }) + text(cx, Y0 + 46, s.label[1], { size: ls });
+    if (p >= 1 && s.outside && s.above) {
+      // A short amount sits above its column, clear of the limit's label and the next column.
+      labels += text(cx, y(s.counted + s.outside) - (small ? 12 : 32), `${Math.round(s.outside)} MiB`, { size: 15, weight: 600 });
+      if (!small) labels += text(cx, y(s.counted + s.outside) - 12, s.outsideLabel, { size: 14, colour: '--muted' });
+    } else if (p >= 1 && s.outside) {
+      const amount = `${Math.round(s.outside)} MiB`;
+      if (small) labels += text(cx + bw / 2 + 8, y(s.counted + s.outside / 2) + 5, amount, { size: 15, anchor: 'start', weight: 600 });
+      else {
+        labels += text(cx + bw / 2 + 12, y(s.counted + s.outside / 2) - 4, amount, { size: 15, anchor: 'start', weight: 600 });
+        labels += text(cx + bw / 2 + 12, y(s.counted + s.outside / 2) + 16, s.outsideLabel, { size: 14, anchor: 'start', colour: '--muted' });
+      }
+    }
+  });
+  // Key.
+  const ky = small ? Y0 + 92 : Y0 + 88;
+  const keys = [['--c1', 'data counted against maxmemory', 'rect']];
+  if (variant === 'replica' || variant === 'snapshot') keys.push(['--c3', variant === 'snapshot' ? 'copied pages (not counted)' : 'not counted', 'rect']);
+  if (variant === 'replica' || variant === 'churn') keys.push(['--ink', small ? 'what the system sees (RSS)' : 'RSS', 'line']);
+  keys.forEach(([colour, label, kind], i) => {
+    const kx = small ? X0 : X0 + [0, 280, 470][i], kyy = small ? ky + i * 30 : ky;
+    marks += kind === 'rect' ? `<rect x="${kx}" y="${kyy - 13}" width="18" height="18" fill="var(${colour})"/>` : path(`M${kx} ${kyy - 4}h18`, { colour, width: 2 });
+    labels += text(kx + 28, kyy + 2, label, { size: 15, anchor: 'start', colour: '--muted' });
+  });
+  if (t >= 0.88) labels += outcomeLine(W, H, v.outcome, small);
+  return svg(lines + marks + labels, small, W, H);
+}
+const processAlts = {
+  replica: `Redis with maxmemory 32 MiB holding north’s 10,000 cards, with a replica. While the replica keeps up, Redis counts ${Math.round(MiB(M.replica.before.used))} MiB and the system sees ${Math.round(MiB(M.replica.before.rss))} MiB. The replica stalls while 100,000 more cards are written: Redis keeps evicting, so its counted data stays at the limit, but ${Math.round(MiB(M.replica.stalled.notCounted))} MiB of writes wait for the replica outside the count, and the system sees ${Math.round(MiB(M.replica.stalled.rss))} MiB. When the replica catches up, the data is back at 32 MiB but the process still holds ${Math.round(MiB(M.replica.after.rss))} MiB.`,
+  snapshot: `The same full server writes a snapshot while cards keep arriving. The snapshot runs in a forked copy of the process, and each page the server changes meanwhile is copied: ${MiB(M.snapshotCow).toFixed(1)} MiB here, none of it counted against maxmemory.`,
+  churn: `A server with no memory limit holding 100,000 cards uses ${Math.round(MiB(M.churn.full.used))} MiB, and the system sees ${Math.round(MiB(M.churn.full.rss))} MiB. Deleting every other card halves the data to ${Math.round(MiB(M.churn.half.used))} MiB, but the process keeps all ${Math.round(MiB(M.churn.half.rss))} MiB. Adding 50,000 small values raises the data to ${Math.round(MiB(M.churn.refilled.used))} MiB and the process to ${Math.round(MiB(M.churn.refilled.rss))} MiB, because the freed blocks were the wrong size for them. MEMORY PURGE gave nothing back: the process still held ${Math.round(MiB(M.churn.purged.rss))} MiB.`,
+};
+export const headroom = makeScene({
+  title: 'Entries against the process',
+  duration: 11000,
+  defaultVariant: 'replica',
+  actions: [{ value: 'replica', label: 'A replica stalls' }, { value: 'snapshot', label: 'A snapshot' }, { value: 'churn', label: 'Deletes and refills' }],
+  draw: drawProcess,
+  alt: processAlts.replica,
+  altFor: v => processAlts[v] ?? processAlts.replica,
+  textAlternative: `A replica stalls: ${processAlts.replica} A snapshot: ${processAlts.snapshot} Deletes and refills: ${processAlts.churn}`,
+  caption: 'Three moments on a test Redis 7.0.15 server, measured, on one scale. Blue is the data Redis counts against maxmemory, plum is memory it does not count, and the black line is the memory the operating system sees the process holding.',
+});
+
+// ---- Large replies in a full cache --------------------------------------------------
+// The data register: 128 places of a quarter of a MiB each, which is maxmemory 32 MiB.
+// Grey is Redis's own memory, blue the cards, amber the slow readers' reply buffers.
+// Each reader's reply first lands past the limit; before the next command Redis evicts
+// cards to get back under it (or, with maxmemory-clients, disconnects a reader).
+// Counts are from lab-output-repair2.txt, J2; the squares round them to a quarter MiB.
+const R = M.replies, SQ = 262144, PLACES = Math.round(M.replica.maxmemory / SQ), OWN = 4;
+const replyRuns = {
+  plain: { full: R.full, readers: R.readers, waiting: R.waiting },
+  capped: { full: R.withLimit.full, readers: R.withLimit.readers, waiting: R.withLimit.waiting },
+};
+// Squares of buffers and of cards after each reader, keeping the total at the limit.
+const squaresOf = (buffers, used) => { const b = Math.round(buffers / SQ), total = Math.min(PLACES, Math.round(used / SQ)); return { b, c: total - OWN - b }; };
+function drawReplies(t, variant, small) {
+  const run = replyRuns[variant] ?? replyRuns.plain, capped = variant === 'capped';
+  const W = small ? 440 : 760;
+  const cols = 16, cell = small ? 18 : 19, gap = small ? 4 : 5, step = cell + gap;
+  const X0 = small ? 26 : 40, Y0 = small ? 96 : 96;
+  const gridW = cols * step - gap, gridH = (PLACES / cols) * step - gap;
+  const n = run.readers.length;
+  const at = n * phase(t, 0.06, 0.86);                  // readers so far, fractional
+  const k = Math.min(n, Math.floor(at)), f = at - k;    // reader k+1 is arriving, f through it
+  const states = [{ b: 0, c: PLACES - OWN }, ...run.readers.map(([buf, used]) => squaresOf(buf, used))];
+  const before = states[k], after = states[Math.min(n, k + 1)];
+  const arriving = k < n;
+  // Reader k+1: its new reply squares land past the limit (0-0.35), cards go (0.35-0.65),
+  // and the reply moves into the freed places (0.65-1). With the cap, from reader 4 the
+  // buffers do not grow: the reply is dropped as a reader is disconnected.
+  const reply = arriving ? Math.max(0, after.b - before.b) : 0;
+  const capHit = capped && arriving && run.readers[k][4] > (k ? run.readers[k - 1][4] : 0);
+  const overflow = arriving ? (capHit ? 2 : reply) : 0;
+  const landed = arriving && f >= 0.65;
+  const evicting = arriving && !capHit ? Math.round((before.c - after.c) * phase(f, 0.35, 0.65)) : 0;
+  const cards = landed && !capHit ? after.c : before.c - evicting;
+  const buffers = landed && !capHit ? after.b : before.b;
+  const emptyFrom = OWN + cards;                        // empty places between cards and buffers
+  let marks = '', labels = '';
+  for (let i = 0; i < PLACES; i++) {
+    const x = X0 + (i % cols) * step, y = Y0 + Math.floor(i / cols) * step;
+    const kind = i < OWN ? '--muted' : i < emptyFrom ? '--c1' : i >= PLACES - buffers ? '--c2' : null;
+    marks += kind ? `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="3" fill="var(${kind})"/>`
+      : `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="3" fill="none" stroke="var(--muted)" stroke-width="1.2" stroke-dasharray="3 3"/>`;
+  }
+  // The limit: maxmemory drawn round the places.
+  marks += `<rect x="${X0 - 7}" y="${Y0 - 7}" width="${gridW + 14}" height="${gridH + 14}" rx="6" fill="none" stroke="var(--cache)" stroke-width="1.6" stroke-dasharray="6 4"/>`;
+  labels += text(X0 - 7, Y0 - 22, small ? 'maxmemory 32 MiB: ¼ MiB a square' : 'maxmemory 32 MiB, a quarter of a MiB to each square', { size: 15, colour: '--cache', anchor: 'start', weight: 600 });
+  // Past the limit: the arriving reply, below the drawn limit.
+  const oy = Y0 + gridH + 26;
+  if (overflow > 0 && f < (capHit ? 0.6 : 0.95)) {
+    const fade = capHit && f >= 0.35 ? 1 - phase(f, 0.35, 0.6) : 1;
+    for (let j = 0; j < overflow; j++) {
+      const x = X0 + gridW - (j + 1) * step + gap;
+      marks += `<rect x="${x}" y="${oy}" width="${cell}" height="${cell}" rx="3" fill="var(--c2)"${fade < 1 ? ` opacity="${fade.toFixed(2)}"` : ''}/>`;
+    }
+    labels += text(X0 + gridW - overflow * step - 6, oy + cell - 4, capHit && f >= 0.35 ? 'reader disconnected' : 'reply lands past the limit', { size: 15, anchor: 'end', colour: capHit && f >= 0.35 ? '--miss' : '--ink', weight: 600 });
+  }
+  // Counters: the reader and its buffers count once its reply lands (f >= 0.15); evictions
+  // and disconnections run on from 0.35, as the squares do.
+  const prevR = k ? run.readers[k - 1] : [0, 0, 0, run.full.cards, 0], curR = arriving ? run.readers[k] : prevR;
+  const seen = arriving && f >= 0.15 ? k + 1 : k;
+  const shownR = arriving && f >= 0.15 ? curR : prevR;
+  const evictedNow = Math.round(prevR[2] + (curR[2] - prevR[2]) * (arriving ? phase(f, 0.35, 0.65) : 1));
+  const cutNow = arriving && f >= 0.35 ? curR[4] : prevR[4];
+  const rows = [
+    [`slow readers so far: ${seen}`, '--ink', 400],
+    [`their reply buffers: ${MiB(shownR[0]).toFixed(1)} MiB`, '--ink', 400],
+    [`cards saved: 0`, '--ink', 400],
+    [`cards evicted: ${fmt(evictedNow)}`, '--ink', 600],
+    [`cards held: ${fmt(run.full.cards - evictedNow)}`, '--ink', 400],
+  ];
+  if (capped) rows.push([`readers disconnected: ${cutNow}`, cutNow ? '--miss' : '--ink', cutNow ? 600 : 400]);
+  const tx = small ? X0 : X0 + gridW + 44, ty = small ? oy + 70 : Y0 + 8;
+  rows.forEach(([s, c, w], i) => { labels += text(tx, ty + i * (small ? 28 : 34), s, { size: small ? 16 : 17, colour: c, weight: w, anchor: 'start' }); });
+  // Key.
+  const ky = small ? ty + rows.length * 28 + 22 : oy + cell + 40;
+  [['--muted', 'Redis’s own'], ['--c1', 'cards'], ['--c2', 'reply buffers (counted)']].forEach(([colour, label], i) => {
+    const kx = small ? X0 + [0, 140, 0][i] : X0 + [0, 150, 260][i], kyy = small ? ky + (i === 2 ? 30 : 0) : ky;
+    marks += `<rect x="${kx}" y="${kyy - 13}" width="18" height="18" rx="3" fill="var(${colour})"/>`;
+    labels += text(kx + 28, kyy + 2, label, { size: 15, anchor: 'start', colour: '--muted' });
+  });
+  const H = small ? ky + 100 : 470;
+  if (t >= 0.9) labels += outcomeLine(W, H, capped
+    ? [`Capped buffers: ${run.waiting.clientsEvicted} readers cut off, ${fmt(run.waiting.evicted)} cards evicted`, `${run.waiting.clientsEvicted} cut off, ${fmt(run.waiting.evicted)} cards evicted`]
+    : [`Nothing was saved, yet ${fmt(run.waiting.evicted)} cards were evicted`, `Nothing saved; ${fmt(run.waiting.evicted)} cards evicted`], small);
+  return svg(marks + labels, small, W, H);
+}
+const repliesAlts = {
+  plain: `A full cache under maxmemory 32 MiB holds ${fmt(R.full.cards)} cards. Eight slow readers arrive one at a time, each asking for ${fmt(R.perReply)} cards in one MGET and reading the reply slowly. Each reply waits in Redis’s output buffer, which counts against maxmemory, so each pushes the count past the limit, and before its next command Redis evicts cards to get back under it. Nobody saves anything, but when all eight are waiting their buffers hold ${MiB(R.waiting.buffers).toFixed(1)} MiB and Redis has evicted ${fmt(R.waiting.evicted)} cards, leaving ${fmt(R.waiting.held)}.`,
+  capped: `The same run with maxmemory-clients set to 5%, 1.6 MiB. The first three readers’ buffers fit under that cap, and Redis evicts ${fmt(R.withLimit.waiting.evicted)} cards for them. From the fourth reader on, client buffers would pass the cap, so Redis disconnects a reader instead: ${R.withLimit.waiting.clientsEvicted} are disconnected, and no more cards are evicted.`,
+};
+export const replies = makeScene({
+  title: 'Large replies in a full cache',
+  duration: 14000,
+  defaultVariant: 'plain',
+  actions: [{ value: 'plain', label: 'No cap on client buffers' }, { value: 'capped', label: 'maxmemory-clients 5%' }],
+  draw: drawReplies,
+  alt: repliesAlts.plain,
+  altFor: v => repliesAlts[v] ?? repliesAlts.plain,
+  textAlternative: `No cap on client buffers: ${repliesAlts.plain} With maxmemory-clients 5%: ${repliesAlts.capped}`,
+  caption: 'Eight slow readers arrive at a full cache on a test Redis 7.0.15 server, measured. The dashed outline is maxmemory; each square is a quarter of a MiB, so the counts are rounded.',
 });

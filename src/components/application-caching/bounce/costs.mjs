@@ -1,81 +1,78 @@
-// Figure 2: what a hit saves. Top: one card request on each path, to scale, with the
-// example record's 0.4 ms lookup and save and 20 ms fill. Bottom: ten requests for one
-// expensive answer (the 150 ms list) against ten unique cheap searches (an invented 3 ms).
-import { axis, bar, chip, makeScene, path, phase, svg, text } from './ink.mjs';
+// What a hit saves and a miss costs: twenty requests for cards, each drawn as a bar of
+// its duration. A hit takes a 0.4 ms lookup; a miss takes the lookup, the 20 ms fill and
+// a 0.4 ms save (20.8 ms); with no cache every request takes the 20 ms fill.
+// The tabs choose the share of lookups that hit; misses are spread evenly.
+import { axis, bar, makeScene, path, phase, svg, text } from './ink.mjs';
 
 const D = 9;
-const MS = 21;
-
-function draw(t, _v, small) {
-  const now = t * D;
-  const W = small ? 440 : 760;
-  const X0 = small ? 24 : 150, X1 = small ? 330 : 600;
-  const x = ms => X0 + (X1 - X0) * ms / MS;
-  const grow = (start, ms) => ms * phase(now, start, start + 1.1);
-  let s = '';
-  // Part one: three paths for one product card, drawn to scale.
-  const rows = small
-    ? [{ name: 'No cache', y: 64 }, { name: 'Cache hit', y: 134 }, { name: 'Cache miss', y: 204 }]
-    : [{ name: 'No cache', y: 56 }, { name: 'Cache hit', y: 112 }, { name: 'Cache miss', y: 168 }];
-  const by = small ? 26 : 0;
-  const label = (row) => small ? text(X0, row.y - 4, row.name, { size: 19, anchor: 'start' }) : text(X0 - 18, row.y + 7, row.name, { size: 20, anchor: 'end' });
-  rows.forEach(row => { s += label(row); });
-  const [n, h, m] = rows.map(r => r.y + by);
-  // No cache: the fill itself.
-  s += bar(x(0), x(grow(0.2, 20)), n, '--db', 14);
-  if (now >= 1.3) s += text(x(20) + 12, n + 7, '20 ms', { size: 19, weight: 600, anchor: 'start' });
-  // Hit: a lookup that returns the copy.
-  s += bar(x(0), x(grow(1.4, 0.4)), h, '--cache', 14);
-  if (now >= 2.0) s += text(x(0.4) + 12, h + 7, '0.4 ms', { size: 19, weight: 600, anchor: 'start' });
-  // Miss: lookup, fill, save.
-  s += bar(x(0), x(grow(2.2, 0.4)), m, '--miss', 14);
-  s += bar(x(0.4), x(0.4 + grow(2.5, 20)), m, '--db', 14);
-  s += bar(x(20.4), x(20.4 + grow(3.6, 0.4)), m, '--cache', 14);
-  if (now >= 4.0) s += text(x(20.8) + 12, m + 7, '20.8 ms', { size: 19, weight: 600, anchor: 'start' });
-  const ay = m + (small ? 34 : 34);
-  s += axis(X0, x(20.8), ay, small ? [0, 10, 20] : [0, 5, 10, 15, 20], x, v => v ? `${v} ms` : '0', { size: 17 });
-
-  // Part two: ten requests for one repeated answer, and ten that never repeat.
-  const top = small ? 320 : 280;
-  s += path(`M24 ${top}H${W - 24}`, { colour: '--line', width: 1, opacity: 0.6 });
-  s += text(24, top + 34, 'Ten requests each', { size: small ? 19 : 20, colour: '--muted', anchor: 'start' });
-  const cell = small ? 30 : 34, gap = small ? 4 : 6, CX = 24;
-  const groups = [
-    { name: 'The list of products under £21 (150 ms to build)', short: 'The list (150 ms to build)', cells: ['--miss', ...Array(9).fill('--cache')], notes: ['1 build, 9 hits', 'database: 150 ms, not 1,500'] },
-    { name: 'Searches that never repeat (3 ms each)', short: 'Unique searches (3 ms each)', cells: Array(10).fill('--miss'), notes: ['10 misses, no reuse', 'each 3.8 ms, not 3'] },
-  ];
-  const span = small ? 160 : 110;
-  groups.forEach((g, gi) => {
-    const gy = top + 78 + gi * span;
-    s += text(CX, gy, small ? g.short : g.name, { size: small ? 18 : 19, anchor: 'start' });
-    const cy = gy + 34;
-    g.cells.forEach((colour, i) => {
-      const at = 4.6 + gi * 1.6 + i * 0.12;
-      if (now < at) return;
-      const hit = colour === '--cache', x0 = CX + i * (cell + gap);
-      s += `<rect x="${x0}" y="${cy - cell / 2}" width="${cell}" height="${cell}" rx="6" fill="${hit ? 'var(--color-surface)' : `var(${colour})`}" stroke="var(${colour})" stroke-width="1.8"${hit ? '' : ' fill-opacity=".22"'}/>`;
-    });
-    if (now >= 4.6 + gi * 1.6 + 1.3) {
-      const nx = small ? CX : CX + 10 * (cell + gap) + 18;
-      const ny = small ? cy + 42 : cy - 4;
-      s += text(nx, ny, g.notes[0], { size: 18, weight: 600, anchor: 'start' });
-      s += text(nx, ny + 24, g.notes[1], { size: 18, colour: '--muted', anchor: 'start' });
-    }
-  });
-  const ky = top + 78 + 2 * span + (small ? 0 : 0);
-  if (now >= 4.6) {
-    s += `<rect x="${CX}" y="${ky - 9}" width="18" height="18" rx="4" fill="var(--miss)" fill-opacity=".22" stroke="var(--miss)" stroke-width="1.8"/>` + text(CX + 26, ky + 6, 'miss', { size: 17, colour: '--muted', anchor: 'start' });
-    s += `<rect x="${CX + 80}" y="${ky - 9}" width="18" height="18" rx="4" fill="var(--color-surface)" stroke="var(--cache)" stroke-width="1.8"/>` + text(CX + 106, ky + 6, 'hit', { size: 17, colour: '--muted', anchor: 'start' });
-  }
-  return svg(s, small, W, ky + 24);
+const N = 20, LOOK = 0.4, FILL = 20, MISS = LOOK + FILL + LOOK;
+const misses = { none: null, 50: [0, 2, 4, 6, 8, 10, 12, 14, 16, 18], 90: [0, 10], 95: [0] };
+export function requests(variant) {
+  if (variant === 'none') return Array.from({ length: N }, () => ({ kind: 'none', ms: FILL }));
+  const m = new Set(misses[variant] ?? misses[90]);
+  return Array.from({ length: N }, (_, i) => m.has(i) ? { kind: 'miss', ms: MISS } : { kind: 'hit', ms: LOOK });
 }
+export const mean = variant => requests(variant).reduce((a, r) => a + r.ms, 0) / N;
+const fmt = ms => (Math.round(ms * 10) / 10).toFixed(1);
+
+function draw(t, variant, small) {
+  const now = t * D;
+  const list = requests(variant);
+  const W = small ? 440 : 760, H = small ? 420 : 400;
+  const X0 = small ? 74 : 90, X1 = small ? 420 : 600;
+  const top = small ? 70 : 60, base = small ? 300 : 300;
+  const y = ms => base - (base - top) * ms / 21;
+  const slot = (X1 - X0) / N, w = slot * 0.62;
+  let s = '';
+  // Axis of time per request.
+  s += path(`M${X0 - 10} ${base}H${X1}`, { colour: '--muted', width: 1.2 });
+  for (const v of [0, 10, 20]) {
+    s += path(`M${X0 - 16} ${y(v)}H${X0 - 10}`, { colour: '--muted', width: 1.2 });
+    s += text(X0 - 20, y(v) + 6, v ? `${v} ms` : '0', { size: 16, colour: '--muted', anchor: 'end' });
+  }
+  s += text(X0 + (X1 - X0) / 2, base + 30, '20 requests, in arrival order', { size: 16, colour: '--muted' });
+  let reads = 0, done = 0;
+  list.forEach((r, i) => {
+    const start = 0.4 + i * 0.25, p = phase(now, start, start + 0.35);
+    if (p <= 0) return;
+    done++;
+    if (r.kind !== 'hit') reads++;
+    const x = X0 + i * slot + (slot - w) / 2, h = Math.max(4, (base - y(r.ms)) * p);
+    const colour = r.kind === 'hit' ? '--cache' : r.kind === 'miss' ? '--miss' : '--db';
+    s += `<rect x="${x.toFixed(1)}" y="${(base - h).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="var(${colour})"/>`;
+  });
+  // The mean, once every request has arrived.
+  const m = mean(variant), shown = now >= 6.0;
+  if (shown) {
+    const my = y(m);
+    s += path(`M${X0 - 10} ${my}H${X1 + 6}`, { colour: '--ink', width: 1.6, dash: '6 5' });
+    s += small ? text(X1, my - 10, `mean ${fmt(m)} ms`, { size: 17, weight: 600, anchor: 'end' }) : text(X1 + 14, my + 6, `mean ${fmt(m)} ms`, { size: 18, weight: 600, anchor: 'start' });
+  }
+  // Legend and outcome.
+  const ly = small ? 360 : 352;
+  const key = (x, colour, label) => `<rect x="${x}" y="${ly - 9}" width="14" height="18" rx="2" fill="var(${colour})"/>` + text(x + 22, ly + 6, label, { size: 16, colour: '--muted', anchor: 'start' });
+  if (variant === 'none') s += key(X0, '--db', 'no cache: 20 ms each');
+  else s += key(X0, '--cache', 'hit 0.4 ms') + key(X0 + (small ? 130 : 150), '--miss', 'miss 20.8 ms');
+  const summary = `${reads} of ${done} ${variant === 'none' ? 'built from' : 'went to'} the database`;
+  s += text(X0 - 30, 30, summary, { size: small ? 18 : 19, weight: 600, anchor: 'start' });
+  return svg(s, small, W, H);
+}
+
+const alts = {
+  none: 'With no cache, all 20 requests take the 20 ms fill. The mean is 20 ms and all 20 go to the database.',
+  50: 'At a 50% hit ratio, 10 requests are 0.4 ms hits and 10 are 20.8 ms misses. The mean is 10.6 ms and 10 go to the database.',
+  90: 'At a 90% hit ratio, 18 requests are 0.4 ms hits and 2 are 20.8 ms misses. The mean is 2.4 ms and 2 go to the database.',
+  95: 'At a 95% hit ratio, 19 requests are 0.4 ms hits and 1 is a 20.8 ms miss. The mean is 1.4 ms and 1 goes to the database.',
+};
 
 export const costs = makeScene({
   title: 'What a hit saves',
-  duration: 9000,
-  defaultVariant: 'story',
+  duration: D * 1000,
+  defaultVariant: '90',
+  actions: [{ value: 'none', label: 'No cache' }, { value: '50', label: '50% hits' }, { value: '90', label: '90% hits' }, { value: '95', label: '95% hits' }],
   draw,
-  alt: 'Bars to scale: a card with no cache takes 20 ms, a cache hit 0.4 ms, and a cache miss 20.8 ms, made of a lookup, the 20 ms fill and a save. Below, ten requests for the 150 ms list make one miss and nine hits, so the database spends 150 ms instead of 1,500. Ten unique 3 ms searches all miss, and each takes 3.8 ms instead of 3.',
-  textAlternative: 'With the example’s values, a product card read from the database takes 20 ms. A hit returns the saved copy in 0.4 ms. A miss pays the lookup, the same 20 ms fill and a 0.4 ms save: 20.8 ms, slightly slower than having no cache. Ten requests for the list of products under GBP 21.00 cost one 150 ms build and nine hits, so the database spends 150 ms instead of 1,500 ms. Ten searches whose query strings never repeat all miss: the database does the same work, and each request takes 3.8 ms instead of 3 ms.',
-  caption: 'A hit replaces the fill with a lookup; a miss adds the lookup and the save to it. Reuse decides which of the two a cache mostly sees.',
+  alt: 'Twenty card requests drawn as bars of their duration.',
+  altFor: v => alts[v] ?? alts[90],
+  textAlternative: `Each bar is one card request, drawn to the height of its duration. ${alts.none} ${alts[50]} ${alts[90]} ${alts[95]} The misses stay as slow as before at every hit ratio.`,
+  caption: 'Each bar is one card request from across the shop. Hits are almost flat; every miss is a little slower than no cache at all. Choose a hit ratio to see the mean and the work left for the database.',
 });

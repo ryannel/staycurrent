@@ -1,0 +1,109 @@
+# Part 1 below is from the run of 1 December 2026 (unchanged code; not repeated).
+# Part 2 is from the run of 2 December 2026 (bash lab.sh <work dir> <venv python> 2,3);
+# part 3 from the later run that day (bash lab.sh <work dir> <venv python> 3), which added 3j.
+
+postgres: PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)
+redis: 7.0.15
+cpus: 4
+
+== 1. Fill time when several CPU-bound builds run at once
+work size 215001 rows; alone: median 20.0 ms
+ at once | median ms | slowest ms   (three rounds each, all builds pooled)
+       1 |      20.9 |       22.7
+       2 |      21.9 |       25.1
+       4 |      37.1 |       48.7
+       8 |      52.1 |       84.4
+      16 |     109.2 |      145.8
+      32 |     177.9 |      250.4
+      64 |     309.9 |      402.2
+
+== 2. Database reads caused by one expiry of the mug card, twenty servers
+build = one row read plus pg_sleep(20 ms); arrivals evenly spaced for 300 ms after the key disappears, each sent to a random server; 8 connections per server; the lease modes run misses.Server.fill (token 200 ms, polls every 5 ms, gives up at 100 ms) and misses.Server.card (coalescing in front); no fill limit here
+
+250 requests a second (5 arrive during one 20 ms build):
+  each caller reads        database reads per expiry, five runs: [7, 6, 6, 6, 6]   (last run: 75 requests, {'read': 6, 'hit': 69})
+  share within a server    database reads per expiry, five runs: [5, 6, 5, 6, 6]   (last run: 75 requests, {'read': 6, 'hit': 69})
+  lease (the fill token)   database reads per expiry, five runs: [1, 1, 1, 1, 1]; callers that polled Redis and waited, five runs: [5, 5, 5, 5, 5]   (last run: 75 requests, {'filled or waited': 6, 'hit': 69})
+  both                     database reads per expiry, five runs: [1, 1, 1, 1, 1]; callers that polled Redis and waited, five runs: [6, 5, 5, 5, 5]   (last run: 75 requests, {'filled or waited': 6, 'hit': 69})
+
+2500 requests a second (50 arrive during one 20 ms build):
+  each caller reads        database reads per expiry, five runs: [51, 49, 52, 53, 55]   (last run: 750 requests, {'read': 55, 'hit': 695})
+  share within a server    database reads per expiry, five runs: [19, 19, 18, 19, 19]   (last run: 750 requests, {'read': 19, 'joined': 83, 'hit': 648})
+  lease (the fill token)   database reads per expiry, five runs: [1, 1, 1, 1, 1]; callers that polled Redis and waited, five runs: [54, 53, 51, 51, 51]   (last run: 750 requests, {'filled or waited': 54, 'hit': 696})
+  both                     database reads per expiry, five runs: [1, 1, 1, 1, 1]; callers that polled Redis and waited, five runs: [18, 18, 17, 18, 18]   (last run: 750 requests, {'filled or waited': 20, 'joined': 34, 'hit': 696})
+
+== 3. The token as a lease, step by step (misses.py against the lab Redis and PostgreSQL)
+
+3a. One token: a price change lands while A is filling
+  A       RESERVE card:north:mug tokA PX 200                             -> 1
+  A       reads the database: Blue mug £20
+  B       GET card:north:mug                                             -> 'filling:tokA:3daddd6af94…'
+  B       sees a fill in progress, so waits instead of reading
+  writer  commits £22
+  writer  DEL card:north:mug                                             -> 1
+  A       PUBLISH tokA (Blue mug £20)                                    -> 0
+  B       GET card:north:mug  (looks again)                              -> None
+  B       RESERVE card:north:mug tokB PX 200                             -> 1
+  B       reads the database: Blue mug £22
+  B       PUBLISH tokB (Blue mug £22)                                    -> 1
+  reader  GET card:north:mug                                             -> 'Blue mug £22'
+
+3b. A separate stampede lock that the delete does not touch
+  A       SET lock:card:north:mug A NX PX 200                            -> True
+  A       reads the database: Blue mug £20
+  B       SET lock:card:north:mug B NX PX 200                            -> None
+  B       waits: the lock does its job of saving work
+  writer  commits £22
+  writer  DEL card:north:mug                                             -> 0
+  A       SET card:north:mug "Blue mug £20" EX 30                        -> True
+  reader  GET card:north:mug                                             -> 'Blue mug £20'
+  (database says £22; TTL 30 s)
+
+3c. The holder stalls past its token (200 ms token, 250 ms stall)
+  A           0 ms RESERVE card:north:mug tokA PX 200                    -> 1
+  A         253 ms still building (stalled)
+  B         253 ms GET card:north:mug                                    -> None
+  B         253 ms RESERVE card:north:mug tokB PX 200                    -> 1
+  A         255 ms PUBLISH tokA                                          -> 0
+  B         256 ms PUBLISH tokB                                          -> 1
+  reader    256 ms GET card:north:mug                                    -> 'Blue mug £22'
+  two database reads, one saved card
+
+3d. The holder dies holding the token; B and C run misses.Server.fill
+  A           0 ms RESERVE card:north:mug tokA PX 200                    -> 1
+  A       dies
+  B         107 ms arrived at 4 ms, polled, then: Unavailable (no card in time); database reads by B: 0
+  C         228 ms arrived after the token lapsed: took over and filled {'name': 'Blue mug', 'price': 2000}
+
+3e. A fill that fails: the database read times out, and the holder releases the token
+  A          46 ms Unavailable (the database did not answer in time)
+  B          46 ms GET card:north:bowl                                   -> None
+  B          68 ms reserved at once and filled {'name': 'Bowl', 'price': 2400}
+
+3f. A fill the limit refuses: the holder releases the token at once
+  A          41 ms Refused (no build slot came free in time)
+  B          41 ms GET card:north:mug                                    -> None
+  B          62 ms on another server, reserved at once and filled {'name': 'Blue mug', 'price': 2000}
+
+3g. A stalled database: PostgreSQL's processes are paused during the read
+  A          52 ms Unavailable (the database did not answer in time)
+  check      52 ms GET card:north:mug                                    -> None
+  B       after the database resumed: {'name': 'Blue mug', 'price': 2000}
+
+3h. Coalescing shares a failure, and does not keep it
+  three callers on one server, one failing fill: ['reduced card', 'reduced card', 'reduced card'] by    46 ms; fills started: 1; fills left in the table: 0; token left in Redis: None
+
+3i. Serving the old card while one caller refreshes
+  three readers past the soft limit got [2000, 2000, 2000] at once; refresh marker: b'1'
+  after the refresh: {"card": {"name": "Blue mug", "price": 2000}, "observed_at…  PTTL 29899 ms
+  now a price change during a refresh:
+  refresh saved: False; GET card:north:mug -> None
+  and a refresh the limit refuses (one build running, two queued):
+  refresh saved: False; the old card is still there: True
+
+3j. The XFetch rule as listed: how often a reader refreshes early (build 20 ms)
+    1 ms before expiry: 95.2% of readers refresh (exp(-1/20) = 95.1%)
+   20 ms before expiry: 36.8% of readers refresh (exp(-20/20) = 36.8%)
+   60 ms before expiry: 4.9% of readers refresh (exp(-60/20) = 5.0%)
+
+done

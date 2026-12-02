@@ -1,0 +1,113 @@
+run at 2026-12-02T00:25:44Z on Linux 6.18.44-fc-v1045
+
+== Server
+redis_version:7.0.15 mem_allocator:jemalloc-5.3.0 tcp_port:56424 redis-py:5.2.1
+
+== A. Defaults on a fresh server
+maxmemory = 0
+maxmemory-policy = noeviction
+maxmemory-samples = 5
+lfu-log-factor = 10
+lfu-decay-time = 1
+hz = 10
+active-expire-effort = 1
+client-output-buffer-limit = normal 0 0 0 slave 268435456 67108864 60 pubsub 33554432 8388608 60
+repl-backlog-size = 1048576
+maxmemory-clients = 0
+lazyfree-lazy-eviction = no
+activedefrag = no
+
+== B. One card: MEMORY USAGE
+key bytes: 34 | card bytes: 843
+the mug's card (843 bytes) with EX 30 -> MEMORY USAGE 984 (encoding raw)
+the mug's card without EX -> MEMORY USAGE 984
+value 890 bytes -> MEMORY USAGE 984
+value 891 bytes -> MEMORY USAGE 1112
+value 1018 bytes -> MEMORY USAGE 1112
+value 1019 bytes -> MEMORY USAGE 1368
+
+== C. North's 10,000 cards in bulk: what each adds to used_memory
+EX=None: empty server used_memory 939936; +10100448 bytes for 10,000 cards, 1010 a card; total used_memory 11040384; MEMORY USAGE of one: 984
+  MEMORY STATS: {'keys.count': 10000, 'keys.bytes-per-key': 1018, 'dataset.bytes': 9619184}
+EX=30: empty server used_memory 939936; +10602208 bytes for 10,000 cards, 1060 a card; total used_memory 11542144; MEMORY USAGE of one: 984
+  MEMORY STATS: {'keys.count': 10000, 'keys.bytes-per-key': 1068, 'dataset.bytes': 9699128}
+
+== C2. Client connections count against maxmemory
+200 idle connections: used_memory +7667424 (mem_clients_normal 22840 -> 3786040); mem_not_counted_for_evict 0
+
+== C3. Room under maxmemory 32mb, allkeys-lru, with those 200 connections open
+40,000 distinct cards saved: 23889 held; evicted_keys 16135; used_memory 33553648 maxmemory 33554432 mem_clients_normal 6043960
+
+== D. A large value: the price feed for comparison sites
+feed: 10,000 rows, 1637167 bytes -> MEMORY USAGE 1835080
+
+== E. A TTL does not reserve a place (maxmemory 32mb, allkeys-lru)
+1,000 cards saved with EX 30 and not read again; 2 s later, 40,000 other cards saved with EX 30.
+2.3 s after the first save: 259 of the 1,000 remain; evicted_keys 9698 expired_keys 0
+
+== E2. evicted_keys also counts copies that had already expired
+5,000 cards with EX 2, then 95,000 with EX 3600; 4 s later dbsize 99964 (4964 expired copies not yet reclaimed)
+maxmemory lowered to 4 MiB under used memory: evicted_keys 4184 expired_keys 7; valid copies lost 3319; expired copies still held 4092
+
+== F. Expired copies hold memory until they are reclaimed
+110,000 cards: 100,000 kept for an hour, 10,000 expiring 2 s after the clock starts
+  0 s after expiry: dbsize=110000 expired_keys=     0 expired_stale_perc=0.0 used_memory=115688000
+  2 s after expiry: dbsize=109957 expired_keys=    43 expired_stale_perc=5.12 used_memory=115692320
+  5 s after expiry: dbsize=109862 expired_keys=   138 expired_stale_perc=7.15 used_memory=115596064
+ 10 s after expiry: dbsize=109753 expired_keys=   247 expired_stale_perc=7.19 used_memory=115483424
+ 13 s after expiry: dbsize=109697 expired_keys=   303 expired_stale_perc=6.49 used_memory=115426080
+ 20 s after expiry: dbsize=109488 expired_keys=   512 expired_stale_perc=8.17 used_memory=115212064
+ 30 s after expiry: dbsize=109245 expired_keys=   755 expired_stale_perc=7.12 used_memory=114963232
+ 45 s after expiry: dbsize=108815 expired_keys=  1185 expired_stale_perc=6.82 used_memory=114522912
+ 60 s after expiry: dbsize=108408 expired_keys=  1592 expired_stale_perc=7.86 used_memory=114106144
+after reading every expiring card once: dbsize=100000 expired_keys=10000 used_memory=105522064
+
+== G. Sampled LRU: old cards that survive 40,000 new ones
+maxmemory-samples 5: old cards kept 3637 of 40,000 (exact LRU would keep 0); evicted_keys 40095
+maxmemory-samples 10: old cards kept 1777 of 40,000 (exact LRU would keep 0); evicted_keys 40095
+
+== H. Redis's LFU counter (OBJECT FREQ)
+after     0 reads: OBJECT FREQ 5
+after     1 reads: OBJECT FREQ 6
+after    10 reads: OBJECT FREQ 6
+after   100 reads: OBJECT FREQ 9
+after  1000 reads: OBJECT FREQ 18
+after 10000 reads: OBJECT FREQ 46
+
+== I. volatile-lru when some cards were saved without an expiry
+volatile-lru: 6,000 cards with EX and 4,000 without, at the limit; 10,000 more saves without EX: stored 6449, refused 3551 ("command not allowed when used memory > 'maxmemory'.")
+  evicted_keys 6000 expired_keys 0 db0 {'keys': 10449, 'expires': 0, 'avg_ttl': 0} | a read still works: True | errorstats: {'errorstat_OOM': {'count': 3551}}
+allkeys-lru: 6,000 cards with EX and 4,000 without, at the limit; 10,000 more saves without EX: stored 10000, refused 0 (None)
+  evicted_keys 9700 expired_keys 0 db0 {'keys': 10300, 'expires': 2570, 'avg_ttl': 3599744} | a read still works: True | errorstats: {}
+
+== J. Entries against the process: a replica stalls (maxmemory 32mb)
+north's 10,000 cards, replica keeping up: used_memory 12616064 maxmemory 33554432 mem_not_counted_for_evict 13472 used_memory_rss 20451328 mem_clients_slaves 17632 mem_clients_normal 22272 | evicted_keys 0 dbsize 10000
+replica stopped, 100,000 more cards written: used_memory 125198528 maxmemory 33554432 mem_not_counted_for_evict 91645848 used_memory_rss 150999040 mem_clients_slaves 91650008 mem_clients_normal 22272 | evicted_keys 79883 dbsize 30117
+replica resumed and caught up: used_memory 33548928 maxmemory 33554432 mem_not_counted_for_evict 33976 used_memory_rss 106463232 mem_clients_slaves 38136 mem_clients_normal 23296 | evicted_keys 79883 dbsize 30117
+
+== J2. Large replies: client output buffers count against maxmemory
+default (maxmemory-clients 0): 8 clients each MGET 4000 cards and do not read the reply: mem_clients_normal 7726440 used_memory 28217472 maxmemory 33554432
+  after 100 more saves: cards held 17620 (were 20000, plus 100 saved); evicted_keys 2480 evicted_clients 0 connected_clients 9; mem_clients_normal 7726440 used_memory 28369264
+maxmemory-clients 5%: 8 clients each MGET 4000 cards and do not read the reply: mem_clients_normal 23296 used_memory 23093888 maxmemory 33554432
+  after 100 more saves: cards held 20100 (were 20000, plus 100 saved); evicted_keys 0 evicted_clients 8 connected_clients 1; mem_clients_normal 23296 used_memory 23225152
+
+== K. A snapshot forks: copy-on-write while writes continue
+BGSAVE took 0 s; rdb_last_cow_size 13492224 bytes while used_memory was 33332624 (maxmemory 32mb)
+
+== L. Churn between sizes, and what gives memory back
+100,000 cards: used_memory 102286688 used_memory_rss 110080000 allocator_frag_ratio 1.01 mem_fragmentation_ratio 1.08
+every other card deleted: used_memory 52737088 used_memory_rss 110080000 allocator_frag_ratio 1.94 mem_fragmentation_ratio 2.09
+50,000 200-byte values added: used_memory 68716576 used_memory_rss 121352192 allocator_frag_ratio 1.66 mem_fragmentation_ratio 1.77
+MEMORY PURGE -> True
+after MEMORY PURGE: used_memory 68740240 used_memory_rss 121352192 allocator_frag_ratio 1.66 mem_fragmentation_ratio 1.77
+CONFIG SET activedefrag yes -> CONFIG SET failed (possibly related to argument 'activedefrag') - Active defragmentation cannot be enabled: it requires a Redis server compiled with a modified Jemalloc like the one shipped by default with the Redis source distribution
+
+done
+
+== primary log lines about memory and replicas
+      1 Fork CoW for RDB: current 0 MB, peak 0 MB, average 0 MB
+      1 Fork CoW for RDB: current 12 MB, peak 12 MB, average 6 MB
+      1 WARNING Memory overcommit must be enabled! Without it, a background save or replication may fail under low memory condition. Being disabled, it can can also cause failures without low memory condition, see https://github.com/jemalloc/jemalloc/issues/1328. To fix this issue add 'vm.overcommit_memory = 1' to /etc/sysctl.conf and then reboot or run the command 'sysctl vm.overcommit_memory=1' for this to take effect.
+      1 WARNING: the new maxmemory value set via CONFIG SET (101240320) is smaller than the current memory usage (105459352). This will result in key eviction and/or the inability to accept new write commands depending on the maxmemory-policy.
+      1 WARNING: the new maxmemory value set via CONFIG SET (41155312) is smaller than the current memory usage (41180040). This will result in key eviction and/or the inability to accept new write commands depending on the maxmemory-policy.
+      1 WARNING: the new maxmemory value set via CONFIG SET (41155488) is smaller than the current memory usage (41180216). This will result in key eviction and/or the inability to accept new write commands depending on the maxmemory-policy.

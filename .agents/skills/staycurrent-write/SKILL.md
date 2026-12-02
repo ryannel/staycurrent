@@ -5,104 +5,52 @@ description: Write, rewrite or repair a Stay Current article and its figures. Us
 
 # Write an article
 
-The target is set by the plan: after one reading, the reader can answer the article's
-exit questions, at the least cost in time and effort. Work from the brief, the exit
-questions, the neighbouring scopes and the example record. A standalone article without
-a plan starts with [staycurrent-plan](../staycurrent-plan/SKILL.md) in its short form. An
-existing article without exit questions gets them first, as that skill describes.
+A Stay Current article takes a curious engineer who may be new to the subject to the
+point where they can make the decisions an expert makes. The owner wants it to be a
+really comfortable read, with plenty of animations that make it easy to digest. How the
+article gets there is your judgement.
 
-## Voice and writing references
+## What you start from
 
-Before drafting, read the [voice guide](references/voice.md) and its four Randall Munroe
-essays. That guide owns the shared prose voice, reference-reading instructions and
-guidance for local repairs. It is separate from the house figure style.
+The plan gives the ground the article covers and where it hands over to its
+neighbours. A collection also has a shared example in `docs/coverage/`, so that every
+article uses the same shop and the same products; if you need something it doesn't
+have, propose it to the coordinator, because other writers use the same example. A standalone article without a plan gets
+one first, from [staycurrent-plan](../staycurrent-plan/SKILL.md).
 
-## What a Stay Current article contains
+The [voice guide](references/voice.md) describes the reader and the writing the owner
+admires. The [figure guide](references/figures.md) covers the components the animations
+are built with.
 
-- **The practitioner's world.** Use the names practitioners search for, introduced once
-  the reader has seen the behaviour they name. Show the output a practitioner would
-  read: plans, metrics, logs, error text. Put short code at decision points. Cover the
-  failure patterns and incidents that the dossier assigns to this article.
-- **Numbers.** Use real figures wherever a decision depends on magnitude, stated plainly
-  with their source or measurement conditions. Use invented figures where the lesson is
-  ordering or arithmetic. Gather detailed provenance in a closing section rather than
-  repeating it paragraph by paragraph. State assumptions where a reader needs them to
-  follow the calculation; never present an illustrative value as a measurement.
-- **Confident statements.** Say what things are. Keep "not" for contrasts that prevent a
-  real mistake. Mention running-example facts only where they change the lesson.
-- **One implementation, general subject.** When one product illustrates a general
-  subject, teach the subject's decisions. Explain the mechanism once, then gather where
-  other implementations differ in ways that change a decision.
-- **Parent and child.** Give a useful answer at this level, and leave the child's full
-  treatment to the child. A pointer to the child is one sentence, not a substitute for
-  an answer here.
+## What the owner requires
 
-## Prose stands alone
-
-The prose carries the whole explanation. Removing every figure, including captions,
-labels and controls, must leave a complete article with no further edits. Write about the
-subject, not about the figure. A figure earns its place by making something felt that
-prose can only state, such as timing, accumulation, contention or scale.
-
-## Figures
-
-For a new article or substantial rewrite, develop the visual explanation alongside the
-prose, following the plan's visual coverage. The [figure guide](references/figures.md)
-owns its learning target, design and checks;
-[Figure style: ink and tokens](../../../docs/figure-style.md) owns its appearance.
-When substantially rewriting an older article without a visual map, derive one from its
-brief and exit questions. A bounded repair retains the unaffected plan and checks.
-
-## Accuracy
-
-Check consequential claims against primary sources, and list them under "Sources and
-further reading". Keep observed behaviour distinct from illustration. A claim that an
-engine behaves a certain way, presented as something seen, needs a run on a disposable
-instance you started yourself; see
-[database verification](references/database-verification.md).
-
-## Continuity
-
-A collection's example record in `docs/coverage/` fixes the shared facts, such as
-`application-caching-2026-10-28-example.md` for the caching collection. Develop scenarios
-from it and keep names, values and roles consistent. When the article needs a fact the
-record lacks, propose it to the coordinator rather than inventing one, because another
-writer may be relying on the same record. Familiar figures
-should evolve as the explanation develops, keeping roles and visual meanings recognisable.
+- **The prose stands alone.** Some readers skip the figures, so the article must still
+  be complete with every figure, caption and control removed.
+- **Claims are true.** Check technical claims against primary sources and list them
+  under "Sources and further reading". Present something as measured or observed only
+  if it was; [database verification](references/database-verification.md) covers what
+  counts.
+- **Parent and child.** Give a useful answer at this article's level and leave the full
+  treatment to the child article.
+- **One product, general subject.** When one product illustrates a general subject, as
+  Redis does for caching, teach the subject, and say where other implementations differ
+  in a way that changes a decision.
 
 ## Repairs
 
-Treat each finding as a reader's problem, not wording to insert. Make the smallest change
-that still reads as one piece: reword, reorder, cut or move material, and restructure when
-the problem needs it. Reread the surrounding explanation and every later use of what
-changed, and recheck any claim the repair touches. A repair fixes what its findings name;
-it does not start a wider restyling.
-
-After substantive prose repairs, reread the whole article in order. Several local fixes
-can introduce repetition, defensive asides or a broken transition. This is the repairer's
-coherence check; it does not start another independent review round. A bounded factual
-or typographical correction needs its affected explanation and later uses checked.
+A review finding describes a problem a reader had, so fix the problem in whatever way
+reads best, without starting a wider restyle.
 
 ## Done
 
-- For a new or substantially rewritten article, reread the whole piece from the reader's
-  starting point, once with the figures omitted. Answer each exit question from the
-  article alone and close any gap. A bounded repair checks the affected reasoning and
-  exit questions, retaining checks the change does not invalidate.
-- For an integrated article, build, then run
-  `pnpm check -- --rule=dense-prose --page=<route>`. Reread each flagged sentence in
-  place, and rewrite it if a reader would have to read it twice. The counts show where
-  to look, not whether the writing works. For a prose-only draft, check by reading and
-  record rendered checks as pending; do not integrate solely to obtain them.
-- For commissioned figures, check the sequence against its coverage map and the figure
-  guide, including a figures-only preview for independent comprehension review. Check
-  new or changed figures in both themes at desktop and 375 px. Retain unaffected checks
-  for local repairs.
+The article is done when it covers its ground for a reader who has only the article,
+`pnpm build` passes, and new or changed figures pass the checks in the figure guide. A
+prose-only draft records the rendered checks as pending rather than integrating just to
+run them.
 
-Return an integrated article on its branch, previewed on a `/review/` route as the
-repository's instruction file describes under Delivery. With it, give the check results
-and the commands that produced them, any scope or example changes you propose, and any
-limits on the evidence, such as rendered checks you could not run. In a collection, the coordinator arranges review. A standalone
-article goes on to the four lenses in [staycurrent-review](../staycurrent-review/SKILL.md),
-unless the owner asked for an unreviewed draft. Publication is a separate decision for
-the owner.
+Return the article on its branch, previewed on a `/review/` route as the repository's
+instruction file describes under Delivery. With it, give the check results and the
+commands that produced them, any changes you propose to the scope or the shared example,
+and anything you could not check. Whoever assigned the work arranges its review with
+[staycurrent-review](../staycurrent-review/SKILL.md): the coordinator in a collection,
+otherwise the owner. Publication is a separate decision for the owner.

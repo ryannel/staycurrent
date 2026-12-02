@@ -8,7 +8,7 @@ matter. Use plain British English throughout.
 - Repository layout, routes and commands: `README.md`.
 - Publication scope, and what is planned rather than available: `docs/site-direction.md`.
 - How article figures look: `docs/figure-style.md`.
-- Writing voice and the four current reference essays:
+- Writing voice and its reference essay:
   `.agents/skills/staycurrent-write/references/voice.md`.
 - The preserved worked articles (Sequence diagrams, Indexes, and Storage and
   durability): `src/reference-articles/`. Run `STAYCURRENT_REFERENCE_PREVIEW=1 pnpm dev`
@@ -22,8 +22,7 @@ Articles aim to take an intelligent newcomer to expert practitioner, at the leas
 in reading time and effort. Editorial work uses the skills in `.agents/skills/`;
 ordinary site maintenance does not need them.
 
-- `staycurrent-plan`: research what an expert knows, then outline articles and exit
-  questions.
+- `staycurrent-plan`: decide what ground the articles cover and how they fit together.
 - `staycurrent-write`: write, rewrite or repair an article and its figures.
 - `staycurrent-review`: review a plan, article or collection, or confirm a repair.
 - `staycurrent-orchestrate`: run a multi-article commission from plan to delivery.
@@ -33,8 +32,7 @@ commission's stages and stopping point, and resolve routine choices within that 
 The coordinator is whoever assigned the work: the orchestrator in a collection,
 otherwise the owner.
 
-Check consequential technical claims against primary sources, and keep illustrative
-models distinct from observed execution.
+Check technical claims against primary sources.
 
 ## Delivery
 

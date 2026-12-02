@@ -1,271 +1,370 @@
 ---
 import { Code } from 'astro:components';
 import MemoryFigure from '../../components/application-caching/memory/MemoryFigure.astro';
-import { replay } from '../../components/application-caching/memory/model.mjs';
+import TraceFigure from '../../components/application-caching/memory/TraceFigure.astro';
 const { hrefFor } = Astro.props;
-const budgetRows = [2, 3, 5, 8].map(capacity => ({ capacity, ...replay({ capacity, policy: 'lru', maxEntry: 1 }).at(-1) }));
-const replayCode = `from collections import OrderedDict
+const memoryUsage = `> MEMORY USAGE card:v1:north:mug:en-GB:GBP:public
+(integer) 984`;
+const redisConfig = `# redis.conf for north's card cache (Redis 7.0)
+maxmemory 32mb                 # every card, Redis's own memory and client buffers, with room to grow
+maxmemory-policy allkeys-lru   # any key may be evicted; the least recently used goes first
+maxmemory-samples 5            # keys looked at for each eviction (the default)
+maxmemory-clients 5%           # once client buffers pass 1.6 MiB in all, disconnect the biggest`;
+const infoFields = `> INFO memory
+used_memory:12616064              # everything Redis counts against the limit
+maxmemory:33554432
+mem_clients_normal:22272          # ordinary clients' buffers, inside that count
+mem_not_counted_for_evict:13472   # replica and append-only buffers, outside it
+used_memory_rss:20451328          # what the operating system sees the process holding
 
-def replay(trace, budget, max_entry):
-    cache = OrderedDict()              # key -> bytes, least recently used first
-    used = hits = remaining = saved = 0
-    for key, size, cost in trace:
-        if key in cache:
-            cache.move_to_end(key)     # a hit makes the entry the most recent
-            hits += 1
-            saved += cost
-            continue
-        remaining += cost              # a miss reads the source
-        if size > min(max_entry, budget):
-            continue                   # return the answer without storing it
-        while used + size > budget:    # evict least recently used entries
-            _, old = cache.popitem(last=False)
-            used -= old
-        cache[key] = size
-        used += size
-    return hits, remaining, saved`;
-const volatileInfo = `evicted_keys:20000
-expired_keys:0
-errorstat_OOM:count=19250
-db0:keys=38750,expires=0,avg_ttl=0`;
+> INFO stats
+evicted_keys:0                    # keys removed to make room, valid or already expired`;
 ---
-<p>The shop keeps its product cards in Redis. A card is a small piece of JSON with a product’s name, price and the few other fields a page needs. North sells 50,000 products, so there are 50,000 possible cards, and someone has to decide how much memory the cache may use.</p>
-<p>Suppose the answer is 64 MiB. Is that enough? It sounds like arithmetic: count the cards, multiply by their size and compare. We will do that arithmetic. But the cache never needed every card. It needs the cards that save the database work, and those depend on what customers ask for, and when.</p>
-<p>This article sizes the shop’s card cache, then follows the cards into a cache that cannot hold everything, as happens when they must share memory with other work. Redis is the worked implementation; the same questions apply to other caches.</p>
+<p>In the overview’s section on running out of room, north’s Redis had a problem waiting for it. A fresh install has no memory limit, so it grows until the machine runs short. Give it a limit and change nothing else, and it refuses new writes once the limit is reached, so the cache stops learning. Neither is what a cache should do. The overview left north with two decisions to make on purpose: how much memory the cache gets, and what happens when that memory is full.</p>
 
-<section aria-labelledby="working-set">
-<h2 id="working-set">The catalogue, the working set and the cache</h2>
-<p>Start small. Six requests arrive, alternating between two cards: the blue mug, product P7, and a jug. The cache starts empty.</p>
-<p>The first request for the mug misses. The server reads the database, builds the card, returns it and keeps a copy. The first request for the jug does the same. From then on every request finds its card waiting. Six requests cost two source reads and produce four hits.</p>
-<MemoryFigure kind="working" number={1} />
-<p>The rest of the catalogue played no part. Nobody asked for those products, so caching them would have saved nothing. The answers in use during an interval are called the <strong>working set</strong>. Here the interval is six requests and the working set is two cards.</p>
-<p>The interval matters. A minute of lunchtime traffic may use a different set from a whole day of browsing. A promotion can move demand from mugs to bowls without changing the catalogue at all. What the cache holds at a given moment is its <strong>resident set</strong>, and the rules for what to keep try to make it follow the answers that will be requested again soon.</p>
-<p>Each card here is one complete answer. The mug priced in euros, or described in French, would be a different cached card. <a href={hrefFor('cache-keys')}>Cache keys</a> explains that boundary. In this article every card uses the shop’s baseline <code>en-GB</code> and <code>GBP</code> representation, so a product name identifies one card.</p>
-<p>At the shop’s real scale, 20,000 card requests a second arrive across the fleet, and popularity is very uneven. The mug is about the seventh most requested product, at about 250 requests a second, while most products are requested rarely. The example models this with Zipf-like popularity: the card ranked <em>k</em> is requested in proportion to 1/<em>k</em>. Under that model the 1,000 most requested cards receive about two thirds of all requests. The top 5,000 receive about four fifths.</p>
-<p>Every copy expires 30 seconds after it is written, and that shapes the resident set as much as memory does. The mug is requested thousands of times in 30 seconds. After each expiry, one request refills it and the rest hit. The card ranked 40,000th is requested about once every 23 seconds, so its copy often expires before anyone asks again. Even with room for every card, the tail of the catalogue keeps missing.</p>
-<p>Adding this up over all 50,000 cards gives the shop’s steady state with room for every card. About 94% of requests hit, and about 1,200 a second miss and fill. On average about 35,000 cards are resident. The other 15,000 have not been evicted; their copies expired and nobody has asked for them since.</p>
-<p>It helps to sort misses by cause, because only one cause responds to memory. Some are the first request for a card. Some come after its copy expired. Some come after an update removed the copy, which <a href={hrefFor('freshness')}>Freshness and invalidation</a> covers. The rest come after the cache evicted a copy to make room. These are <strong>capacity misses</strong>, and they are the only misses that more memory removes. With room for every card, the shop has none.</p>
-<p>Room is not always plentiful. Suppose the cards had to move to a Redis instance shared with other applications, with a share of about 6 MiB: room for about 5,000 cards. Give the cache a perfect policy that always keeps exactly the 5,000 most requested cards. Requests for the other 45,000 can never hit, and they are about a fifth of all traffic. Add the refills after popular copies expire, and the hit ratio is about 79%, with about 4,200 fills a second.</p>
-<p>The shop allows at most 2,000 card fills a second. Each fill spends about 17 ms of database time, so the allowance is about 34 seconds of database work every second. <a href={hrefFor('cache-misses')}>Handling cache misses</a> explains where it comes from.</p>
-<p>Even a perfect policy needs twice that many fills with this share. A real policy does worse, because it does not know which cards are the top 5,000. Under least-recently-used eviction, each tail request that misses can push out a moderately popular card that will be wanted again shortly. An exact simulation of that policy on the same traffic gave about 72% hits and about 5,600 fills a second.</p>
-<p>A better policy could recover part of the gap between 72% and 79%. Only memory can recover the gap between 79% and 94%. Give the cards a larger share, about 22 MiB, with room for 20,000 cards. The perfect policy then reaches about 89% and 2,200 fills a second. The simulated one reaches about 88% and 2,400. Both are still over the allowance. In this shop, the budget is the first decision and the policy the second.</p>
-<MemoryFigure kind="scale" number={2} />
-<p>As the budget grows, the miss ratio falls steeply for the first few thousand cards and then flattens. That shape is a <strong>miss-ratio curve</strong>, and its flat end is where more memory stops saving work. In the shop the flat end is set by expiry: beyond about 35,000 resident cards there is nothing left to keep.</p>
-<p>The curve belongs to one pattern of requests. If a promotion makes 2,000 different cards popular overnight, the cards that deserve room change while the catalogue stays the same size. The last section shows how to recheck the judgement against the traffic it is about.</p>
-</section>
+<p>Both sound like configuration, two lines in a file. They are really questions about north’s customers: which cards they ask for, how often, and how much work each card saves when it is already there. This article answers them for north’s product cards, starting from what the cache actually needs to hold and ending with the two lines.</p>
 
-<section aria-labelledby="entry-bytes">
-<h2 id="entry-bytes">What one entry costs</h2>
-<p>To turn “room for 35,000 cards” into bytes, we need the cost of one card. Start with the small envelope this collection uses in its examples: the mug’s name, price and revision, wrapped with its shop, locale and currency. It is 189 bytes of JSON, stored under the 29-byte key <code>product:v1:north:P7:en-GB:GBP</code>. Redis will report what the entry occupies:</p>
-<pre><code>{`> MEMORY USAGE product:v1:north:P7:en-GB:GBP
-(integer) 296`}</code></pre>
-<p>That is 107 bytes more than the value. Redis 7.0.15’s source shows where they go. The value is stored as a string with a 3-byte header and a final zero byte, 193 bytes in all. Redis’s memory allocator, jemalloc, hands out memory in fixed block sizes. The smallest block that holds 193 bytes has 224, so 31 bytes are rounding.</p>
-<p>The remaining 72 bytes are bookkeeping. A 16-byte object header describes the value. The key takes a 32-byte block, and the main hash table spends a 24-byte entry linking the key to its value. Together with the value’s block, that makes 296.</p>
-<MemoryFigure kind="bytes" number={3} />
-<p>Even 296 is not the whole cost. The report leaves out the hash table’s array of buckets, which all keys share, and the separate entry that records an expiry time. A bulk load shows them. The shop’s real cards carry more than the example envelope, such as an image address and stock wording, and are about 1,000 bytes. For one such card, <code>MEMORY USAGE</code> reports 1,112 bytes. Loading 50,000 of them added 1,131 bytes a card to Redis’s total without an expiry, and 1,172 bytes with one.</p>
-<p>Block sizes also make the cost jumpy. A 1,018-byte card fits a 1,024-byte block once its 5-byte header and final byte are added. A 1,019-byte card does not, and moves to the next block, 1,280 bytes. In the test, <code>MEMORY USAGE</code> jumped from 1,112 to 1,368 for that one extra byte. A few bytes in a card format can change a whole catalogue’s memory by nearly a quarter, so measure the format you actually store.</p>
-<p>Now we can answer the opening question. About 35,000 cards are resident at peak, and at 1,172 bytes each that is about 39 MiB. Redis also holds some expired copies it has not yet removed; as we will see, it lets up to about a tenth of the keys with an expiry linger like this. Allow about 43 MiB. Even the whole catalogue would take about 56 MiB. A 64 MiB <code>maxmemory</code> holds the working set with room to spare.</p>
-<p>Would doubling it raise the 94% hit ratio? No. Every miss in this steady state is a first request or a request after expiry. Nothing is being evicted, so there are no capacity misses for extra memory to remove. Before buying memory, read Redis’s <code>evicted_keys</code> counter at the start and end of a busy hour. If it barely moves, the cache already has room for everything it is asked to keep.</p>
-<p>Not every answer is a card. The cached first page of north’s list of products under GBP 21.00 is about 20 KiB. Redis charges it 24,664 bytes, because the next block size up adds about a fifth. One list occupies the room of 21 cards.</p>
-<p>A cache limited by the number of entries cannot see this. A limit of 35,000 entries would admit 35,000 lists as readily as 35,000 cards, and the lists would need 21 times the memory. A limit in bytes sees the difference. Redis’s limit is in bytes; caches limited by count need their largest answers in mind.</p>
-<p>So one measurement is not a budget. Multiplying the envelope’s 296 bytes by 50,000 cards gives about 14 MiB, which is too little for the reasons above. Real answers also vary, because longer names, cached “not found” answers and lists all cost different amounts. And the sum counts the catalogue rather than the resident set, and leaves out the memory the process needs beyond its entries, which comes next.</p>
-<p>Measure groups of answers instead: ordinary cards, cards with long names or extra fields, cached absences and lists. Load a representative sample into a disposable instance. Read <code>MEMORY USAGE</code> for several keys in each group, and compare Redis’s total before and after a bulk load. <code>redis-cli --memkeys</code> samples a keyspace in the same way and reports the largest keys it finds.</p>
-<p>Two changes make answers smaller, and each leaves some work behind. Storing only the fields the card displays is usually the cheapest saving: a card does not need the full product description. Compression trades bytes for processor time on every fill and every hit.</p>
-<p>A third option stores fewer answers instead: a maximum entry size. An answer above the limit is returned to its caller without being stored, so all its later requests go back to the source. A size limit is only as good as its judgement of which large answers are worth keeping, and a later section tests one with the shop’s numbers.</p>
+<p>Along the way it counts what one card really costs in memory, which turns out to be more than the card. It looks at the memory a cache server needs beyond its cards, which can be several times more. It shows why a 30-second lifetime does not keep a copy for 30 seconds. And it compares the rules for choosing what to throw away, judged by the measure that matters to the database: the work each rule saves it.</p>
 
-<h3 id="headroom">Process memory and headroom</h3>
-<p>The entries are not the whole process. A cache server also holds buffers for each client connection, temporary memory for commands in progress, and memory its allocator has freed internally but not returned to the operating system. If it replicates, it keeps a backlog of recent writes and an output buffer for each replica. If it saves snapshots, it forks a child process, and each memory page the parent changes while the child runs is copied.</p>
-<p>Redis’s <code>maxmemory</code> limits the data it counts for eviction. Replication output buffers are deliberately left out of that count. Evicting a key sends a deletion to every replica, so counting the buffers could make eviction grow the very memory it was trying to free.</p>
-<p>A test with a stalled replica shows how far apart the data and the process can drift. A disposable primary had <code>maxmemory 80mb</code> and the <code>allkeys-lru</code> policy, and was full of cards. Its replica was paused while 100,000 more cards were written. The primary kept its data at the limit by evicting an old card for each new one. Meanwhile every write waiting for the replica piled up in its output buffer, outside the count.</p>
-<MemoryFigure kind="headroom" number={4} />
-<p>Redis reported about 182 MiB of <code>used_memory</code>, of which 102 MiB was <code>mem_not_counted_for_evict</code>. The operating system saw about 212 MiB resident, 2.7 times the limit. When the replica resumed and drained its buffer, <code>used_memory</code> fell back to 80 MiB. Resident memory stayed at about 148 MiB, because the allocator kept much of what it had freed.</p>
-<p>In a container with a 128 MiB limit, the kernel would have killed this process while its data was still within <code>maxmemory</code>.</p>
-<p>The replica’s buffer has its own limit, <code>client-output-buffer-limit replica</code>. Redis 7’s default is <code>256mb 64mb 60</code>: a hard limit of 256 MB, and a soft limit of 64 MB that the buffer may exceed for at most 60 seconds. In the test the buffer passed the soft limit, but the stall lasted only seconds, so the replica stayed connected. A replica that crosses either limit is disconnected. </p>
-<p>A second run lowered the hard limit to 32 MB, and the primary closed the stalled replica’s connection. By the time the replica resumed, the writes it had missed had already left the primary’s replication backlog, which holds only 1 MiB by default (<code>repl-backlog-size</code>). So the replica asked for a full resynchronisation, and the primary forked to send it a snapshot.</p>
-<p>So by default one slow replica can add up to 256 MB outside <code>maxmemory</code>, nearly four times this shop’s 64 MiB budget. Either leave room for that in the container, or lower the limit and accept more full resynchronisations. Each one forks the primary, and while the child writes the snapshot, every memory page the parent changes is copied. The buffer and the copies arrive together.</p>
-<p>There is no safe universal percentage of headroom. A small cache with many clients and a large replicated cache that saves snapshots have very different proportions, so measure the deployment you will run.</p>
-<p>Drive it with the intended number of connections and value sizes, then force the events that make memory peak. These include a replica’s full resynchronisation, a snapshot if persistence is enabled, and churn that deletes entries and refills with different sizes. Record the peak resident memory, and set <code>maxmemory</code> so that the peak stays under the container or host limit. Then check that the budget left over still saves enough source work. A cache inside the application process needs the same measurement, alongside the application’s other memory.</p>
-</section>
+<h2 id="working-set">The working set: what the cache actually holds</h2>
 
-<section aria-labelledby="expiry-eviction">
-<h2 id="expiry-eviction">Expiry and eviction</h2>
-<p>Take the mug’s card on its own. It is written at 12:00:00 with a 30-second expiry, using <code>SET … EX 30</code>. At 12:00:12 a request for it misses. The expiry has not arrived, so why?</p>
-<p>If memory is the cause, the explanation is eviction. Some time after 12:00:00 the cache was full, needed room for another answer and chose the mug. <strong>Expiry</strong> and <strong>eviction</strong> both end a copy’s use, for different reasons. Expiry is the time after which a copy must not be returned. Eviction removes a copy early because its memory is needed. So a 30-second expiry is a latest time, not a reserved stay.</p>
-<MemoryFigure kind="expiry" number={5} />
-<p>Redis counts the two separately. Compare how much <code>evicted_keys</code> rose with how much <code>expired_keys</code> rose over the same interval. Rising evictions mean copies are leaving before their time.</p>
-<p>Either way, the application does the same thing. It treats the lookup as a miss, reads the source and fills the cache. No product data is lost: the database still holds the product, and the card is rebuilt from it. This is also why memory that a cache may evict must never hold the only copy of anything.</p>
-<p>Expiry does not free memory when it arrives, either. If nothing evicts the mug, its copy becomes unusable at 12:00:30, but its bytes stay allocated until Redis removes the key. Redis does that in two ways.</p>
-<p>A lookup that finds an expired key deletes it on the spot. Separately, about ten times a second, Redis samples keys that have an expiry and deletes the expired ones it finds. It keeps sampling while more than about a tenth of each sample has expired, so up to about a tenth of those keys can be expired but still allocated. Even after a key is deleted, the allocator may keep the freed memory for reuse rather than return it to the operating system straight away.</p>
-<p>Because expiry thins out the resident set, it is tempting to shorten it to save memory. Suppose someone cuts the cards’ expiry from 30 seconds to 10, with room for every card. A card requested more often than once per expiry period costs about one fill per period, so the mug now refills every 10 seconds instead of every 30. A card requested less often than that mostly misses.</p>
-<p>The resident set shrinks from about 35,000 cards to about 23,700, freeing about 13 MiB. Fills roughly double, from about 1,200 to about 2,400 a second. That is above the 2,000 allowance before counting any refreshes, warm-up or retries. The change spends database capacity to save memory that was not short.</p>
-<p>An expiry should say how long an answer may be used. <a href={hrefFor('freshness')}>Freshness and invalidation</a> explains how to choose it, and why the 30-second setting alone does not guarantee how old the source data is. Memory has its own controls: a budget, and a rule for what leaves when the budget is reached.</p>
-</section>
+<p><a href={hrefFor('cache-benefits')}>Deciding what and where to cache</a> built a model of how north’s customers reuse cards, and this article starts from it. North sells 10,000 products, and at peak its servers ask for about 2,450 cards a second between them. Popularity is very uneven. The mug, the most popular product, is asked for 250 times a second: a tenth of everything. The least popular card is asked for about once every 40 seconds.</p>
 
-<section aria-labelledby="admission-eviction">
-<h2 id="admission-eviction">Admission and eviction policies</h2>
-<p>With 64 MiB of its own, the shop’s card cache evicts nothing, so the choices in this section never arise there. They arise when the budget falls below what the cache is asked to keep. The cards may have to share an instance. Lists and other answers may join them in one budget. The catalogue may grow, or a bulk reader may fill the cache with answers nobody reads again. The shop’s examples in this section use the 20,000-card share from earlier.</p>
-<p>When a full cache receives a new answer, there are two decisions to make. The <strong>eviction policy</strong> chooses which residents to remove to make room. The <strong>admission policy</strong> decides whether the new answer should be stored at all. Most caches admit everything and leave the work to eviction, but the decisions are separate. The server can return an answer to its caller without keeping it.</p>
-<p>To compare rules, we will use an invented sequence of eighteen requests, small enough to follow by hand. The answers are five cards, named mug, jug, spoon, bowl and vase, and one larger answer: a page of the catalogue. The cache has a 3 KiB budget. Each card is charged 1 KiB, including its overhead in this model, and the catalogue page 3 KiB. Every fill finishes before the next request, and nothing expires or changes.</p>
-<div class="cache-table-scroll"><table>
-<caption>Eighteen requests, in four phases</caption>
-<thead><tr><th scope="col">Phase</th><th scope="col">Requests in arrival order</th></tr></thead>
-<tbody>
-<tr><th scope="row">Repeated favourites</th><td>mug, jug, mug, jug, mug, jug</td></tr>
-<tr><th scope="row">A brief browse</th><td>catalogue page, vase</td></tr>
-<tr><th scope="row">Favourites return</th><td>mug, jug</td></tr>
-<tr><th scope="row">New favourites</th><td>spoon, bowl, spoon, bowl, spoon, bowl, spoon, bowl</td></tr>
-</tbody>
-</table></div>
-<p><strong>Least recently used</strong> eviction, or LRU, removes the resident whose last request is furthest in the past. Storing an answer counts as a use. After the first six requests, the mug and jug are resident and have produced four hits. Then the catalogue page arrives. It needs the whole 3 KiB, so LRU evicts both favourites to make room for it. The vase comes next and evicts the catalogue page. When the mug and jug return, both miss.</p>
-<MemoryFigure kind="replay" number={6} />
-<p>Now add an admission rule: store nothing larger than 1 KiB. The catalogue page is read from the source and returned, but not kept. The vase fits beside the mug and jug, and both favourites hit when they return. The rule saves two source reads on this trace.</p>
-<p>It is right here because the catalogue page is requested once, so keeping it could never have saved anything. Its size made it harmful to keep; its lack of reuse made it worthless. The same rule would be wrong for a large answer requested often enough to repay the room it takes.</p>
-<p>This admission is to memory, after the answer has been obtained. It does not stop the request that produced the answer from reaching the source. Limiting how much missing work may run at once is a different control, described in <a href={hrefFor('cache-misses')}>Handling cache misses</a>.</p>
+<p>That model made two points. A copy saves work only if someone asks for the same card again before the copy’s 30 seconds run out. And a hit is worth the work it saves, which for a card is a 20 ms build. Both still hold here. This article adds the limit the overview raised last: the copy also has to still be in memory when the next request arrives.</p>
 
-<h3 id="recent-frequent">LRU, LFU and scans</h3>
-<p>LRU is a prediction: an answer requested recently will probably be requested again. That holds for a steady set of favourites, and for a shift in popularity, because new favourites soon become the most recent. It fails for a <strong>scan</strong>, a run of requests that each touch an answer once. Every scanned answer looks recent, and each can push out an answer that really will be requested again.</p>
-<p><strong>Least frequently used</strong> eviction, or LFU, predicts from the number of past requests instead. Count each request for a resident answer as a use, including the one that filled it, and never let a count fall. </p>
-<p>Keep the 1 KiB entry limit and switch the replay to LFU. With the limit, the browse evicts nothing: the catalogue page is refused and the vase fits in the free third of the cache. LRU and LFU behave alike there, so this trace cannot show LFU resisting a scan; the export below does.</p>
-<p>Then demand moves. When the spoon arrives, the mug and jug have four uses each, three from the first phase and one from their return, and the vase has one. The spoon evicts the vase. From then on each newcomer arrives with one use and evicts the other newcomer rather than an old favourite. The mug and jug keep their places long after anyone stops asking for them, and LFU ends the trace with 6 hits to LRU’s 12.</p>
-<p>Frequency needs a way to forget, so practical LFU policies let old counts fade. Redis keeps a small counter for each key that grows roughly logarithmically with requests. <code>lfu-log-factor</code> sets how slowly it grows. The counter falls by one for each <code>lfu-decay-time</code> minutes the key goes unused, one minute by default, and <code>OBJECT FREQ</code> shows its value.</p>
-<p>A third rule admits an answer only on its second request: here, if its key appeared among the preceding eight requests. Admitted answers then follow LRU. One-off answers never enter, so the browse cannot displace the favourites. The cost is slower adaptation. A newly popular answer misses twice before its third request can hit, and this rule ends the trace with 8 hits. It also needs memory of its own for the request history, outside the entry budget.</p>
-<p>None of these rules knows the future. The best possible policy evicts the resident that will next be requested furthest ahead. It is known as Belady’s algorithm, and because it needs the whole future, it serves only as a yardstick in simulations.</p>
-<p>Practical policies combine guesses. Caffeine’s W-TinyLFU passes new entries through a small LRU window, then keeps one only if its estimated frequency beats that of the entry it would replace.</p>
-<p>Recent research policies such as S3-FIFO and SIEVE quickly discard answers that are not requested again and protect those that are. Memcached segments its LRU so that an item must be hit twice before it counts as active. Each suits some workloads better than others. The way to choose is to replay your own requests, as the last section does.</p>
-<p>Scans happen in real systems. Suppose a nightly export reads every one of the 50,000 cards once, at 5,000 a second, through the same cache-aside path as customers, so each card it misses is filled.</p>
-<p>In the shop’s own 64 MiB cache, the export harms no other card. About 15,000 cards are not resident when it reads them, so it fills about 1,500 a second for ten seconds. The cache briefly holds nearly every card, about 56 MiB, and still evicts nothing. The cost is the export’s own reads: card fills rise from about 1,200 a second to about 2,700, over the allowance while it runs.</p>
-<p>In the 20,000-card share under LRU, the export also evicts. Normally about 2,400 new cards a second enter that cache, so a card that goes unrequested for roughly eight seconds reaches the end of the LRU order and is evicted. The export adds thousands more fills a second, and that time falls to a few seconds.</p>
-<p>The most popular cards are requested many times within a few seconds and keep their places. Cards requested every few seconds, roughly those ranked between 5,000th and 15,000th, lose theirs to export entries that will never be requested again.</p>
-<p>In a simulation of this export, customers’ misses rose from about 12% to between 14% and 19%, depending on the order in which the export read the catalogue. They returned to normal within about four seconds of its end. The damage added roughly 2,000 to 4,000 card fills. The export itself filled about 36,000 cards in ten seconds, well over the 2,000-a-second allowance, so its own reads cost about ten times as much as the damage it did to the cache.</p>
-<p>Under Redis’s <code>allkeys-lfu</code> policy, a new key’s counter starts at 5, so it is not evicted the moment it arrives, and its first hit raises it to 6. In this shop no copy of a card lives longer than 30 seconds, and a refilled card starts again at 5. So Redis compares cards only by what happened during their current copy’s life, and decay, counted in minutes, hardly acts.</p>
-<p>That is enough to protect the middle of the catalogue. A card hit even once since its fill outranks every export entry, which stays at 5 because nobody asks for it again. Export entries tie only with tail cards that have not been hit, and mostly displace those and each other.</p>
-<p>A second simulation, which imitates Redis’s sampled eviction and its counter, ran the same export under both policies. Under <code>allkeys-lru</code>, customers’ misses peaked at about 15% to 17%, depending on the export’s order. Under <code>allkeys-lfu</code>, they stayed near their usual 12%, never above 12.5%.</p>
-<p>Redis’s slow forgetting matters for entries that live long. A key with no expiry, or a long one, that was once a favourite can hold a count that takes hours to decay, and keep its place after demand has moved on. The shop’s 30-second copies never grow that old.</p>
-<p>A simple rule removes most of the problem under either policy: a bulk reader that touches each answer once should not fill the cache. Let the export read the database directly, at a rate charged to the source allowance. Or let it read cached copies where they exist without storing the ones it misses.</p>
+<p>So how much memory does the cache need? The tempting answer is to count the catalogue. Ten thousand cards at under a kilobyte each is about 8 MB, and we could stop there. But watch what actually happens in the cache’s first minute.</p>
 
-<h3 id="saved-work">Cost-aware caching: work saved per byte</h3>
-<p>So far a hit has been a hit, but hits save different amounts of work. In the replay, give each card read a cost of 2 source-work units, except the bowl, whose card needs an expensive query and costs 12. The catalogue page costs 20. These units are invented. Without a cache, the eighteen requests cost 94 units.</p>
-<p>With LRU and the 1 KiB limit, the cache saves 54 units, and they come from very different places:</p>
-<div class="cache-table-scroll"><table>
-<caption>Work saved with LRU, a 3 KiB cache and a 1 KiB entry limit</caption>
-<thead><tr><th scope="col">Answers</th><th scope="col">Space when resident</th><th scope="col">Hits</th><th scope="col">Work saved</th></tr></thead>
-<tbody>
-<tr><th scope="row">Mug and jug</th><td>2 KiB</td><td>6</td><td>6 × 2 = 12</td></tr>
-<tr><th scope="row">Spoon</th><td>1 KiB</td><td>3</td><td>3 × 2 = 6</td></tr>
-<tr><th scope="row">Bowl</th><td>1 KiB</td><td>3</td><td>3 × 12 = 36</td></tr>
-<tr><th scope="row">Vase and catalogue page</th><td>Never kept long enough</td><td>0</td><td>0</td></tr>
-</tbody>
-</table></div>
-<p>The mug and jug produce twice as many hits as the bowl, in twice the space, yet save a third as much work. A policy that raised the hit ratio by keeping the mug and jug at the bowl’s expense would make the database busier. When answers differ in size and cost, judge a cache by the work it saves per byte, not by its hits.</p>
-<p>The shop has a real case of this. In the 20,000-card share, where answers do compete for room, a teammate proposes a 4 KiB maximum entry size, so that large results cannot crowd out cards. (In the 64 MiB cache, which evicts nothing, the limit could only turn hits into source reads.) Before agreeing, work out what three entries save. An entry saves its request rate, times the fraction of those requests that hit, times the source work each hit avoids.</p>
+<MemoryFigure kind="workingset" number={1} />
+
+<p>When the cache starts empty, the popular cards fill it almost at once. The mug is asked for every four milliseconds, so its copy appears in the first instant. After that, each time its copy expires, the very next request builds a new one. The mug’s card is in the cache practically all the time.</p>
+
+<p>The count in the figure overshoots before it settles, and that is real. For the first 30 seconds nothing can expire, so every card asked for since the start still has its copy, nearly 8,000 of them. At 30 seconds the first copies all expire together, and from then on copies come and go at the steady rate the rest of this section describes.</p>
+
+<p>The quiet cards behave differently. Take one asked for about once every 30 seconds, such as the product ranked 7,500th. Its copy appears when someone asks, sits for 30 seconds, and expires. Then it is gone until the next request, which on average is another 30 seconds away. Such a card has a copy half the time, and the rest of the time it takes no memory.</p>
+
+<p>Add that up across the catalogue and, at any moment, only about 6,350 of the 10,000 cards have a copy. Call that the cache’s <strong>working set</strong>: the copies alive at once. The term comes from Denning’s work on virtual memory, where it means everything used within a recent window. For a cache whose copies expire, the copies alive at once is the version that sizes memory. Here it is set by the 30-second lifetime, not by the size of the catalogue.</p>
+
+<p>Notice also how lopsided the traffic is. The thousand most popular cards, a tenth of the catalogue, receive about three-quarters of all requests. A cache with room for only those thousand would already serve most of the shop.</p>
+
+<h2 id="miss-ratio-curve">Memory as a second limit: the miss-ratio curve</h2>
+
+<p>Now take memory away. Suppose the cache has room for only 3,000 cards at once, fewer than the working set. Something has to give, and the overview showed what. When the cache is full and a new card arrives, the cache evicts a copy that was still valid, and that card’s next request misses.</p>
+
+<p>How much of the shop does it still serve? Room for 3,000 cards means 3,000 places in memory, shared by whichever copies are alive at the moment, not a fixed list of favourites. No simple formula gives the answer for a real eviction rule, so the curve below comes from replaying the model’s traffic through a simulated cache of each size, and counting what it serves.</p>
+
+<MemoryFigure kind="curve" number={2} />
+
+<p>The solid curve is a cache that evicts the least recently used card. It climbs steeply and then flattens. Room for 1,000 cards serves 67% of requests. Room for 3,000 serves 82%, and room for 5,000, 89%. At about 7,000, just past the working set, it reaches 91% and stays there, because the extra room has nothing left to hold. That 91% is the ceiling the 30-second lifetime allows when memory is no limit at all.</p>
+
+<p>Turned upside down, as the share of requests that miss, this is called a <strong>miss-ratio curve</strong>. It belongs to one shop’s traffic and one lifetime, and it answers the budget question directly. The steep part is where memory saves the most database work per byte. The flat part is memory that saves almost nothing.</p>
+
+<p>The differences look small as percentages, but the database sees them as builds. With room for every card it builds about 210 cards a second. With room for 3,000 it builds about 440, and with room for 1,000, about 800. North’s database manages about 1,200 builds a second at full stretch, so a cache squeezed too hard spends most of the database’s spare capacity.</p>
+
+<p>The dashed curve is the best any rule could do. It knows every future request, and it keeps only copies that will be read again before they expire. It reaches the ceiling with room for about 4,000 cards, not 6,350, because about a third of the copies alive at any moment will expire without being read again. Least recently used cannot tell which ones those are, so it needs room for the whole working set.</p>
+
+<p>How close real rules come is the subject of a later section. The curve already says something important: the gap between a poor budget and a good one is far wider than the gap between rules.</p>
+
+<p>The curve also shows which misses memory can fix. Some misses are the first request for a card. Some come after a copy expired, and in service some come after a change deleted it, though north’s changes add less than one build a second, so the simulation leaves them out. Only the misses that come after an eviction, called <strong>capacity misses</strong>, go away with more memory. With room for its working set, north has almost none of those, and doubling the memory would remove almost no misses.</p>
+
+<p>Redis counts two ways a key disappears separately. <code>expired_keys</code> counts copies removed because their lifetime ran out. <code>evicted_keys</code> counts keys removed to make room. Before buying memory, read both at the start and end of a busy hour. If evictions hardly moved, the cache already has room for everything it is asked to keep, and more memory would buy nothing.</p>
+
+<h2 id="entry-cost">What one cache entry costs</h2>
+
+<p>To turn “room for 6,350 cards” into a memory budget, we need the cost of one card. The mug’s card is the one Deciding what and where to cache measured: 843 bytes of JSON. It holds the name, price, whether it is in stock, the rating and the delivery promise. It is saved under the key <code>card:v1:north:mug:en-GB:GBP:public</code> from <a href={hrefFor('cache-keys')}>Cache keys</a>. Redis will say what the entry occupies:</p>
+
+<Code code={memoryUsage} lang="text" theme="css-variables" />
+
+<p>That is 141 bytes more than the card, and on the test machine’s Redis 7.0.15 each of them has a reason. Follow them in the figure, in the order Redis spends them.</p>
+
+<MemoryFigure kind="entry" number={3} />
+
+<p>Redis keeps the card as a string with a few bytes in front recording its length, and one at the end, 849 bytes in all. Then the memory allocator rounds the request up. It hands out memory in fixed block sizes, and the smallest block that holds 849 bytes is 896, so 47 bytes are reserved and never used.</p>
+
+<p>Next comes a 16-byte header that describes the value. The 34-byte key needs a block of its own, rounded up to 48. And the table that finds keys spends a 24-byte entry linking the key to its value. Together those make the 984 bytes that <code>MEMORY USAGE</code> reported.</p>
+
+<p>Even that is not everything, because <code>MEMORY USAGE</code> leaves out costs that keys share. To see them, load many cards and watch the server’s total. On the test machine, north’s 10,000 cards without an expiry added 1,010 bytes each. With an expiry, as north saves them, they added 1,060. The difference is a second table that records when each key expires.</p>
+
+<p>Block sizes make the cost jumpy as well. Choose the figure’s second and third tabs. An 890-byte card and its 6 bytes of length and end fill the 896-byte block exactly. So it costs 984 bytes, just like the 843-byte card. One byte more and it no longer fits, so it moves to the next size up, 1,024 bytes. On the test machine an 891-byte card cost 1,112.</p>
+
+<p>A few bytes added to a card format can raise a whole catalogue’s memory by an eighth, so measure the format you actually store.</p>
+
+<p>Now the budget has a size. The working set of about 6,350 cards at 1,060 bytes is about 6.4 MiB. Every card at once, including copies that have expired but not yet been freed, is about 10 MiB, and room for 3,000 cards is about 3 MiB.</p>
+
+<p>Those are small numbers, and that is typical: a card cache for a shop of this size fits comfortably in one modest server. The budget question gets harder when other answers share the same Redis, when the catalogue grows, or when lifetimes get longer. The method stays the same, and the rest of this article follows it for north.</p>
+
+<p>One card is not a budget, though. Real cards vary: some names are long, some cards carry more fields, and cached “not found” answers are tiny. So measure groups of answers instead. Load a sample of each kind into a disposable server, read <code>MEMORY USAGE</code> for several keys of each, and compare the server’s total before and after. <code>redis-cli --memkeys</code> samples a running server the same way and reports its largest keys.</p>
+
+<p>If entries need to be smaller, there are three ways, and each leaves some work behind. Storing only the fields the page shows is usually the cheapest saving. Compressing the value saves bytes but spends processor time on every fill and every hit. And a limit on entry size stores fewer answers, which a later section weighs up.</p>
+
+<h2 id="headroom">Memory beyond the entries: what maxmemory counts, and what it does not</h2>
+
+<p>The cards are not the whole process. A Redis server also holds its own bookkeeping, buffers for every client connection, memory for commands in progress, and memory its allocator has freed but kept. If it has a replica, it holds the writes the replica has not yet received. If it saves snapshots, it forks a copy of itself to write them.</p>
+
+<p>This section ends with a simple rule, so here it is first. Watch two numbers. <code>used_memory</code> is Redis’s own count, which <code>maxmemory</code> limits. <code>used_memory_rss</code> is what the operating system sees the process holding, which decides whether the process survives. Set the budget against the first, and size the machine from measured peaks of the second. The rest of the section shows why the two can be so far apart: first the memory the limit counts, then the memory it leaves out, then the memory the allocator keeps.</p>
+
+<h3 id="what-maxmemory-counts">What the limit counts</h3>
+
+<p>Redis compares its own count of memory with the limit. That count includes the data, Redis’s own bookkeeping, and the buffers of ordinary client connections. On the test machine, an empty server counted 0.9 MiB. Then 200 idle connections were opened, the pools of north’s twenty servers at ten each, as <a href={hrefFor('redis')}>Caching with Redis</a> sets them. They added 7.3 MiB, about three-quarters of what all 10,000 cards take.</p>
+
+<p>A connection’s buffer grows when its client asks for a lot and reads it slowly. The reply waits inside Redis until the client takes it, and that wait counts against the limit. In a cache with room to spare, it only uses up headroom. In a full cache, as many caches are once they have run for a while, it pushes out cards.</p>
+
+<MemoryFigure kind="replies" number={4} />
+
+<p>The test server was full: 30,271 cards at the 32 MiB limit. Then eight clients, one after another, each asked for 4,000 cards in one <code>MGET</code> and read the reply slowly, as a reporting job on a congested network might.</p>
+
+<p>Each reply pushed Redis’s count past the limit. Redis checks the count before every command it runs, and when it is over, it evicts until it is not. So with each reader, cards left. By the time all eight were waiting, their buffers held 3.6 MiB and Redis had evicted 3,895 cards, though nobody had saved anything.</p>
+
+<p>(Each reply was about 3.4 MB, but only part of it waited inside Redis. The rest had already been handed to the operating system’s network buffers, which Redis does not count.)</p>
+
+<p>Evictions while traffic and data are both flat usually mean this. <code>INFO memory</code> shows the buffers as <code>mem_clients_normal</code>, and Redis 7 can cap their total with <code>maxmemory-clients</code>: when the clients’ buffers together pass the cap, Redis disconnects the clients using the most memory.</p>
+
+<p>Choose the figure’s second tab. With the cap at 5% of the budget, 1.6 MiB, the first three readers fitted under it, and Redis evicted 1,612 cards for them. After that it disconnected readers instead, five of them, and evicted no more cards. Disconnecting a reader is usually the better failure: it retries, and the cache keeps its cards.</p>
+
+<h3 id="outside-the-limit">What the limit leaves out</h3>
+
+<p>The count leaves out two buffers. Both hold copies of writes on their way somewhere else. A <strong>replica</strong> is a second server that keeps its own copy of the data. It receives every write the first server makes, and the first server holds those writes in a buffer until the replica has them. The <strong>append-only file</strong> is a log of every write, which Redis can keep on disk to rebuild its data after a restart. Writes wait in a buffer on their way to it.</p>
+
+<p>Redis keeps a backlog of recent writes for replicas anyway, 1 MB by default, so that a replica that drops out briefly can catch up from it. That much is counted. Anything beyond it, and the append-only file’s buffer, is not. That is deliberate. Evicting a key is itself a write, a delete that must go to every replica and to the file, so counting those buffers could make eviction grow the very memory it was trying to free.</p>
+
+<p>What does leaving them out look like? The test machine ran Redis with <code>maxmemory 32mb</code>, the budget north will choose below, holding north’s 10,000 cards, with a replica. Then the replica was paused while 100,000 more cards were written.</p>
+
+<MemoryFigure kind="headroom" number={5} />
+
+<p>Redis did its job with the data. It evicted an old card for each new one it could not fit, 79,883 in all, and kept its counted data at the limit. Meanwhile every write waiting for the replica piled up in its buffer, outside the count. Redis reported 87 MiB of those, and the operating system saw the process holding 144 MiB, four and a half times the limit. In a container capped at 64 MiB, the kernel would have killed it while its data was still within <code>maxmemory</code>.</p>
+
+<p>When the replica resumed and caught up, the counted data was back at 32 MiB, but the process still held 102 MiB, for reasons the last part of this section explains.</p>
+
+<p>A replica’s buffer does have a limit. Under the default <code>client-output-buffer-limit</code>, Redis 7 disconnects a replica whose buffer passes 256 MB, or stays above 64 MB for a minute. By then the replica has usually missed more than the backlog holds, so it needs a full copy of the data, and the primary makes one by forking to write a snapshot. So either leave room for a quarter of a gigabyte above <code>maxmemory</code>, or lower the limit and accept more full copies.</p>
+
+<p>A <strong>snapshot</strong> is a copy of the whole data set, written in the background. It goes to a file for backups, or straight to a replica that needs a full copy. To write it without stopping, Redis forks. The operating system makes a second process that shares all of the first one’s memory, and copies a page only when one side changes it.</p>
+
+<p>Choose the figure’s second tab. Every page the server changed while the snapshot was being written was copied: 13 MiB on the test machine, for a snapshot that took under a second. None of it is counted.</p>
+
+<h3 id="allocator-memory">Memory the allocator keeps</h3>
+
+<p>The memory allocator from the last section, which hands out blocks of fixed sizes, does not return a freed block to the operating system. It keeps the block to reuse, and gives memory back only when a whole page of blocks falls empty, and then gradually.</p>
+
+<p>Choose the figure’s third tab. Deleting half of 100,000 cards halved the data but not the process, which kept its 105 MiB. When small values were added afterwards, the process grew to 116 MiB, because the freed blocks were the wrong size for them.</p>
+
+<p>That is <strong>fragmentation</strong>: free space trapped inside pages that are still partly in use. <code>INFO memory</code> reports it as <code>allocator_frag_ratio</code>, which is close to 1 when memory is tightly packed. It was 1.94 after the deletes.</p>
+
+<p>There are three remedies, in order of effort. <code>MEMORY PURGE</code> asks the allocator to hand back free pages at once, but it helps only when whole pages are free. Here they were not, and it gave nothing back.</p>
+
+<p>Active defragmentation, switched on with <code>activedefrag yes</code>, moves values into compact space while the server runs. It needs the allocator built the way Redis’s own source builds it, and some packaged builds, the test machine’s among them, refuse to switch it on, so check before relying on it. Failing both, restart a replica, let it load a fresh copy of the data, and make it the primary.</p>
+
+<h3 id="sizing-the-machine">Sizing the machine</h3>
+
+<p>There is no safe percentage of headroom. A small cache with many clients and a large one with replicas and snapshots have very different shapes. Run the deployment you will use, with its real connections and value sizes. Then force the events that make memory peak: a replica falling behind and catching up, a snapshot, large replies, and churn that replaces entries with different sizes. Record the peak the operating system sees, and set the machine or container limit above it.</p>
+
+<p>On a managed service, part of this is decided for you. Amazon ElastiCache sets <code>maxmemory</code> from the node type and does not let you change it; the smallest nodes get 512 MiB. Instead it reserves a share of the node’s memory for everything that is not data, 25% by default, through <code>reserved-memory-percent</code>. That reserve is its answer to this section’s question. It can be wrong for your pattern of replicas, snapshots and clients, so measure those peaks there too, and raise the reserve if they need it.</p>
+
+<p>That brings back the two numbers. <code>used_memory</code> describes the entries, the bookkeeping and the client buffers, which is what the budget limits. <code>used_memory_rss</code> says whether the process will survive. A cache inside an application’s own memory needs the same care, because its entries share the process with everything else the application holds.</p>
+
+<h2 id="ttl-and-eviction">A lifetime is not a reservation</h2>
+
+<p>Take one quiet card, the vase’s. It is saved with a 30-second expiry, and nobody reads it again for a while. Does the cache keep it for 30 seconds?</p>
+
+<p>Not necessarily. The expiry is the latest moment the copy may be used, not a promise to keep it that long. If memory fills, the vase’s copy is as good a candidate for eviction as any, and better than most, because nobody has asked for it lately.</p>
+
+<MemoryFigure kind="ttl" number={6} />
+
+<p>In the figure, the vase’s copy goes within seconds, and its next request, at 9 seconds, misses and builds a new copy. That copy gets a full 30 seconds from its own save, not what was left of the old one.</p>
+
+<p>On the test machine, 1,000 cards were saved with 30 seconds to live and not read again. Two seconds later, 40,000 other cards were saved into a cache with <code>maxmemory 32mb</code>, room for about 24,000. By 2.3 seconds after the first save, only 259 of the first 1,000 were left. Redis had counted 9,698 evictions and no expiries.</p>
+
+<p>Either way the application does the same thing: it treats the lookup as a miss, builds the card and saves it. Nothing is lost, because the database still holds the product. That is also why a cache that may evict must never hold the only copy of anything.</p>
+
+<p>The reverse surprise is just as real. When a copy expires, it stops being usable at once, but its memory is not freed at once. Redis removes an expired key in two ways. A read that finds an expired key deletes it on the spot. And about ten times a second, a background task walks on through the keys that have an expiry, a few at a time, and deletes the expired ones it meets.</p>
+
+<p>That walk works hard only while it keeps finding expired keys. Redis 7 repeats a round while more than about a tenth of the keys it examined had expired. When expired keys are a small share of the keys with an expiry, each round looks at about twenty keys and stops, so getting round a large cache takes minutes.</p>
+
+<p>Choose the second tab. The test server held 100,000 cards kept for an hour and 10,000 that expired after two seconds. Thirteen seconds after they expired, Redis had removed 303 of the 10,000. A minute after, it had removed 1,592, so 8,408 expired copies still held their memory. Afterwards, reading each expired card once removed all of them, and used memory fell by about 8 MiB.</p>
+
+<p>Until they are freed, expired copies count against <code>maxmemory</code> like any other key, and when memory is full they compete with valid ones. The third tab shows how that comes out. The test server held 95,000 valid cards and about 5,000 that had expired but not yet been freed. Then its limit was lowered by 4 MiB, so it had to evict.</p>
+
+<p><code>evicted_keys</code> rose by 4,184. Only 865 of those were expired copies. The other 3,319 were valid cards, while 4,092 expired copies kept their room. Redis does not look for expired keys when it evicts; it picks idle keys from a small random sample, and the expired ones were too few to be sampled often. So dead copies can push out live ones.</p>
+
+<p>It also means <code>evicted_keys</code> is a looser guide to capacity misses than it sounds, because it counts every key removed to make room, valid or already expired. When it climbs, confirm that valid copies are being lost by counting misses in the application, before paying for more memory.</p>
+
+<p>North’s cache has plenty of dead copies: a quiet card’s copy sits expired until its next request frees it. They cost nothing while the budget has room for every card, live or dead, which is why north’s budget below counts them all. They start to matter only when memory is short.</p>
+
+<p>Because expiry thins out the working set, it is tempting to shorten the lifetime to save memory. Suppose north cut it from 30 seconds to 10, with room for every card. The working set falls from about 6,350 cards to about 4,000, which frees about 2.4 MiB. But card builds nearly double, from about 210 a second to about 400, because every popular card is now rebuilt three times as often.</p>
+
+<p>That trade spends database work to save memory that was not short. A lifetime should say how long an answer may be used, which is the business of <a href={hrefFor('freshness')}>Freshness and invalidation</a>. Memory has controls of its own: a budget, and a rule for what leaves when the budget is reached.</p>
+
+<h2 id="eviction-admission">Eviction and admission: who leaves, and who gets in</h2>
+
+<p>When a full cache receives a new card, it faces two separate questions. Which card already there should leave to make room? That is the <strong>eviction policy</strong>. And should the new card be kept at all? That is the <strong>admission policy</strong>. Most caches admit everything and leave all the judgement to eviction, but a server can always send a card to the customer without keeping it.</p>
+
+<p>The policies are easiest to compare on a sequence small enough to count by hand. Here the cache has room for four cards. It starts full: the mug, spoon and bowl are this minute’s favourites, and the plate was asked for once. So far the mug has been asked for three times, the spoon and bowl twice each, and the plate once. Then come fourteen requests in four phases.</p>
+
 <ul>
-<li>The under-GBP-21.00 list is requested 400 times a second, and with a 30-second expiry almost every request hits. Each hit avoids about 150 ms of database time. It saves about 60 seconds of database time every second, in 24 KiB: about 2.5 seconds per KiB.</li>
-<li>The mug’s card is requested about 250 times a second, and each hit avoids about 17 ms of database time. It saves about 4.3 seconds every second, in about 1.15 KiB: about 3.7 seconds per KiB.</li>
-<li>The card ranked 40,000th is requested once every 23 seconds and hits a little more than half the time. It saves about 0.4 milliseconds of database time every second, in the same 1.15 KiB.</li>
+<li>The favourites are asked for again.</li>
+<li>A nightly export reads the jug and the vase once each, through the same cache-aside path as customers.</li>
+<li>The favourites return.</li>
+<li>Fashion moves on, and customers ask for the teapot and the plate, again and again.</li>
 </ul>
-<p>The proposed limit would reject the list, the entry that saves the most database work in the whole cache. Uncached, the list alone would ask the database for 60 seconds of work every second. That is nearly twice the 34 seconds a second that the whole card-fill allowance stands for.</p>
-<p>The room the list would have used goes to tail cards instead. The same 24 KiB holds 21 cards like the 40,000th, which together save about 9 milliseconds of database time a second. Per KiB, the list is in the same class as the mug, and thousands of times more valuable than the tail.</p>
-<MemoryFigure kind="work" number={7} />
-<p>A better rule ranks answers by work saved per byte. Keep expensive, frequently reused answers whatever their size; if their size is a worry, give them a separate, explicit budget. Refuse large answers that are rarely reused, which is what the size limit was trying to catch. Hit counts alone would never reveal this, because the list and the mug both hit almost every time.</p>
-<p>Research on caching has formalised the idea. GreedyDual-Size ranks entries by cost divided by size, and AdaptSize tunes how readily large objects are admitted.</p>
-<p>Mainstream servers do not do this for you. Redis ranks eviction candidates only by idle time or by frequency. Caffeine can limit a local cache by a weight you supply, such as bytes, but its documentation says relative weights are not used when it chooses what to evict. A weight limit bounds how much is kept. Deciding which answers earn the space remains part of the application’s design.</p>
-</section>
 
-<section aria-labelledby="redis-budget">
-<h2 id="redis-budget">Redis maxmemory and eviction policies</h2>
-<p>A Redis cache needs two settings: how much memory the data may use, and what to do when it is full. Redis 7 on a 64-bit system starts with no limit, <code>maxmemory 0</code>, and the <code>noeviction</code> policy. With no limit, a cache grows until the host runs out of memory. With a limit and <code>noeviction</code>, Redis refuses writes that need more memory. Neither suits a cache. For the shop’s disposable card cache:</p>
-<pre><code>{`maxmemory 64mb
-maxmemory-policy allkeys-lru`}</code></pre>
-<p>The 64 MiB follows from the sizing above and must leave measured headroom below the container’s limit. The policy needs more explanation, because its first word decides which keys can ever be evicted.</p>
-<p>The <code>allkeys-</code> policies choose victims from every key. The <code>volatile-</code> policies choose only among keys that have an expiry. <code>noeviction</code> chooses none. After the prefix comes the rule for choosing: <code>lru</code>, <code>lfu</code> or <code>random</code>, and for the volatile policies also <code>ttl</code>, which picks the key closest to expiring.</p>
-<p>A <code>volatile-</code> policy is meant for one instance holding cache entries, which have expiries, beside keys that must not be evicted, which do not. Redis’s documentation suggests running two separate instances instead, and the next experiment shows why.</p>
-<MemoryFigure kind="policy" number={8} />
-<p>Suppose a version 2 card format ships, and its writer forgets the expiry. A disposable Redis 7.0.15 was set up to match. It held 20,000 version 1 cards written with <code>EX</code> and 18,000 version 2 cards written without. Its counters were reset, and its limit was set to the memory in use, under <code>volatile-lru</code>. Then 40,000 more version 2 fills arrived, still without an expiry.</p>
-<p>Each fill needed room, and the only keys Redis could evict were the ones with an expiry: the version 1 cards. Redis evicted them, one fill at a time, until none were left. The instance was then full of keys it was not allowed to evict, and every later fill failed:</p>
-<pre><code>OOM command not allowed when used memory &gt; 'maxmemory'.</code></pre>
-<p><code>INFO</code> then showed:</p>
-<pre><code>{volatileInfo}</code></pre>
-<p>The counters add up. The 20,000 evictions are the 20,000 version 1 cards. Of the 40,000 fills, 20,750 were stored and 19,250 refused, leaving 18,000 + 20,750 = 38,750 keys. The stored fills outnumber the evictions because a key without an expiry needs no expiry entry, so the room freed by 20,000 old cards held 750 more new ones.</p>
-<p>Evictions rose sharply and then stopped. Pressure had not eased; there was nothing left that the policy could evict. <code>expires=0</code> shows that no key had an expiry any more, and from then on <code>volatile-lru</code> behaved like <code>noeviction</code>. Reads still succeeded. Only writes were refused.</p>
-<p>The repair has two parts. Restore the expiry on every fill, <code>SET product:v2:north:P7:en-GB:GBP &lt;card&gt; EX 30</code>, so that no cached card outlives its permitted use. And since every key in this instance is a disposable copy, choose a policy that can evict any of them: <code>maxmemory-policy allkeys-lru</code>, or <code>allkeys-lfu</code>, with an explicit <code>maxmemory</code>. Keep anything that must not be evicted on another instance. Under <code>allkeys-lru</code>, the same 40,000 fills all succeeded.</p>
-<p>A refused fill need not fail a request. By the time Redis refuses to store an answer, the server has already read it from the source. It can return that answer to the caller and count the failed fill. <a href={hrefFor('redis')}>Caching with Redis</a> shows an adapter that does exactly that.</p>
-<p>Redis’s LRU and LFU are approximations. To evict, Redis samples a few keys, five by default (<code>maxmemory-samples</code>), adds them to a small pool of candidates and evicts the best candidate in the pool. Its LRU clock counts whole seconds, so keys last used in the same second look equally old.</p>
-<p>In the <code>allkeys-lru</code> run, the older cards had all been written within a few seconds. About 10,400 of them survived some 39,000 evictions, where exact LRU would have kept none; an earlier run of the same test kept about 15,000. Raising <code>maxmemory-samples</code> brings Redis closer to exact LRU, at a cost in processor time. Either way, an exact replay of LRU cannot predict which key Redis evicts next.</p>
+<TraceFigure number={7} />
 
-<h3 id="measure-memory">Measuring memory: MEMORY USAGE and INFO</h3>
-<p>After loading representative answers into a disposable instance, read both the entries and the process:</p>
-<pre><code>{`MEMORY USAGE product:v1:north:P7:en-GB:GBP
-INFO memory
-INFO stats
-INFO errorstats`}</code></pre>
-<p><code>MEMORY USAGE</code> estimates one key, with the omissions described earlier. For nested types such as hashes it samples elements unless given <code>SAMPLES 0</code>. <code>INFO memory</code> answers different questions about the whole process:</p>
-<div class="cache-table-scroll"><table>
-<caption>Fields in INFO memory</caption>
-<thead><tr><th scope="col">Field</th><th scope="col">What it tells you</th></tr></thead>
-<tbody>
-<tr><th scope="row"><code>used_memory</code></th><td>Bytes Redis has allocated, including buffers that eviction ignores.</td></tr>
-<tr><th scope="row"><code>used_memory_dataset</code></th><td>The part of that total Redis attributes to keys and values.</td></tr>
-<tr><th scope="row"><code>used_memory_rss</code></th><td>The memory the operating system sees the process holding. This is what a container limit applies to.</td></tr>
-<tr><th scope="row"><code>maxmemory</code></th><td>The configured limit on data counted for eviction.</td></tr>
-<tr><th scope="row"><code>mem_not_counted_for_evict</code></th><td>Replication and append-only-file buffers left out of that count.</td></tr>
-<tr><th scope="row"><code>mem_fragmentation_ratio</code></th><td>Resident memory divided by <code>used_memory</code>. A value well above 1 means the process holds memory beyond its allocations.</td></tr>
-</tbody>
-</table></div>
-<p>In the stalled-replica run these fields drifted far apart. Summing key sizes cannot account for buffers, retained memory or the process’s own baseline, and <code>maxmemory</code> applies only to the counted data. Read the fields at the deployment’s peaks. Redis refreshes <code>used_memory_rss</code> periodically, so read it a second or two after each event.</p>
-<p>The accounting changes with the implementation, in ways that change the budget. Memcached divides memory into slab classes whose chunk sizes grow by a factor of 1.25, so an item can waste up to about a fifth of its chunk.</p>
-<p>Caffeine, a cache inside a Java process, limits entries by count or by a weight function you write. That weight is your estimate, not a measurement of the Java heap, and its frequency sketch adds about 8 bytes an entry.</p>
-</section>
+<p><strong>Least recently used</strong> eviction, or LRU, removes the card that has gone longest without a request. Its bet is that a card asked for recently will be asked for again soon. That bet holds for a steady set of favourites, and when fashion moves, the new favourites quickly become the most recent. In the trace, the teapot and plate settle in at once.</p>
 
-<section aria-labelledby="evaluate">
-<h2 id="evaluate">Trace replay and miss-ratio curves</h2>
-<p>Every decision so far has rested on a pattern of requests. To test a budget or a policy, replay a recorded pattern through it. Record each request’s time, complete key, answer size and source cost. Record updates, invalidations and expiries too, since a repeated request cannot hit if its copy was no longer usable. Include a cold start, a steady period, any scans and a shift in popularity.</p>
-<p>Then hold the trace fixed and change one thing at a time. This replay applies LRU with a byte budget and a maximum entry size. It reports hits, the source work that remains and the source work saved:</p>
-<Code code={replayCode} lang="python" theme="css-variables" />
-<p>Here is the eighteen-request trace with a 1 KiB entry limit and four budgets:</p>
-<div class="cache-table-scroll"><table>
-<caption>The same eighteen requests at four budgets, LRU with a 1 KiB entry limit</caption>
-<thead><tr><th scope="col">Budget</th><th scope="col">Hits</th><th scope="col">Source work remaining</th><th scope="col">Work saved</th></tr></thead>
-<tbody>{budgetRows.map(row => <tr><th scope="row">{row.capacity} KiB</th><td>{row.hits}</td><td>{row.work}</td><td>{row.saved}</td></tr>)}</tbody>
-</table></div>
-<p>Moving from 2 to 3 KiB saves two more source reads, 4 units, because the mug and jug now survive the vase. Beyond 3 KiB nothing improves. Every remaining miss is a first request, including the catalogue page, which the size limit refuses, and no amount of memory removes those. This is a miss-ratio curve in miniature, with its flat end at 3 KiB.</p>
-<p>Holding 3 KiB fixed and changing the policy instead saves 54 units with LRU, 36 with second-request admission and 12 with LFU that never forgets. Those results pick a candidate for this trace. They do not rank the algorithms for every workload.</p>
-<p>Real traces have millions of requests. One pass over such a trace can compute LRU’s hit ratio for every cache size at once. It records each request’s <strong>stack distance</strong>: the number of distinct keys requested since that key was last used. LRU hits whenever the distance is smaller than the number of entries the cache holds. When answers differ in size, add up the bytes of those keys instead of counting them.</p>
-<p>Sampling methods such as SHARDS build the curve from a small fraction of keys, and libCacheSim replays one trace through dozens of policies.</p>
-<p>A replay is a model, and it cannot see everything. It cannot show Redis’s sampled victims and one-second clock, which make its choices differ from exact LRU. It sees no concurrent requests or late fills unless the trace records them. And it charges each answer only its entry size, while the process needs buffers, retained memory and room for its own peaks.</p>
-<p>So verify the chosen settings on the implementation. Run production-shaped traffic against a disposable deployment of the real server, repeat the run, and compare the spread of results rather than one exact eviction order.</p>
-<p>Finally, write down what would overturn the choice. For the shop, the list might read:</p>
+<p>LRU’s weakness is a scan: a run of requests that each touch a card once, like the export. Every card the export reads looks recent, and each pushes out a favourite. Worse, each favourite that comes back pushes out another favourite. Two reads by the export cost north five builds in the trace, and LRU ends with seven builds in all.</p>
+
+<p><strong>Least frequently used</strong> eviction, or LFU, removes the card with the fewest requests. The export’s cards arrive with a count of one and leave first, so the favourites survive. But a count, once earned, never fades. When fashion moves, the mug, spoon and bowl keep their high counts, and the teapot and plate can only evict each other: eight builds. Real LFU policies let old counts fade, and Redis’s version, below, does.</p>
+
+<p>An <strong>admission filter</strong> attacks the problem from the other side. It counts every request it sees, whether the card is kept or not, and lets a newcomer in only if its count beats the count of the card it would replace. Here that is the card least recently used would evict. The export’s one-off cards never get in, so nothing is lost to them.</p>
+
+<p>A filter that only counted would cling to old favourites, just as LFU does. So <strong>TinyLFU</strong>, the filter described by Einziger, Friedman and Manes, halves all its counts after a fixed number of requests. It keeps those counts in a compact sketch rather than in one counter per card.</p>
+
+<p>In the trace, the halving comes just before fashion moves. The teapot gets in at once. The plate, whose single old request halved to nothing, needs three requests to win its place back, and then the mug leaves. The filter ends with six builds, the fewest of the three.</p>
+
+<p>Caffeine, the Java caching library, puts a small LRU area in front of the filter. A new card gets a short stay on recency alone before it has to compete on frequency. That design is called <strong>Window TinyLFU</strong>. Caffeine adjusts the window’s size as it watches its own hit ratio, and its counts cost about 8 bytes per entry.</p>
+
+<p>None of these rules knows the future. The best possible rule evicts the card whose next request is furthest away, treating a copy that will expire before its next request as never wanted again. It is known as Belady’s algorithm, and since it needs the whole future, it serves only as a yardstick in simulations: it was the dashed curve in Figure 2. Every practical rule is a guess about the future made from the past.</p>
+
+<p>Recent research keeps arriving at the same shape. S3-FIFO and SIEVE, published in 2023 and 2024 and tested on thousands of production traces, quickly discard cards that are not asked for again and protect those that are. Memcached segments its LRU so that an item has to be hit twice before it counts as active. Each suits some traffic better than others, and the way to choose is to replay your own.</p>
+
+<h2 id="policies-at-scale">Comparing policies on north’s traffic</h2>
+
+<p>A hand-made trace can make any policy look good, so the real comparison uses north’s traffic. The simulation replays the same five minutes of requests through each policy, with room for 3,000 cards and north’s 30-second copies. It counts what the database feels: card builds a second.</p>
+
+<MemoryFigure kind="policies" number={8} />
+
+<p>With north’s lifetime, the real policies hardly differ. Least recently used builds about 440 cards a second, and Window TinyLFU, the best of them, about 410. Redis’s sampled LRU matches exact LRU, and its LFU lands between the two. The 30-second lifetime is already doing most of the forgetting, and no copy lives long enough for a poor choice to cost much. The rule that knows the future builds about 240, which says how much better prediction could be worth, and also that no practical rule comes near it.</p>
+
+<p>Now keep each copy for an hour instead, deleting it when the price changes, and give the cache room for only 2,000 cards. Choose the second tab. Memory, not lifetime, now decides what stays, and the policies spread out. LRU builds about 570 cards a second and Window TinyLFU about 450, a fifth fewer. Redis’s LFU comes close to Window TinyLFU.</p>
+
+<p>The export makes the same point more sharply. In the simulation, an export reads all 10,000 cards once, 1,000 a second, through the cache-aside path. Watch what it does to customers’ requests.</p>
+
+<MemoryFigure kind="scan" number={9} />
+
+<p>With 30-second copies, every policy loses some hits while the export runs and recovers within seconds of its end. Under LRU, a little under a quarter of customer requests miss at the worst moment, against about 18% before the export. With hour-long copies, the export pushes out favourites that would otherwise have stayed for an hour, and under LRU nearly a third of customer requests miss at the worst moment. The frequency-based policies hold on to more of the favourites and peak lower.</p>
+
+<p>In both cases, the export’s own builds cost more than the damage it does. With 30-second copies it builds about 8,350 cards in its ten seconds. All the shop’s customers cause 5,560 builds in that time, and the extra misses the export causes them come to about 1,000. With hour-long copies it builds about 8,900, against about 1,200 extra customer misses. A bulk reader that will never reuse what it reads should usually bypass the cache altogether: read the database, or a replica, and save nothing.</p>
+
+<p>So the policy matters when memory, not lifetime, limits what stays, and when traffic includes scans. For a cache like north’s, with short lifetimes and room for its working set, the budget is the first decision and the policy a distant second.</p>
+
+<h2 id="work-per-byte">Weighing hits by the work they save</h2>
+
+<p>Every comparison so far has counted builds, as if every miss cost the same. North’s cards do cost about the same, but north caches one answer that is nothing like a card.</p>
+
+<p>Price-comparison sites download a feed of every north product and its price. Building it reads the whole catalogue and takes about three seconds of database work. It is asked for about once a minute, and north keeps each copy for five minutes. On the test machine, the 1.6 MB feed took 1,835,080 bytes of Redis memory: the room of about 1,730 cards.</p>
+
+<p>Is the feed worth its room? Per hit it is a bargain, because one feed hit saves 150 times the work of a card hit. But a hit comes only about once a minute. Spread over a second, the feed saves about 42 ms of database work. Now suppose north’s cache had room for only 3,000 cards. Giving 1,730 of those places to the feed would add about 280 card builds a second: 5,600 ms of database work every second.</p>
+
+<MemoryFigure kind="feed" number={10} />
+
+<p>So when memory is short, keeping the feed costs over a hundred times the work it saves. The way to see it is to divide the work an entry saves by the bytes it occupies. The mug saves about five seconds of work a second in its 1,060 bytes. One more place at the edge of a 3,000-card budget saves about 2 ms a second. The feed saves less per byte than even the quietest card.</p>
+
+<p>No mainstream cache server makes this judgement for you. Redis ranks keys by how recently or how often they were used, never by what they cost to build or how large they are. Caffeine can bound a cache by total weight rather than by count, but its documentation says weights are not used when choosing what to evict. Research policies such as GreedyDual-Size do weigh cost against size, but they are rare in production caches.</p>
+
+<p>So the judgement is made outside the policy. The simplest form is a limit on entry size: an answer over, say, 64 KB is sent to its caller but not kept. A better one moves the outlier somewhere suited to it. The feed is a file that changes every five minutes, so it could be written to object storage on that schedule and served from there.</p>
+
+<p>Whichever you choose, it matters only when memory is short. With room for every card, the feed displaces nothing. The trouble starts on the day the catalogue grows, or another team’s answers move into the same Redis.</p>
+
+<h2 id="redis-settings">Setting the budget and policy in Redis</h2>
+
+<p>North can now write its lines. Every card fits in about 10 MiB, counting copies that have expired but not yet been freed, and the working set in about 6.4. Redis’s own bookkeeping counts about 0.9 MiB, and the connections from north’s twenty servers about 7.3 MiB. That is about 18 MiB counted today, with every connection open.</p>
+
+<p>North gives the cache 32 MiB, and the rest is room for bursts of reply buffers and for the catalogue to grow. On the test machine, with 200 connections open, 32 MiB held 23,889 cards.</p>
+
+<p>Memory is cheap, and a bigger number would do no harm as long as the machine has room for it and for the headroom above it. What matters is that the number comes from these measurements, so north knows what it buys. Nothing valid is evicted today, and the policy is insurance for the day that stops being true.</p>
+
+<Code code={redisConfig} lang="text" theme="css-variables" />
+
+<p>Redis groups its policies in two families. The <code>allkeys</code> policies may evict any key: <code>allkeys-lru</code>, <code>allkeys-lfu</code> and <code>allkeys-random</code>. The <code>volatile</code> policies may evict only keys that have an expiry: <code>volatile-lru</code>, <code>volatile-lfu</code>, <code>volatile-random</code>, and <code>volatile-ttl</code>, which evicts the key closest to expiring. And <code>noeviction</code>, the default, refuses writes instead.</p>
+
+<p>For a pure cache, the random and <code>ttl</code> variants rarely earn their place. Random eviction throws out a favourite as readily as anything else. And when every card lives 30 seconds, the key closest to expiring is simply the one saved longest ago, popular or not.</p>
+
+<p>Redis’s LRU is not exact. Keeping every key in order would cost memory and time on every read, so Redis approximates. Each key records when it was last used, on a clock that ticks once a second. To evict, Redis picks a few keys at random, five by default, and evicts the one idle longest among them. </p>
+
+<p>Redis also remembers the idlest keys from earlier samples, up to 16 of them. A key that looked idle once can still be chosen later, which brings Redis closer to exact LRU than five samples alone would.</p>
+
+<MemoryFigure kind="sampled" number={11} />
+
+<p>On the test machine, a cache full of 40,000 older cards received 40,000 new ones. Exact LRU would have evicted every older card. With five samples, 3,637 of them survived; with ten, 1,777. Keys used within the same second look the same age. For a cache like north’s, the approximation costs little. In the simulation with room for 3,000 cards, Redis’s sampled LRU built only about 4 more cards a second than exact LRU.</p>
+
+<p>Redis’s LFU keeps a small counter for each key instead of a timestamp. The counter grows more and more slowly as requests arrive. On the test machine, a new key started at 5 and was still at 6 after 10 reads. It reached 9 after 100 reads, and only 46 after 10,000. It falls by one for each minute the key goes unread, as set by <code>lfu-decay-time</code>. A new key starts at 5 so that it is not evicted the moment it arrives, and <code>OBJECT FREQ</code> shows a key’s counter.</p>
+
+<p>So Redis’s LFU forgets on a scale of minutes for quiet keys and hours for former favourites. In north’s cache that hardly matters, because every card is rebuilt within 30 seconds and a rebuilt card starts again at 5. With long-lived copies, the counter is what lets the favourites survive an export.</p>
+
+<p>The choice between the families is easier. For a cache, use an <code>allkeys</code> policy. The <code>volatile</code> policies are for an instance shared between cache entries, which may be evicted, and data that must stay. They fail badly when the entries that should be evictable are not, and Redis’s documentation says they behave like <code>noeviction</code> once no key has an expiry.</p>
+
+<p>Remember the overview’s warning: a plain <code>SET</code> without <code>EX</code> removes a card’s expiry. Suppose one code path forgets it. The test server held 6,000 cards saved with an expiry and 4,000 without, at its memory limit, under <code>volatile-lru</code>. Then 10,000 more cards were saved without an expiry.</p>
+
+<MemoryFigure kind="volatile" number={12} />
+
+<p>Each new card evicted one that had an expiry, until there were none left. All 6,000 were evicted. From then on, Redis refused the writes: 3,551 of the 10,000 saves failed with an out-of-memory error, while reads went on working. The cache had stopped learning, exactly as under <code>noeviction</code>. Under <code>allkeys-lru</code>, the same saves evicted older cards and none was refused.</p>
+
+<p>This matters more than it might, because managed services choose differently from a self-run Redis. Amazon ElastiCache’s default parameter group uses <code>volatile-lru</code>, and its documentation recommends <code>allkeys-lru</code>. What the read path should do when a save is refused is worked out in <a href={hrefFor('redis')}>Caching with Redis</a>; the setting is what keeps it rare.</p>
+
+<p>Finally, watch the entries and the process separately. These are the fields that answer this article’s questions, as the test server showed them holding north’s cards with its replica keeping up. North’s 200 connections were not open for this reading, which is why <code>used_memory</code> shows about 12 MiB rather than the 18 counted above.</p>
+
+<Code code={infoFields} lang="text" theme="css-variables" />
+
+<p><code>used_memory</code> against <code>maxmemory</code> says how full the budget is, and <code>mem_clients_normal</code> how much of it is client buffers rather than cards. <code>mem_not_counted_for_evict</code> says how much is sitting in replica buffers outside it. <code>used_memory_rss</code> is what the operating system sees and what a container limit is measured against. Read it a second or two after a change, because Redis refreshes it periodically.</p>
+
+<h3 id="other-stores">Valkey, Memcached and in-process caches</h3>
+
+<p>The other stores north might choose differ in ways that matter here. Valkey has the same settings; Valkey 8.1 cut about 20 to 30 bytes from each key’s bookkeeping and made active defragmentation gentler on latency. Memcached takes a memory limit at start-up, 64 MB unless told otherwise, and evicts by default. It divides memory into classes by item size, each 1.25 times the last, which wastes about as much on rounding as Redis’s allocator does.</p>
+
+<p>The difference an operator meets with Memcached is that memory, once given to one size class, stays there unless it is moved. If card sizes shift, one class can be evicting while another holds free memory. Current versions move memory between classes in the background by default (<code>slab_reassign</code> and <code>slab_automove</code>), so check those are on. An in-process library such as Caffeine counts entries or weights rather than bytes, so its budget needs the entry sizes measured as above.</p>
+
+<h2 id="checking-the-choice">Checking the choice as traffic shifts</h2>
+
+<p>A budget is right only for the traffic it was chosen for. North’s 32 MiB holds every card today. Suppose that next year north opens its catalogue to other sellers. The catalogue grows tenfold to 100,000 products, most of them quiet, and requests rise to about 3,000 a second. Nothing in the cache’s configuration changes.</p>
+
+<MemoryFigure kind="recheck" number={13} />
+
+<p>The working set grows far more slowly than the catalogue, because the new products are rarely asked for. It rises from about 6,350 copies to about 20,000, which still fits north’s 32 MiB, so nothing is evicted.</p>
+
+<p>But the hit ratio falls from 91% to 78%, and builds triple, from about 210 a second to about 670. Each new miss is a first request or a request after expiry. More memory would remove none of them.</p>
+
+<p>Had north chosen room for only 10,000 cards, builds would be about 830. Those extra 160 a second would be capacity misses, the part more memory removes.</p>
+
+<p>Nothing breaks on the day the catalogue grows, so the change has to be noticed. Three signals show it.</p>
+
 <ul>
-<li><code>evicted_keys</code> rises while traffic is flat: the working set has outgrown the budget, or something is filling the cache with answers nobody rereads.</li>
-<li>A replay with more memory removes few source reads: do not buy it.</li>
-<li>A size limit keeps refusing expensive answers that are requested again: change the limit, or give those answers a budget of their own.</li>
-<li>Misses stay high after a shift in popularity: test a policy that forgets faster.</li>
-<li><code>errorstat_OOM</code> grows: check the policy, and check that every fill sets an expiry.</li>
-<li>Resident memory nears the container limit at peaks: lower the budget or change the deployment before trusting a healthy hit ratio.</li>
+<li><strong><code>evicted_keys</code> starts climbing</strong> while traffic is flat. First check <code>mem_clients_normal</code> for client buffers, then confirm from the application’s misses that valid copies are being lost.</li>
+<li><strong>Builds a second rise</strong> at the database, which is the number that matters. As the overview warned, a steady hit ratio can hide this when traffic grows; here, evictions stay at zero while builds triple.</li>
+<li><strong><code>used_memory_rss</code> creeps towards the machine’s or container’s limit</strong>, from new connections, a new replica or a changed format.</li>
 </ul>
-<p><a href={hrefFor('operating-caches')}>Operating a cache</a> carries these measurements into diagnosis, rollouts and recovery. <a href={hrefFor('cache-misses')}>Handling cache misses</a> covers the other side of a miss: how much source work may run, and how a cold cache refills.</p>
-</section>
 
-<section aria-labelledby="numbers">
-<h2 id="numbers">Where the numbers come from</h2>
-<p>The shop, its traffic and its source allowance are an invented model, set out in the collection’s shared example. Popularity follows a Zipf distribution with exponent 1 over 50,000 cards. Requests arrive independently, and each copy lives 30 seconds from insertion with no early refresh. Hit ratios, fill rates and resident counts, with room for every card or for an ideal fixed set, are calculated from that model.</p>
-<p>The LRU results and the export’s damage come from simulations of the same model with exact LRU limited by entry count. The comparison of <code>allkeys-lru</code> and <code>allkeys-lfu</code> during the export comes from a second simulation that imitates Redis 7.0.15’s sampled eviction and LFU counter. Neither is a run of Redis. The export against the 64 MiB cache, and the work each entry saves, are calculated from the model. The work units in the eighteen-request replay are invented, and the replay program above produced its table.</p>
-<p>Byte counts, counters, buffer limits, replication messages and error text were observed on 30 November 2026. The servers were disposable local Redis 7.0.15 instances built with jemalloc 5.3.0 on 64-bit Linux, with persistence off. Values were strings of the stated length, and keys followed the example’s format. The breakdown of 296 bytes follows Redis 7.0.15’s source. Other versions differ: Redis 8 stores keys differently, so measure the version you deploy.</p>
-</section>
+<p>When one of them moves, rerun the analysis rather than guessing. Record a day of requests, with each key, its size and what it cost to build. Replay them through a model of the cache at several amounts of room and several policies. </p>
+
+<p>For LRU, one pass over the requests gives the hit ratio at every size at once. LRU keeps its cards in the same order whatever its size. So noting how far down that order each request finds its card says which sizes would have hit. Sampling a fraction of the keys makes even very large traces cheap.</p>
+
+<p>Then check the model against the real server, because a model has no sampled victims, no lingering expired copies, no overlapping fills and no process memory. A disposable Redis with the chosen settings, fed the same recorded requests, closes that gap.</p>
+
+<p>Write down what would overturn the choice. For north, it is more misses at the same budget after a change in traffic, evictions rising while traffic is flat, or resident memory near the limit. Watching those in service belongs to <a href={hrefFor('operating-caches')}>Operating a cache</a>. Keeping the database’s work within its limits as misses rise belongs to <a href={hrefFor('cache-misses')}>Handling cache misses</a>.</p>
+
+<h2 id="decision">North’s memory decision, in one card</h2>
+
+<p>The cache needs to hold its working set, not its catalogue. For north that is about 6,350 cards, set by the 30-second lifetime. Each card costs about 1,060 bytes, not 843, so the working set is about 6.4 MiB and every card at once about 10 MiB. Redis also counts its own bookkeeping and every client’s buffers, about 8 MiB more for north. North sets <code>maxmemory</code> to 32 MiB, room for all of that with space for bursts of replies and for growth.</p>
+
+<p>It caps client buffers, so that slow readers are disconnected rather than pushing out card after card. It chooses <code>allkeys-lru</code>, so that any card may be evicted and a missing expiry cannot jam the cache. With 30-second copies the policy is insurance. With long-lived copies or regular scans, it would be worth replaying LRU against an LFU or admission-based policy. Large, rarely reused answers like the price feed stay out of the card budget.</p>
+
+<p>The machine gets room for the process as well as the budget, sized from measured peaks. In the test, a stalled replica took a 32 MiB cache to 144 MiB. And the choice is checked again when evictions or builds start to rise, because the curve it was read from will move.</p>
 
 <section class="essay-sources" aria-labelledby="sources">
 <h2 id="sources">Sources and further reading</h2>
+<p id="numbers"><strong>About the numbers.</strong> North, its products, its traffic, the 30-second lifetime and the 20 ms card build are invented and shared across the collection. The traffic model is the one from Deciding what and where to cache: 10,000 products, popularity in proportion to one over each product’s rank, the mug at 250 card requests a second, about 2,450 in all, and independent requests. The card is that article’s 843-byte card. The model gives every copy exactly 30 seconds, and leaves out the deletes that north’s changes cause: with a card that shows “in stock” rather than the stock level, Deciding what and where to cache finds that they add less than one build a second, so its 91% and about 210 builds a second are this article’s too; <a href={hrefFor('cache-misses')}>Handling cache misses</a> spreads lifetimes between 27 and 30 seconds so that copies do not expire together, which changes none of the conclusions here. The working set, the curve, the shorter lifetime and the larger catalogue are computed or simulated from the model. Values chosen for this article are: the price feed, its build time and how often it is asked for; the 64 KB limit; the export’s rate; the larger catalogue (100,000 products under the same popularity rule); ten connections from each of north’s servers, the pool Caching with Redis sets; the 32 MiB budget; the hour-long copies; and the hand-sized trace.</p>
+<p>The curve, the policy comparisons, the export and the savings per byte are simulated, not measured. The simulation replays 330 seconds of requests drawn from the model, discards the first 30, and counts room as places in memory. It implements exact LRU, Belady’s optimum with lifetimes, an imitation of Redis’s sampled LRU and LFU, and a simplified Window TinyLFU with a fixed 1% window. It removes expired copies promptly, which Redis does not, so its curve is slightly kinder than a real server’s. A different random seed moves its results by a few builds a second.</p>
+<p>Results described as on the test machine are observed, from two runs of the same script on 2 December 2026 on a shared virtual machine. Each used a disposable Redis 7.0.15 with the jemalloc 5.3.0 allocator, persistence off, and a replica on the same machine. The second run covers the large replies in a full cache and the cap on client buffers. The first covers the entry sizes, the empty server and the 200 connections, the room under 32 MiB, the price feed’s size, the early evictions, the slow reclaiming of expired keys and the eviction of valid cards ahead of expired ones, the replica, snapshot and churn memory, <code>MEMORY PURGE</code> and the refusal of active defragmentation, the sampled LRU survivors, the LFU counters and the <code>volatile-lru</code> refusals. Byte counts are specific to that version and allocator; Redis 8 and Valkey store keys differently. The script and its output are kept with this article’s working files.</p>
 <ul>
-<li>Redis, <a href="https://redis.io/docs/latest/develop/reference/eviction/">Key eviction</a>: <code>maxmemory</code>, the policies and their candidate sets, approximated LRU and LFU, the LFU counter and buffers excluded from eviction.</li>
-<li>Redis, <a href="https://redis.io/docs/latest/commands/memory-usage/">MEMORY USAGE</a>, <a href="https://redis.io/docs/latest/commands/info/">INFO</a> and <a href="https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/memory-optimization/">Memory optimization</a>: per-key estimates, process fields and provisioning for peak memory.</li>
-<li>Redis 7.0.15 source, <a href="https://github.com/redis/redis/tree/7.0.15/src">src</a>: <code>object.c</code> for <code>MEMORY USAGE</code>, <code>evict.c</code> for sampling, the LFU counter and buffers left out of the count, <code>expire.c</code> for active expiry; and <a href="https://github.com/redis/redis/blob/7.0.15/redis.conf">redis.conf</a> for <code>client-output-buffer-limit</code> and <code>repl-backlog-size</code>.</li>
-<li>Peter J. Denning, <a href="https://dl.acm.org/doi/10.1145/363095.363141">The working set model for program behavior</a>, Communications of the ACM 11(5), 1968.</li>
-<li>Mattson, Gecsei, Slutz and Traiger, <a href="https://doi.org/10.1147/sj.92.0078">Evaluation techniques for storage hierarchies</a>, IBM Systems Journal 9(2), 1970: stack distances and one-pass hit ratios for every size.</li>
-<li>Waldspurger, Park, Garthwaite and Ahmad, <a href="https://www.usenix.org/conference/fast15/technical-sessions/presentation/waldspurger">Efficient MRC Construction with SHARDS</a>, FAST 2015; and <a href="https://github.com/1a1a11a/libCacheSim">libCacheSim</a> for replaying traces through many policies.</li>
-<li>Einziger, Friedman and Manes, <a href="https://arxiv.org/abs/1512.00727">TinyLFU: A Highly Efficient Cache Admission Policy</a>, ACM Transactions on Storage, 2017; and Caffeine’s <a href="https://github.com/ben-manes/caffeine/wiki/Design">Design</a> and <a href="https://github.com/ben-manes/caffeine/wiki/Eviction">Eviction</a> pages, including weights and eviction.</li>
-<li>Yang, Zhang, Qiu, Yue and Rashmi, <a href="https://dl.acm.org/doi/10.1145/3600006.3613147">FIFO queues are all you need for cache eviction</a> (S3-FIFO), SOSP 2023; and Zhang et al., <a href="https://www.usenix.org/conference/nsdi24/presentation/zhang-yazhuo">SIEVE is Simpler than LRU</a>, NSDI 2024.</li>
-<li>Yang, Yue and Rashmi, <a href="https://www.usenix.org/conference/osdi20/presentation/yang">A large scale analysis of hundreds of in-memory cache clusters at Twitter</a>, OSDI 2020: expiry often defines the working set.</li>
-<li>Cao and Irani, <a href="https://www.usenix.org/conference/usits-97/cost-aware-www-proxy-caching-algorithms">Cost-Aware WWW Proxy Caching Algorithms</a> (GreedyDual-Size), USITS 1997; and Berger, Sitaraman and Harchol-Balter, <a href="https://www.usenix.org/conference/nsdi17/technical-sessions/presentation/berger">AdaptSize</a>, NSDI 2017.</li>
-<li>Memcached, <a href="https://github.com/memcached/memcached/blob/master/doc/new_lru.txt">new_lru.txt</a> and <a href="https://docs.memcached.org/serverguide/performance/">Performance</a>: segmented LRU and slab classes.</li>
-<li>On this site: <a href={hrefFor('cache-keys')}>Cache keys</a> for answer identity, <a href={hrefFor('freshness')}>Freshness and invalidation</a> for choosing an expiry, <a href={hrefFor('cache-misses')}>Handling cache misses</a> for the source allowance, <a href={hrefFor('redis')}>Caching with Redis</a> for the adapter and <a href={hrefFor('operating-caches')}>Operating a cache</a> for diagnosis.</li>
+<li>Redis documentation: <a href="https://redis.io/docs/latest/develop/reference/eviction/">Key eviction</a> (<code>maxmemory</code>, the policies, the buffers left out of the count, the approximated LRU and the LFU settings), <a href="https://redis.io/docs/latest/develop/reference/clients/">Redis client handling</a> (output buffer limits and client eviction with <code>maxmemory-clients</code>), <a href="https://redis.io/docs/latest/commands/memory-usage/">MEMORY USAGE</a>, <a href="https://redis.io/docs/latest/commands/memory-purge/">MEMORY PURGE</a>, <a href="https://redis.io/docs/latest/commands/info/">INFO</a>, <a href="https://redis.io/docs/latest/commands/object-freq/">OBJECT FREQ</a> and <a href="https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/memory-optimization/">Memory optimization</a> (provisioning for peak memory, fragmentation, and the cost of an expiry).</li>
+<li>Redis 7.0.15 source: <a href="https://github.com/redis/redis/blob/7.0.15/src/evict.c">evict.c</a> (the sampled eviction pool of 16, the one-second LRU clock, the LFU counter and its decay, the memory counted against the limit, and an eviction counter that counts every key removed, expired or not), <a href="https://github.com/redis/redis/blob/7.0.15/src/server.c">server.c</a> (the check against the limit, and eviction if over it, before each command), <a href="https://github.com/redis/redis/blob/7.0.15/src/expire.c">expire.c</a> (active expiry, which walks the keys with an expiry and repeats while more than about a tenth of those examined had expired) and <a href="https://github.com/redis/redis/blob/7.0.15/redis.conf">redis.conf</a> (<code>maxmemory-clients</code>, and active defragmentation, which needs Redis’s bundled jemalloc).</li>
+<li>Denning, <a href="https://dl.acm.org/doi/10.1145/363095.363141">The working set model for program behavior</a>, Communications of the ACM, 1968: the working set as what is used in an interval.</li>
+<li>Mattson, Gecsei, Slutz and Traiger, <a href="https://doi.org/10.1147/sj.92.0078">Evaluation techniques for storage hierarchies</a>, IBM Systems Journal, 1970: LRU’s hit ratio at every cache size from one pass over a trace. Waldspurger et al., <a href="https://www.usenix.org/conference/fast15/technical-sessions/presentation/waldspurger">Efficient MRC Construction with SHARDS</a>, FAST 2015: miss-ratio curves from a small sample of keys.</li>
+<li>Belady, <a href="https://doi.org/10.1147/sj.52.0078">A study of replacement algorithms for a virtual-storage computer</a>, IBM Systems Journal, 1966: the optimal policy, which evicts the entry used furthest in the future.</li>
+<li>Einziger, Friedman and Manes, <a href="https://arxiv.org/abs/1512.00727">TinyLFU: A Highly Efficient Cache Admission Policy</a>, ACM Transactions on Storage, 2017: admission by comparing a newcomer’s estimated frequency with the victim’s, counts that are halved periodically, and Window TinyLFU.</li>
+<li>Caffeine wiki: <a href="https://github.com/ben-manes/caffeine/wiki/Design">Design</a> (the admission window, hill climbing, and a frequency sketch of about 8 bytes per entry) and <a href="https://github.com/ben-manes/caffeine/wiki/Eviction">Eviction</a> (weights bound the cache but are not used to choose what to evict).</li>
+<li>Yang et al., <a href="https://dl.acm.org/doi/10.1145/3600006.3613147">FIFO queues are all you need for cache eviction</a> (S3-FIFO), SOSP 2023, and Zhang et al., <a href="https://www.usenix.org/conference/nsdi24/presentation/zhang-yazhuo">SIEVE is Simpler than LRU</a>, NSDI 2024: discarding entries that are not reused, quickly, evaluated on thousands of production traces.</li>
+<li>Yang, Yue and Rashmi, <a href="https://www.usenix.org/conference/osdi20/presentation/yang">A large scale analysis of hundreds of in-memory cache clusters at Twitter</a>, OSDI 2020: lifetimes that define working sets, and metadata as a large share of memory for small objects.</li>
+<li>Cao and Irani, <a href="https://www.usenix.org/conference/usits-97/cost-aware-www-proxy-caching-algorithms">Cost-Aware WWW Proxy Caching Algorithms</a>, USITS 1997: GreedyDual-Size, which weighs an entry’s cost against its size.</li>
+<li>memcached: <a href="https://github.com/memcached/memcached/blob/master/doc/new_lru.txt">the segmented LRU</a> (items hit at least twice count as active), the <a href="https://github.com/memcached/memcached/blob/master/doc/memcached.1">manual page</a> (<code>-m</code>, 64 MB by default; <code>-M</code> to refuse instead of evicting; a slab growth factor of 1.25), the <a href="https://github.com/memcached/memcached/blob/master/doc/protocol.txt">protocol notes</a> on moving memory between slab classes, and <a href="https://github.com/memcached/memcached/blob/master/memcached.c">memcached.c</a> (<code>slab_reassign</code> and <code>slab_automove</code> on by default).</li>
+<li>Valkey, <a href="https://valkey.io/blog/valkey-8-1-0-ga/">Valkey 8.1.0 is generally available</a>: about 20 bytes less per key without an expiry and up to 30 with one, and active defragmentation that avoids pauses over a millisecond.</li>
+<li>Amazon ElastiCache, <a href="https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/ParameterGroups.Engine.html">Engine-specific parameters</a>: the default <code>volatile-lru</code> and the recommendation of <code>allkeys-lru</code>, <code>maxmemory</code> set by node type and not modifiable, and <code>reserved-memory-percent</code>, 25% by default.</li>
 </ul>
 </section>

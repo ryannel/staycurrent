@@ -42,15 +42,16 @@ export function applicationCachingEntries(keys: string[], metadata: Record<strin
   }).sort((a, b) => (a.key === 'index' ? -1 : b.key === 'index' ? 1 : a.order - b.order || a.key.localeCompare(b.key)));
 }
 
+// Previous and next follow the whole reading order, so a deep dive such as Versioned
+// cache fills sits between its parent and the next article rather than being skipped.
 export function applicationCachingNeighbours(entry: ApplicationCachingEntry, entries: ApplicationCachingEntry[]) {
   const parent = entries.find(item => item.key === entry.parent);
   const children = entries.filter(item => item.parent === entry.key);
-  const siblings = entries.filter(item => item.parent === entry.parent);
-  const index = siblings.findIndex(item => item.key === entry.key);
+  const index = entries.findIndex(item => item.key === entry.key);
   return {
     parent,
     children,
-    previous: index > 0 ? siblings[index - 1] : undefined,
-    next: entry.key === 'index' ? children[0] : siblings[index + 1],
+    previous: index > 0 ? entries[index - 1] : undefined,
+    next: entries[index + 1],
   };
 }

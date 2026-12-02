@@ -1,9 +1,6 @@
-import { working } from './working.mjs';
-import { scale } from './scale.mjs';
-import { bytes } from './bytes.mjs';
-import { headroom } from './headroom.mjs';
-import { expiry } from './expiry.mjs';
-import { replayScene as replay } from './replay.mjs';
-import { policy } from './policy.mjs';
-import { work } from './work.mjs';
-export const scenes = { working, scale, bytes, headroom, expiry, replay, work, policy };
+// Cache memory and eviction's animated figures, in article order.
+import { workingset, curve, recheck } from './catalogue.mjs';
+import { entry, headroom, replies } from './bytes.mjs';
+import { ttl } from './lifetime.mjs';
+import { policies, scan, feed, sampled, volatile } from './policies.mjs';
+export const scenes = { workingset, curve, entry, replies, headroom, ttl, policies, scan, feed, sampled, volatile, recheck };
