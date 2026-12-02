@@ -21,7 +21,7 @@ function draw(t, variant, small) {
   const gx = small ? 24 : 40, gy = 70;
   // The page's clock: 0 to 22 ms over 5 seconds.
   const ms = Math.min(22, Math.max(0, (now - 0.8) / 5 * 22));
-  let s = text(small ? 24 : 40, 36, `A page of ${v.cards} ${v.cards === 1 ? 'card' : 'cards'}, each hitting ${v.ratio} of the time`, { size: small ? 16 : 18, weight: 600, anchor: 'start' });
+  let s = text(small ? 24 : 40, 36, v.cards === 1 ? `A page of one card, hitting ${v.ratio} of the time` : `A page of ${v.cards} cards, each hitting ${v.ratio} of the time`, { size: small ? 16 : 18, weight: 600, anchor: 'start' });
   const misses = new Set(v.misses);
   for (let i = 0; i < v.cards; i++) {
     const c = i % cols, r = Math.floor(i / cols);

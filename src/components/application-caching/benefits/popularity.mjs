@@ -12,7 +12,7 @@ function draw(t, variant, small) {
   const now = t * D;
   const life = lives[variant] ?? 30;
   const W = small ? 440 : 760;
-  const X0 = small ? 70 : 110, X1 = small ? 410 : 700;
+  const X0 = small ? 70 : 110, X1 = small ? 396 : 700;
   const lx = r => X0 + (X1 - X0) * Math.log10(r) / Math.log10(PRODUCTS);
   const sweep = Math.min(1, Math.max(0, (now - 0.5) / 5.5));
   const maxRank = Math.pow(PRODUCTS, sweep);
@@ -65,13 +65,14 @@ function draw(t, variant, small) {
     const X = lx(m.rank), h = keyHitRatio(rate(m.rank), life);
     s += disc(X, ly(rate(m.rank)), '--ink', 5) + disc(X, hy(h), '--cache', 5);
     const rateLabel = rate(m.rank) >= 1 ? `${Math.round(rate(m.rank))}/s` : `1 per ${Math.round(1 / rate(m.rank))} s`;
-    // Names sit in the empty space below and left of the falling curve; the hit ratio of the
-    // bowl sits above its point and that of the quietest product to its left, so they never meet.
+    // Names sit in the empty space below and left of the falling curve. Hit ratios sit where
+    // the falling curve is not: the bowl's above and to the right of its point, the quietest
+    // product's to the right of the curve's end.
     if (m.rank === 1) s += text(X + 8, ly(rate(m.rank)) - 14, `${m.label} ${rateLabel}`, { size: 15, weight: 600, anchor: 'start' });
     else s += text(X - (m.rank === PRODUCTS ? 0 : 10), ly(rate(m.rank)) + (m.rank === PRODUCTS ? 26 : 20), `${m.label} ${rateLabel}`, { size: 15, weight: 600, anchor: 'end' });
     if (m.rank === 1) s += text(X + 8, hy(h) + 24, pct(h), { size: 15, weight: 600, anchor: 'start' });
-    else if (m.rank === PRODUCTS) s += text(X - 12, hy(h) + 5, pct(h), { size: 15, weight: 600, anchor: 'end' });
-    else s += text(X, hy(h) - 12, pct(h), { size: 15, weight: 600 });
+    else if (m.rank === PRODUCTS) s += text(X + 10, hy(h) + 5, pct(h), { size: 15, weight: 600, anchor: 'start' });
+    else s += text(X + 8, hy(h) - 10, pct(h), { size: 15, weight: 600, anchor: 'start' });
   }
   // Outcome.
   const p = ease(phase(now, 6.6, 7.4));

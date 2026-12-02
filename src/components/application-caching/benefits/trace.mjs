@@ -23,11 +23,11 @@ function draw(t, _v, small) {
   const W = small ? 440 : 760;
   const X0 = small ? 24 : 330, X1 = small ? 380 : 690;
   const x = v => X0 + (X1 - X0) * v / 20;
-  const rowH = small ? 74 : 56, top = small ? 92 : 78;
+  // No title in the drawing: the caption is the figure's one title.
+  const rowH = small ? 74 : 56, top = 48;
   // The trace is replayed at 20 ms over 6 s of the figure's clock.
   const clock = Math.min(20, Math.max(0, (now - 0.6) / 6 * 20));
   let s = '';
-  s += text(small ? 24 : 30, 34, small ? 'One request for the mug’s card' : 'One request for the mug’s card, as north’s trace shows it', { size: small ? 19 : 20, weight: 600, anchor: 'start' });
   let start = 0;
   spans.forEach((sp, i) => {
     const y = top + i * rowH;
@@ -51,7 +51,7 @@ function draw(t, _v, small) {
     s += path(`M${x(v)} ${ay}V${ay + 6}`, { colour: '--muted', width: 1.2 });
     s += text(x(v), ay + 26, v ? `${v} ms` : '0', { size: 16, colour: '--muted', anchor: small && v === 0 ? 'start' : 'middle' });
   }
-  if (clock > 0 && clock < 20) s += path(`M${x(clock)} ${top - 24}V${ay}`, { colour: '--muted', width: 1, dash: '3 4' });
+  if (clock > 0 && clock < 20) s += path(`M${x(clock)} ${top - (small ? 30 : 24)}V${ay}`, { colour: '--muted', width: 1, dash: '3 4' });
   // What a card hit leaves: the 0.4 ms lookup, under the whole build.
   const p = ease(phase(now, 7.0, 8.0));
   const hy = ay + (small ? 70 : 66);
@@ -74,5 +74,5 @@ export const trace = makeScene({
   draw,
   alt: 'A trace of one request for the mug’s card. Name and price take 0.2 ms, stock 0.8 ms, the rating summary 6.5 ms, the delivery promise 10.5 ms and assembling the card 2.0 ms, 20 ms in all. A card hit replaces all of it with a 0.4 ms lookup.',
   textAlternative: 'The spans run one after another along a 20 ms axis. Name and price, one row read by primary key from the database: 0.2 ms. Stock level, one row from the database: 0.8 ms. Rating summary, the average of the mug’s 3,112 reviews, calculated by the database: 6.5 ms. Delivery promise, a call to the delivery service: 10.5 ms. Assembling the card in the server: 2.0 ms. In total, 20 ms. Below the trace, a card hit is a single 0.4 ms lookup in the cache that skips all five spans.',
-  caption: 'The spans of one card build, in the order they ran. The delivery service and the rating summary take most of the time; the product row is a hundredth of it.',
+  caption: 'The spans of one request for the mug’s card, in the order they ran. The delivery service and the rating summary take most of the time; the product row is a hundredth of it.',
 });

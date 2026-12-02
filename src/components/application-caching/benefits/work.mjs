@@ -8,7 +8,7 @@ import { candidates, saving, buildParts, DB_CAPACITY } from './model.mjs';
 const D = 8;
 const rows = candidates.map(c => ({ ...c, ...saving(c) }));
 const measures = {
-  hits: { label: 'Hits a second', value: r => r.hits, max: 3000, fmt: v => Math.round(v).toLocaleString('en-GB'), ticks: [0, 1000, 2000, 3000], tick: v => v.toLocaleString('en-GB') },
+  hits: { label: 'Hits a second', value: r => r.hits, max: 3000, fmt: v => (v >= 100 ? (Math.round(v / 10) * 10).toLocaleString('en-GB') : String(Math.round(v))), ticks: [0, 1000, 2000, 3000], tick: v => v.toLocaleString('en-GB') },
 };
 const n = v => (Math.round(v / 10) * 10).toLocaleString('en-GB');
 const card = rows.find(r => r.id === 'cards'), menu = rows.find(r => r.id === 'menu'), search = rows.find(r => r.id === 'search');
@@ -25,7 +25,8 @@ const spared = {
   search: ['–', `${Math.round(search.hits)} searches`, '–', `${Math.round(search.waitSpared)} ms`],
   cards: [`${n(card.hits)} builds`, `${n(card.hits)} calls`, `${cardCores.toFixed(1)} s`, `${card.waitSpared.toFixed(1)} ms`],
 };
-const colours = { menu: '--c2', search: '--c1', cards: '--c0' };
+// Identity colours only; none is near the miss colour, since none of these is a miss.
+const colours = { menu: '--c2', search: '--c1', cards: '--c3' };
 
 function draw(t, variant, small) {
   if (variant === 'spared') return drawSpared(t * D, small);
@@ -89,7 +90,7 @@ function drawSpared(now, small) {
     const by = top + order.length * rowH - 22;
     if (mark > 0) {
       s += path(`M${X[0] - 68} ${70}V${by}M${X[0] + 68} ${70}V${by}`, { colour: '--db', width: 1.4, dash: '3 4', opacity: mark });
-      s += text(X[0], by + 22, `can build about ${DB_CAPACITY.toLocaleString('en-GB')} a second`, { size: 14, colour: '--db', opacity: mark });
+      s += text(X[0], by + 22, `can build about ${DB_CAPACITY.toLocaleString('en-GB')} a second`, { size: 14, colour: '--muted', opacity: mark });
     }
     const oy = by + 62;
     if (done > 0) s += text(30, oy, 'The cards spare the database more builds than it can make', { size: 20, weight: 600, anchor: 'start', opacity: done });
@@ -105,12 +106,12 @@ function drawSpared(now, small) {
     columns.forEach((c, i) => {
       const v = spared[id][i];
       s += text(36, y, `${c.head}, ${c.sub}`, { size: 15, colour: '--muted', anchor: 'start', opacity: Math.max(0.35, show(i)) });
-      if (show(i) > 0) s += text(416, y, v, { size: 16, weight: v === '–' ? 400 : 600, colour: id === 'cards' && i === 0 && mark > 0 ? '--db' : v === '–' ? '--muted' : '--ink', anchor: 'end', opacity: show(i) });
+      if (show(i) > 0) s += text(416, y, v, { size: 16, weight: v === '–' ? 400 : 600, colour: v === '–' ? '--muted' : '--ink', anchor: 'end', opacity: show(i) });
       y += 26;
     });
     y += 18;
   });
-  if (mark > 0) { s += text(24, y, `The database can build about ${DB_CAPACITY.toLocaleString('en-GB')} a second`, { size: 15, colour: '--db', anchor: 'start', opacity: mark }); }
+  if (mark > 0) { s += text(24, y, `The database can build about ${DB_CAPACITY.toLocaleString('en-GB')} a second`, { size: 15, colour: '--muted', anchor: 'start', opacity: mark }); }
   y += 34;
   if (done > 0) s += text(24, y, 'The cards spare more than it can run', { size: 19, weight: 600, anchor: 'start', opacity: done });
   return svg(s, small, W, y + 16);
@@ -130,5 +131,5 @@ export const work = makeScene({
   alt: 'North’s three candidates, counted by hits and by what their hits spare.',
   altFor: v => alts[v] ?? alts.hits,
   textAlternative: `${alts.hits} ${alts.spared}`,
-  caption: 'The same three candidates, counted two ways. By hits, the menu leads. By what the hits spare, and where, the cards are the only candidate that takes load off the database.',
+  caption: `The same three candidates, counted two ways. By hits, the menu leads. By what the hits spare, and where, only the cards relieve the database of load it could not carry: about ${n(card.hits)} card builds a second, against the ${DB_CAPACITY.toLocaleString('en-GB')} it can run.`,
 });

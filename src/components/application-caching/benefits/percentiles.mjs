@@ -46,17 +46,17 @@ function draw(t, variant, small) {
     s += text(x(v), base + 30, `${v} ms`, { size: 15, colour: '--muted', anchor: small && v === 0.1 ? 'start' : small && v === 100 ? 'end' : 'middle' });
   }
   if (markP > 0) {
-    marks.forEach(([label, q], j) => {
-      const v = percentile(q, hit), X = x(v);
-      const ly = (small ? 36 : 34) + j * 26;
-      s += path(`M${X} ${ly + 8}V${base + 4}`, { colour: '--ink', width: 1.3, dash: '4 4', opacity: markP });
-      const anchor = X > X1 - 90 ? 'end' : X < X0 + 60 ? 'start' : 'middle';
-      s += text(X + (anchor === 'end' ? 6 : anchor === 'start' ? -6 : 0), ly, `${label} ${fmt(v)} ms`, { size: 16, weight: 600, anchor, opacity: markP });
+    // The three percentiles and the mean, one label a row. Rows go from the rightmost marker
+    // down to the leftmost, and each label ends at its own line, so no marker's line runs
+    // down through a label below it.
+    const mv = hit ? hit * LOOKUP + (1 - hit) * (BUILD + 2 * LOOKUP) : BUILD;
+    const all = [...marks.map(([label, q]) => ({ label, v: percentile(q, hit), mean: false })), { label: 'mean', v: mv, mean: true }]
+      .sort((a, b) => b.v - a.v);
+    all.forEach((m, j) => {
+      const X = x(m.v), ly = (small ? 36 : 34) + j * 26;
+      s += path(`M${X} ${ly + 8}V${base + 4}`, m.mean ? { colour: '--muted', width: 1.3, dash: '2 5', opacity: markP } : { colour: '--ink', width: 1.3, dash: '4 4', opacity: markP });
+      s += text(X + 6, ly, `${m.label} ${fmt(m.v)} ms`, { size: 16, weight: 600, anchor: 'end', colour: m.mean ? '--muted' : '--ink', opacity: markP });
     });
-    // The mean, in the gap between the clumps when the cache is on.
-    const mv = hit ? hit * LOOKUP + (1 - hit) * (BUILD + 2 * LOOKUP) : BUILD, MX = x(mv), my = (small ? 36 : 34) + 3 * 26;
-    s += path(`M${MX} ${my + 8}V${base + 4}`, { colour: '--muted', width: 1.3, dash: '2 5', opacity: markP });
-    s += text(MX, my, `mean ${fmt(mv)} ms`, { size: 16, colour: '--muted', weight: 600, opacity: markP });
   }
   // Outcome and key.
   const oy = base + (small ? 72 : 70);
@@ -70,7 +70,7 @@ function draw(t, variant, small) {
 }
 
 const alts = {
-  none: 'With no cache, a hundred requests spread from about 5 to 64 ms: p50 17.6 ms, p95 40 ms, p99 56 ms, mean 20 ms.',
+  none: 'With no cache, a hundred requests spread from about 5 to 64 ms: p50 18 ms, p95 40 ms, p99 56 ms, mean 20 ms.',
   cached: 'With the card cache at 91% hits, 91 requests cluster around 0.4 ms and 9 spread from about 10 to 40 ms: p50 0.4 ms, p95 18 ms, p99 34 ms. The mean, 2.3 ms, falls in the gap between the two clumps.',
 };
 

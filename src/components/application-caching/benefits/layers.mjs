@@ -1,12 +1,14 @@
 // Figure 8. A hundred requests sorted by where they are answered, in three placements.
-// Shares come from the replay in model.mjs (rounded to whole requests in a hundred).
+// Shares come from the replay in model.mjs (rounded to whole requests in a hundred). The
+// shared cache's own hit ratio is the replay's (82.2% with the local layer in front), not
+// the ratio of the rounded counts, so it agrees with the article.
 import { cache, database, disc, ease, makeScene, path, phase, server, svg, text } from '../bounce/ink.mjs';
 
 const D = 10;
 const variants = {
-  local: { label: 'Local only', counts: [58, 0, 42], builds: 'about 1,030', network: 'no', note: 'Each server fills, and loses, each card for itself' },
-  shared: { label: 'Shared only', counts: [0, 91, 9], builds: 'about 230', network: '2,450', note: 'One copy answers every server' },
-  layered: { label: 'Local in front of shared', counts: [48, 43, 9], builds: 'about 230', network: '1,270', note: 'Half the hits move into memory; the database is unchanged' },
+  local: { label: 'Local only', counts: [58, 0, 42], builds: 'about 1,030', network: 'No lookups cross the network', note: ['Each server fills, and loses, each card for itself'] },
+  shared: { label: 'Shared only', counts: [0, 91, 9], sharedHit: 91, builds: 'about 230', network: '2,450 network lookups a second', note: ['One copy answers every server'] },
+  layered: { label: 'Local in front of shared', counts: [48, 43, 9], sharedHit: 82, builds: 'about 230', network: '1,270 network lookups a second', note: ['Half the hits move into memory;', 'the database is unchanged'] },
 };
 const stageNames = [['Server’s memory', 'Memory'], ['Shared cache', 'Shared'], ['Database', 'Database']];
 
@@ -20,7 +22,8 @@ function draw(t, variant, small) {
   let s = '';
   // Stages.
   s += path(`M${X0} ${SY}H${SX[2]}`, { colour: '--line', width: 1.2 });
-  s += text(X0, SY - 26, small ? '100 requests' : '100 requests', { size: 16, colour: '--muted', anchor: 'start' });
+  // On a phone the first icon sits close to the start of the line, so the label goes higher.
+  s += text(X0, SY - (small ? 50 : 26), '100 requests', { size: 16, colour: '--muted', anchor: 'start' });
   SX.forEach((x, i) => {
     const on = present[i];
     if (i === 0) s += on ? server(x, SY, '') : `<circle cx="${x}" cy="${SY}" r="22" fill="var(--color-surface)" stroke="var(--line)" stroke-width="1.4" stroke-dasharray="3 5"/>`;
@@ -61,22 +64,23 @@ function draw(t, variant, small) {
       const reached = 100 - v.counts.slice(0, i).reduce((a, b) => a + b, 0);
       const answered = v.counts[i];
       s += text(x, cy, i === 2 ? `${answered} built` : `${answered} answered`, { size: small ? 16 : 18, weight: 600 });
-      if (i === 1) s += text(x, cy + 24, `of ${reached} seen: ${Math.round(100 * answered / reached)}%`, { size: small ? 14 : 15, colour: '--muted' });
+      if (i === 1) s += text(x, cy + 24, `${v.sharedHit}% of the ${reached} it sees`, { size: small ? 14 : 15, colour: '--muted' });
     });
   }
   const oy = cy + (small ? 64 : 62);
   if (now >= 7.2) {
-    s += text(small ? 20 : X0, oy, small ? `${v.builds} builds a second` : `${v.builds} builds a second · ${v.network} network lookups a second`, { size: small ? 17 : 19, weight: 600, anchor: 'start' });
-    s += text(small ? 20 : X0, oy + 28, small ? `${v.network} network lookups a second` : v.note, { size: 15, colour: '--muted', anchor: 'start' });
-    if (small) s += text(20, oy + 52, v.note, { size: 15, colour: '--muted', anchor: 'start' });
+    const network = small ? v.network : v.network.replace(/^No/, 'no');
+    s += text(small ? 20 : X0, oy, small ? `${v.builds} builds a second` : `${v.builds} builds a second · ${network}`, { size: small ? 17 : 19, weight: 600, anchor: 'start' });
+    s += text(small ? 20 : X0, oy + 28, small ? network : v.note.join(' '), { size: 15, colour: '--muted', anchor: 'start' });
+    if (small) v.note.forEach((line, j) => { s += text(20, oy + 52 + j * 22, line, { size: 15, colour: '--muted', anchor: 'start' }); });
   }
-  return svg(s, small, W, oy + (small ? 62 : 40));
+  return svg(s, small, W, oy + (small ? 84 : 40));
 }
 
 const alts = {
   local: 'Local caches only: of 100 requests, 58 are answered from the server’s own memory and 42 go to the database, about 1,030 builds a second.',
   shared: 'One shared cache: of 100 requests, 91 are answered by the shared cache and 9 go to the database, about 230 builds a second, with 2,450 lookups a second crossing the network.',
-  layered: 'A local layer in front of the shared cache: 48 requests are answered from memory; the shared cache sees the other 52 and answers 43 of them, 82%; 9 go to the database, about 230 builds a second, with 1,270 network lookups a second.',
+  layered: 'A local layer in front of the shared cache: 48 requests are answered from memory; the shared cache sees the other 52 and answers 82% of them, about 43; 9 go to the database, about 230 builds a second, with 1,270 network lookups a second.',
 };
 
 export const layers = makeScene({

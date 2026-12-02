@@ -4,16 +4,18 @@
 import { chip, ease, makeScene, path, phase, pulse, svg, text } from '../bounce/ink.mjs';
 
 const D = 13, LIFE = 30;
-const colours = { mug: '--c0', bowl: '--c1', vase: '--c3' };
 export const log = [[0, 'request', 'mug'], [4, 'request', 'bowl'], [5, 'request', 'mug'], [12, 'request', 'bowl'], [14, 'change', 'mug'], [21, 'request', 'mug'], [31, 'request', 'mug'], [33, 'request', 'bowl'], [40, 'request', 'bowl'], [48, 'request', 'vase'], [52, 'request', 'mug']];
 // The replay itself, as in the article's code.
+// Each miss also records why there was no live copy: the key's first request, a copy that
+// had expired, or one a change deleted.
 export function outcomes(entries = log, life = LIFE) {
-  const expires = {};
+  const expires = {}, deleted = new Set();
   return entries.map(([at, kind, key]) => {
-    if (kind === 'change') { delete expires[key]; return { at, key, change: true, expires: { ...expires } }; }
+    if (kind === 'change') { delete expires[key]; deleted.add(key); return { at, key, change: true, expires: { ...expires } }; }
     const hit = (expires[key] ?? -1) > at;
-    if (!hit) expires[key] = at + life;
-    return { at, key, hit, expires: { ...expires } };
+    const reason = hit ? null : deleted.has(key) ? 'deleted' : expires[key] === undefined ? 'first' : 'expired';
+    if (!hit) { expires[key] = at + life; deleted.delete(key); }
+    return { at, key, hit, reason, expires: { ...expires } };
   });
 }
 const rows = outcomes();
@@ -42,13 +44,16 @@ function draw(t, _v, small) {
     if (now >= at + 0.5) {
       const label = r.change ? 'delete' : r.hit ? 'hit' : 'miss';
       const colour = r.change ? '--ink' : r.hit ? '--cache' : '--miss';
-      s += chip(small ? 300 : 330, y, label, colour, { size: 15, anchor: 'start', dash: r.change ? '3 4' : '' });
-      s += pulse(now, at + 0.5, small ? 318 : 350, y, colour, 10, 0.5);
+      s += chip(small ? 300 : 290, y, label, colour, { size: 15, anchor: 'start', dash: r.change ? '3 4' : '' });
+      s += pulse(now, at + 0.5, small ? 318 : 310, y, colour, 10, 0.5);
+      if (r.reason) s += text(small ? 360 : 350, y + 6, r.reason, { size: 14, colour: '--muted', anchor: 'start', opacity: ease(phase(now, at + 0.5, at + 0.8)) });
     }
   });
-  // The table of expiry times, as it stands after the latest line was checked.
+  // The table of expiry times, as it stands after the latest line was checked, read at the
+  // time of the line being checked now: a copy whose time has passed shows as expired
+  // before the miss replaces it.
   const state = done ? rows[done - 1] : null;
-  const nowAt = state ? state.at : 0;
+  const nowAt = showing ? rows[current].at : 0;
   ['mug', 'bowl', 'vase'].forEach((key, j) => {
     const y = (small ? TY : TY + 34) + j * (small ? 40 : 46);
     const until = state?.expires[key];
@@ -59,10 +64,10 @@ function draw(t, _v, small) {
       if (!alive) s += text(TX + (small ? 198 : 206), y + 6, 'expired', { size: 15, colour: '--muted', anchor: 'start' });
     } else s += text(TX + (small ? 64 : 70), y + 6, state?.change && state.key === key ? 'deleted' : 'no copy', { size: 15, colour: '--muted', anchor: 'start' });
   });
-  if (state) s += text(TX, (small ? TY : TY + 34) + 3 * (small ? 40 : 46) + 4, `now ${clock(nowAt)}`, { size: 16, colour: '--muted', anchor: 'start' });
+  if (showing) s += text(TX, (small ? TY : TY + 34) + 3 * (small ? 40 : 46) + 4, `now ${clock(nowAt)}`, { size: 16, colour: '--muted', anchor: 'start' });
   if (!small && showing && done < rows.length) {
     const y = top + current * lineH;
-    s += path(`M${420} ${y}Q${445} ${y} ${TX - 8} ${TY + 34 + ['mug', 'bowl', 'vase'].indexOf(rows[current].key) * 46}`, { colour: '--line', width: 1.2, dash: '3 4' });
+    s += path(`M${414} ${y}Q${440} ${y} ${TX - 8} ${TY + 34 + ['mug', 'bowl', 'vase'].indexOf(rows[current].key) * 46}`, { colour: '--line', width: 1.2, dash: '3 4' });
   }
   const seen = rows.slice(0, done).filter(r => !r.change);
   const hits = seen.filter(r => r.hit).length;
@@ -77,6 +82,6 @@ export const replay = makeScene({
   duration: D * 1000,
   draw,
   alt: 'Ten requests and one sale replayed through a cache with a 30-second life. Four requests hit and six miss.',
-  textAlternative: 'The log lists ten requests and one sale. At 0:00 the mug misses and its copy is kept until 0:30. At 0:04 the bowl misses, kept until 0:34. At 0:05 the mug hits. At 0:12 the bowl hits. At 0:14 a mug is sold, which changes the stock on its card, so the mug’s copy is deleted. At 0:21 the mug misses, because it has no copy, and a new copy is kept until 0:51. At 0:31 the mug hits. At 0:33 the bowl hits, just before its copy expires. At 0:40 the bowl misses and is kept until 1:10. At 0:48 the vase misses on its first request. At 0:52 the mug misses, because its copy expired at 0:51. Four hits in ten requests, a hit ratio of 40%.',
-  caption: 'Each request is checked against when its key’s copy would expire, and each change deletes a copy. The sale at 0:14 ends the mug’s first copy early; the bowl just catches its copy at 0:33 and misses at 0:40.',
+  textAlternative: 'The log lists ten requests and one sale. At 0:00 the mug misses and its copy is kept until 0:30. At 0:04 the bowl misses, kept until 0:34. At 0:05 the mug hits. At 0:12 the bowl hits. At 0:14 a mug is sold, which changes the stock on its card, so the mug’s copy is deleted. At 0:21 the mug misses, because it has no copy, and a new copy is kept until 0:51. At 0:31 the mug hits. At 0:33 the bowl hits, just before its copy expires. At 0:40 the bowl misses, because its copy expired at 0:34, and a new copy is kept until 1:10. At 0:48 the vase misses on its first request. At 0:52 the mug misses, because its copy expired at 0:51. Four hits in ten requests, a hit ratio of 40%.',
+  caption: 'Each request is checked against when its key’s copy would expire, and each change deletes a copy. The sale at 0:14 ends the mug’s first copy early; the bowl just catches its copy at 0:33, and by 0:40 that copy has expired.',
 });

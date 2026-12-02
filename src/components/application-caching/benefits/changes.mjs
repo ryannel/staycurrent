@@ -11,7 +11,7 @@ const perMinute = (rank, changes) => {
   const r = rate(rank), h = keyHitRatio(r, keyLife(rank, 30, changes));
   return 60 * r * (1 - h);
 };
-const fmt = v => (v >= 5 ? Math.round(v).toLocaleString('en-GB') : (Math.round(v * 2) / 2).toLocaleString('en-GB'));
+const fmt = v => (v >= 50 ? (Math.round(v / 10) * 10).toLocaleString('en-GB') : v >= 5 ? Math.round(v).toLocaleString('en-GB') : (Math.round(v * 2) / 2).toLocaleString('en-GB'));
 const SALES = [0.31, 0.62, 1.05, 1.27, 1.8, 2.21, 2.48, 2.95, 3.4, 3.71];
 const BOWL = [3, 11, 24, 31, 44, 52, 57, 70, 83];
 
@@ -62,16 +62,17 @@ function draw(t, variant, small) {
   s += label(rows.copy, small ? 'Copy' : 'Copy in the cache');
   s += label(rows.change, 'Changes');
   // Requests: the mug's stream is too dense to draw one by one, so it is drawn as ticks
-  // with its rate printed; the bowl's few requests are discs.
+  // with its rate printed; the bowl's few requests are discs. Requests are drawn in the
+  // muted ink, as in Figure 9, so that only misses carry the miss colour.
   if (v.stream) {
     let d = '';
     for (let px = X0; px <= x(head); px += 5) d += `M${px.toFixed(1)} ${rows.req - 7}V${rows.req + 7}`;
-    if (d) s += path(d, { colour: '--c0', width: 1.2 });
+    if (d) s += path(d, { colour: '--muted', width: 1.2 });
     if (head > 0) s += text(small ? X1 : X1, rows.req - 16, v.stream, { size: 16, colour: '--muted', anchor: 'end' });
   } else {
     for (const at of v.requests) if (seen(at)) {
-      s += disc(x(at), rows.req, '--c1', 7);
-      s += pulse(now, SWEEP[0] + (SWEEP[1] - SWEEP[0]) * at / v.window, x(at), rows.req, '--c1', 6, 0.5);
+      s += disc(x(at), rows.req, '--muted', 7);
+      s += pulse(now, SWEEP[0] + (SWEEP[1] - SWEEP[0]) * at / v.window, x(at), rows.req, '--muted', 6, 0.5);
     }
   }
   // Copies: a teal bar while a copy is alive. A copy starts at a miss and ends at its
@@ -123,6 +124,9 @@ const alts = {
 export const changes = makeScene({
   title: 'How changes end copies early',
   duration: D * 1000,
+  // Plays only once most of it is in view: it sits close below Figure 4, whose tabs the
+  // reader may still be using.
+  visibilityThreshold: 0.85,
   defaultVariant: 'mug',
   actions: [{ value: 'mug', label: 'Mug, stock on card' }, { value: 'nostock', label: 'Mug, stock off card' }, { value: 'bowl', label: 'Bowl' }],
   draw,
