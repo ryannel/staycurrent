@@ -259,7 +259,7 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     stored = json.loads(plain.get(key))
     assert stored["context"] == ["north", "mug", "en-GB", "GBP", "public"]
     pttl = plain.pttl(key)
-    assert 29000 < pttl <= 30000, pttl
+    assert 26000 < pttl <= 30000, pttl     # 27 to 30 s, jittered, less the time since
     if monitor:
         reserve = next(line for line in trace if '"filling:' in line)
         assert '"PX" "200"' in reserve, reserve                  # the 200 ms token
@@ -316,6 +316,17 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     assert cards.card(mug()).card["price"] == "20.00"
     assert cards.counts["unusable"] == 1
     report("context check", "an entry naming south's context under north's key was refused")
+
+    # 6b. An entry older than the card's 30 seconds, counted from its database read, is
+    #     never served, whatever its TTL says (a restored snapshot, a clock gone wrong).
+    fresh()
+    old = nc.stored(mug(), Found({"name": "Blue mug", "price": "18.00", "currency": "GBP"}),
+                    time.time() - 31)
+    plain.set(key, old, ex=30)
+    assert cards.card(mug()).card["price"] == "20.00"
+    assert cards.counts["unusable"] == 1 and cards.counts["hit"] == 0
+    report("age check", "an entry read from the database 31 s ago was refused, and the card "
+           "built from the database")
 
     # 7. The late save: the overview's unguarded sketch, then the guarded read path,
     #    with the price change run inside the fill, between the read and the save.
@@ -584,15 +595,15 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     assert cards.card(mug()).card["price"] == "22.00"
     nc.change_price(db, cards, "north", "mug", "GBP", "public", "20.00")
     fresh()
-    real = nc.FORMATS_IN_USE
-    nc.FORMATS_IN_USE = (1, 2)                     # a deploy from v1 to v2 is under way
+    real = nc.LIVE_CARD_FORMATS
+    nc.LIVE_CARD_FORMATS = (1, 2)                     # a deploy from v1 to v2 is under way
     try:
         cards.card(mug())
         plain.set(nc.card_key(mug(), version=2), "a v2 card", ex=30)
         assert nc.change_price(db, cards, "north", "mug", "GBP", "public", "22.00")
         assert plain.dbsize() == 0
     finally:
-        nc.FORMATS_IN_USE = real
+        nc.LIVE_CARD_FORMATS = real
         nc.change_price(db, cards, "north", "mug", "GBP", "public", "20.00")
     report("update", "commit, then one DEL removed all 8 of the mug's cards, and during a "
            "deploy both v1 and v2 keys; the next request filled £22.00")

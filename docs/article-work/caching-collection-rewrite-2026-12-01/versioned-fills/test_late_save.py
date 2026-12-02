@@ -20,7 +20,7 @@ KEY = "card:north:mug"
 
 @pytest.fixture
 def redis_cache():          # not "cache": pytest already has a fixture by that name
-    client = redis.Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
+    client = redis.Redis.from_url(os.environ["REDIS_URL"])
     assert client.dbsize() == 0, "run these against a disposable, empty Redis"
     yield client
     client.flushdb()
@@ -88,7 +88,7 @@ def test_release_never_removes_another_fill(redis_cache):
     redis_cache.delete(KEY)                  # a price change removes A's token
     assert b.reserve()                       # B reserves the empty key
     assert a.release() is False              # A's late release leaves B's claim
-    assert redis_cache.get(KEY).startswith("filling:" + b.token)
+    assert redis_cache.get(KEY).startswith(b"filling:" + b.token.encode())
 
 
 def test_lost_token(redis_cache):

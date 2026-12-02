@@ -9,26 +9,48 @@ things in every article. Anything not listed here is the writer's to choose.
   price changes to £22.
 - **Other products:** a spoon, a bowl and a plate, and a jug and a vase where an article
   needs more.
-- **The product card:** what the shop caches for each product: its name and price, shown
-  on the product page. The mug's card is saved under the key `card:north:mug` (shop, then
-  product); an article adds further parts where it needs them.
+- **The product card:** what the shop caches for each product, shown on the product page.
+  The overview introduces it as the name and price. Deciding what and where to cache gives
+  its full contents: name, price, whether the product is in stock (not the stock level),
+  the rating, and the delivery promise, which carries the next dispatch cut-off and the day
+  on either side of it (Freshness and invalidation). A full build takes 20 ms; a reduced
+  card, the fallback when a fill is refused, is the name and price alone. The mug's card is
+  saved under the key `card:north:mug` (shop, then product); an article adds further parts
+  where it needs them.
+- **What deletes a card:** a price change, a review (it changes the rating), or the
+  product selling out or coming back, each through the outbox (Freshness and invalidation).
+  A sale that leaves the product in stock deletes nothing. The mug's copies mostly live
+  their 30 seconds; a review ends about one in seven a little early, about once every three
+  minutes at peak.
 - **Variations Cache keys introduces:** a French-language card, a euro price of €23, a £16
   trade price for business customers, a teapot, and a price updater. Its full card key is
   `card:v1:north:mug:en-GB:GBP:public`; other articles may use the overview's shorter
-  `card:north:mug`.
+  `card:north:mug`, saying that it stands for any one of the mug's eight keys.
+- **Shared names in code:** `card_key` builds one key and `card_keys(shop, product)` lists
+  every key a product's card may be cached under; `LIVE_CARD_FORMATS` lists the formats a
+  running release reads. The fill token's scripts are `RESERVE`, `PUBLISH` and `RELEASE`.
+  Code uses redis-py's default client, which returns bytes.
 - **The cheap-products list:** north's home page lists products under £21, cheapest first,
   24 at a time. It is cached too, so a price change can leave it out of date.
 - **The shop's traffic:** 10,000 products whose popularity falls off as one over rank,
   with the mug most popular at 250 card requests a second, so about 2,450 card requests a
   second across the shop at peak. Building a card takes 20 ms; a lookup or a save in Redis
-  0.4 ms; copies live 30 seconds, which gives about 90% hits across the shop. The model is
+  0.4 ms; copies live 30 seconds. The model is
   `src/components/application-caching/benefits/model.mjs`, from Deciding what and where to
-  cache; articles that need other workload figures derive them from it.
+  cache, and its results are the collection's one source for workload figures: about 91%
+  hits and about 210 card builds a second with a warm cache, changes included; and, when
+  the shared cache restarts empty with instant fills and no limit, about 1,400 builds a
+  second in the first quarter-second and about 1,000 over the first second. The overview's
+  round 90% is its own illustration. The restart under the fill token and the fill limit
+  is Handling cache misses' model (`misses/model.mjs`), which Operating a cache cites.
 - **The database's capacity:** about 1,200 card builds a second at full stretch, so a
-  warm cache's roughly 245 builds a second leave plenty of room and an empty cache's
-  2,450 do not. Handling cache misses limits fill work to 1,000 builds a second. A
-  database scaled down to match a working cache, as Operating a cache describes, is
-  shown explicitly as a smaller figure.
+  warm cache's roughly 210 builds a second leave plenty of room and an empty cache's
+  2,450 do not. The database was sized when the shop was smaller, and peak traffic has
+  outgrown it, so north cannot serve its peak without the cache. Handling cache misses
+  limits fill work to 20 builds in flight across the shop, about 1,000 a second.
+- **Request limits:** a card has a 100 ms deadline; a fill's database read is cut off at
+  50 ms; the fill token lives 200 ms; each server runs one fill at a time with two queued
+  for up to 40 ms, and holds a pool of 10 Redis connections (200 across the shop).
 - **Checkout:** reads the price from the database when someone buys, never from the
   cache.
 - **The cache:** Redis, shared by the shop's twenty servers.

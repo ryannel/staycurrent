@@ -1,14 +1,14 @@
 // Figure 8. A hundred requests sorted by where they are answered, in three placements.
 // Shares come from the replay in model.mjs (rounded to whole requests in a hundred). The
-// shared cache's own hit ratio is the replay's (82.2% with the local layer in front), not
+// shared cache's own hit ratio is the replay's (83.2% with the local layer in front), not
 // the ratio of the rounded counts, so it agrees with the article.
 import { cache, database, disc, ease, makeScene, path, phase, server, svg, text } from '../bounce/ink.mjs';
 
 const D = 10;
 const variants = {
-  local: { label: 'Local only', counts: [58, 0, 42], builds: 'about 1,030', network: 'No lookups cross the network', note: ['Each server fills, and loses, each card for itself'] },
-  shared: { label: 'Shared only', counts: [0, 91, 9], sharedHit: 91, builds: 'about 230', network: '2,450 network lookups a second', note: ['One copy answers every server'] },
-  layered: { label: 'Local in front of shared', counts: [48, 43, 9], sharedHit: 82, builds: 'about 230', network: '1,270 network lookups a second', note: ['Half the hits move into memory;', 'the database is unchanged'] },
+  local: { label: 'Local only', counts: [66, 0, 34], builds: 'about 830', network: 'No lookups cross the network', note: ['Each server fills, and loses, each card for itself'] },
+  shared: { label: 'Shared only', counts: [0, 91, 9], sharedHit: 91, builds: 'about 210', network: '2,450 network lookups a second', note: ['One copy answers every server'] },
+  layered: { label: 'Local in front of shared', counts: [48, 43, 9], sharedHit: 83, builds: 'about 210', network: '1,270 network lookups a second', note: ['Half the hits move into memory;', 'the database is unchanged'] },
 };
 const stageNames = [['Server’s memory', 'Memory'], ['Shared cache', 'Shared'], ['Database', 'Database']];
 
@@ -78,9 +78,9 @@ function draw(t, variant, small) {
 }
 
 const alts = {
-  local: 'Local caches only: of 100 requests, 58 are answered from the server’s own memory and 42 go to the database, about 1,030 builds a second.',
-  shared: 'One shared cache: of 100 requests, 91 are answered by the shared cache and 9 go to the database, about 230 builds a second, with 2,450 lookups a second crossing the network.',
-  layered: 'A local layer in front of the shared cache: 48 requests are answered from memory; the shared cache sees the other 52 and answers 82% of them, about 43; 9 go to the database, about 230 builds a second, with 1,270 network lookups a second.',
+  local: 'Local caches only: of 100 requests, 66 are answered from the server’s own memory and 34 go to the database, about 830 builds a second.',
+  shared: 'One shared cache: of 100 requests, 91 are answered by the shared cache and 9 go to the database, about 210 builds a second, with 2,450 lookups a second crossing the network.',
+  layered: 'A local layer in front of the shared cache: 48 requests are answered from memory; the shared cache sees the other 52 and answers 83% of them, about 43; 9 go to the database, about 210 builds a second, with 1,270 network lookups a second.',
 };
 
 export const layers = makeScene({
@@ -91,6 +91,6 @@ export const layers = makeScene({
   draw,
   alt: 'A hundred requests sorted by where each is answered.',
   altFor: v => alts[v] ?? alts.layered,
-  textAlternative: `${alts.local} ${alts.shared} ${alts.layered} The shared cache’s own hit ratio falls from 91% to 82% when the local layer is in front, although the database receives the same 9 requests in 100.`,
+  textAlternative: `${alts.local} ${alts.shared} ${alts.layered} The shared cache’s own hit ratio falls from 91% to 83% when the local layer is in front, although the database receives the same 9 requests in 100.`,
   caption: 'Each request tries the server’s memory, then the shared cache, then the database, and stops where it is answered. Compare what reaches the database, not each layer’s own hit ratio.',
 });

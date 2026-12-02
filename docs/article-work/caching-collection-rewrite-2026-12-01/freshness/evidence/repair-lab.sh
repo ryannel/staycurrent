@@ -5,7 +5,7 @@
 # port 56422 with persistence off; runs repair-lab.py against them; removes everything.
 # Usage: bash repair-lab.sh <fresh work dir> <python with psycopg and redis>
 set -euo pipefail
-W=${1:?work dir}; PY=${2:?python}; BIN=/usr/lib/postgresql/16/bin; PGPORT=55422; RPORT=56422
+W=${1:?work dir}; PY=${2:?python}; BIN=/usr/lib/postgresql/16/bin; PG_PORT=${LAB_PGPORT:-55422}; RPORT=${LAB_RPORT:-56422}
 HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$W/p" "$W/s"; chown -R postgres "$W"
 cleanup() {
@@ -20,12 +20,12 @@ cat >> "$W/primary/postgresql.conf" <<CONF
 wal_level = logical
 max_slot_wal_keep_size = 1MB
 CONF
-su postgres -c "$BIN/pg_ctl -D $W/primary -o \"-p $PGPORT -k $W/p -c listen_addresses=''\" -l $W/primary.log -w start >/dev/null"
-su postgres -c "$BIN/pg_basebackup -h $W/p -p $PGPORT -D $W/standby -R -X stream >/dev/null"
+su postgres -c "$BIN/pg_ctl -D $W/primary -o \"-p $PG_PORT -k $W/p -c listen_addresses=''\" -l $W/primary.log -w start >/dev/null"
+su postgres -c "$BIN/pg_basebackup -h $W/p -p $PG_PORT -D $W/standby -R -X stream >/dev/null"
 echo "recovery_min_apply_delay = '2s'" >> "$W/standby/postgresql.auto.conf"
-su postgres -c "$BIN/pg_ctl -D $W/standby -o \"-p $PGPORT -k $W/s -c listen_addresses=''\" -l $W/standby.log -w start >/dev/null"
+su postgres -c "$BIN/pg_ctl -D $W/standby -o \"-p $PG_PORT -k $W/s -c listen_addresses=''\" -l $W/standby.log -w start >/dev/null"
 redis-server --port $RPORT --save '' --appendonly no --daemonize yes >/dev/null
 sleep 0.5
 # Make sure the clients talk to the instances started here, not anything inherited.
 unset PGHOST PGPORT PGUSER PGDATABASE PGSERVICE REDIS_URL || true
-"$PY" -I "$HERE/repair-lab.py" --primary "$W/p" --standby "$W/s" --pgport 55422 --redis-port $RPORT
+"$PY" -I "$HERE/repair-lab.py" --primary "$W/p" --standby "$W/s" --pgport $PG_PORT --redis-port $RPORT

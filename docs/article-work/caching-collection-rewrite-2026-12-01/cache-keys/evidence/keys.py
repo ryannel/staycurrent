@@ -51,7 +51,7 @@ def card_key(c: CardContext, fmt: int = CARD_FORMAT) -> str:
     ])
 
 
-def all_card_keys(shop: str, product: str) -> list[str]:
+def card_keys(shop: str, product: str) -> list[str]:
     """Every card key a change to this product must delete: each live format,
     locale, currency and audience."""
     return [card_key(CardContext(shop, product, loc, cur, aud), fmt)
@@ -239,7 +239,7 @@ def test_one_search_one_key_however_typed():
 
 
 def test_all_card_keys_names_every_variant():
-    keys = all_card_keys("north", "mug")
+    keys = card_keys("north", "mug")
     assert len(keys) == 8 * len(LIVE_CARD_FORMATS) == len(set(keys)), keys
     assert card_key(CardContext("north", "mug", "fr-FR", "EUR", "trade")) in keys
 
@@ -261,7 +261,7 @@ VECTOR_INPUTS = [
 
 def build(kind, args):
     if kind == "card-all":
-        return all_card_keys(*args)
+        return card_keys(*args)
     if kind == "card":
         return card_key(CardContext(*args))
     if kind == "list":

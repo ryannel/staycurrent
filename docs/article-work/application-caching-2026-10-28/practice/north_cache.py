@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import secrets
 import socket
@@ -34,7 +35,7 @@ CACHE_REPLY = 0.010       # one cache command: the overview's 10 ms
 CACHE_CONNECT = 0.010     # opening a new connection to Redis
 POOL_WAIT = 0.002         # waiting for a free connection from the pool
 CACHE_CALL_MAX = POOL_WAIT + CACHE_CONNECT + CACHE_REPLY   # the slowest one call can be
-POOL_SIZE = 16            # connections each server may hold: one per request thread
+POOL_SIZE = 10            # connections each server may hold: one per request thread
 FILL_SLOTS = 1            # database fills this server may run at once
 QUEUED = 2                # fills that may wait for a slot
 SLOT_WAIT = 0.040         # how long one may wait: the build ahead and most of the next
@@ -47,9 +48,11 @@ ERRORS_IN_A_ROW = 5
 
 # Lifetimes come from Freshness and invalidation and Cache keys; this code applies them.
 CARD_MAX_AGE = 30         # no card older than 30 s, counted from its database read
+JITTER = 0.1              # a card keeps 27 to 30 s of that, so cards saved together
+                          # expire apart (Handling cache misses)
 ABSENT_TTL = 10           # "no such product" is kept for 10 s
 CARD_FORMAT = 1           # the shape of the stored value; the v1 in the key
-FORMATS_IN_USE = (1,)     # every format a running release reads: (1, 2) during a deploy
+LIVE_CARD_FORMATS = (1,)  # every format a running release reads: (1, 2) during a deploy
 
 
 # ---- Keys (from Cache keys) -------------------------------------------------------
@@ -79,11 +82,11 @@ def card_key(c: CardContext, version: int = CARD_FORMAT) -> str:
     return ":".join(["card", f"v{version}", *astuple(c)])
 
 
-def card_keys_for(shop: str, product: str) -> list[str]:
+def card_keys(shop: str, product: str) -> list[str]:
     """Every card key one product has: one per format still read, locale, currency
     and audience."""
     return [card_key(CardContext(shop, product, locale, currency, audience), version)
-            for version in FORMATS_IN_USE
+            for version in LIVE_CARD_FORMATS
             for locale in sorted(ALLOWED["locale"])
             for currency in sorted(ALLOWED["currency"])
             for audience in sorted(ALLOWED["audience"])]
@@ -178,6 +181,10 @@ def read_entry(raw: bytes | None, c: CardContext) -> Entry:
         return Entry("unusable")              # a format this code does not know
     if value.get("context") != list(astuple(c)):
         return Entry("unusable")              # two contexts built one key: count it
+    observed_at = value.get("observed_at")
+    if not isinstance(observed_at, (int, float)) \
+            or time.time() - observed_at >= CARD_MAX_AGE:
+        return Entry("unusable")              # older than Freshness allows: never serve
     if value.get("found") is False:
         return Entry("absent")
     card = value.get("card")
@@ -421,7 +428,8 @@ class CardCache:
         pipe, publishing = self.cache.pipeline(transaction=False), []
         for key, token, c, answer in items:
             ttl = ABSENT_TTL if isinstance(answer, Absent) \
-                else CARD_MAX_AGE - (time.time() - observed_at)
+                else CARD_MAX_AGE * (1 - JITTER * random.random()) \
+                - (time.time() - observed_at)
             if ttl > 0:
                 pipe.eval(PUBLISH, 1, key, token, stored(c, answer, observed_at), ms(ttl))
             else:
@@ -490,7 +498,7 @@ class CardCache:
         """Delete every card the product has, in every format still read. The delete
         also revokes any fill token, because the token lives in the card's own key."""
         try:
-            self.cache.delete(*card_keys_for(shop, product))
+            self.cache.delete(*card_keys(shop, product))
             return True
         except redis.RedisError:
             self.count("delete failed")     # the card lives until its TTL ends it

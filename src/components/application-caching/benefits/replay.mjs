@@ -40,7 +40,7 @@ function draw(t, _v, small) {
     const p = ease(phase(now, at, at + 0.35));
     const active = showing && i === current && done <= i;
     s += text(small ? 24 : 40, y + 6, clock(r.at), { size: 17, colour: '--muted', anchor: 'start', opacity: p });
-    s += text(small ? 80 : 100, y + 6, r.change ? `sale of the ${r.key}` : `card:north:${r.key}`, { size: 17, weight: active ? 600 : 400, anchor: 'start', opacity: p, colour: r.change ? '--muted' : '--ink' });
+    s += text(small ? 80 : 100, y + 6, r.change ? `review of the ${r.key}` : `card:north:${r.key}`, { size: 17, weight: active ? 600 : 400, anchor: 'start', opacity: p, colour: r.change ? '--muted' : '--ink' });
     if (now >= at + 0.5) {
       const label = r.change ? 'delete' : r.hit ? 'hit' : 'miss';
       const colour = r.change ? '--ink' : r.hit ? '--cache' : '--miss';
@@ -81,7 +81,7 @@ export const replay = makeScene({
   title: 'Replaying the log',
   duration: D * 1000,
   draw,
-  alt: 'Ten requests and one sale replayed through a cache with a 30-second life. Four requests hit and six miss.',
-  textAlternative: 'The log lists ten requests and one sale. At 0:00 the mug misses and its copy is kept until 0:30. At 0:04 the bowl misses, kept until 0:34. At 0:05 the mug hits. At 0:12 the bowl hits. At 0:14 a mug is sold, which changes the stock on its card, so the mug’s copy is deleted. At 0:21 the mug misses, because it has no copy, and a new copy is kept until 0:51. At 0:31 the mug hits. At 0:33 the bowl hits, just before its copy expires. At 0:40 the bowl misses, because its copy expired at 0:34, and a new copy is kept until 1:10. At 0:48 the vase misses on its first request. At 0:52 the mug misses, because its copy expired at 0:51. Four hits in ten requests, a hit ratio of 40%.',
-  caption: 'Each request is checked against when its key’s copy would expire, and each change deletes a copy. The sale at 0:14 ends the mug’s first copy early; the bowl just catches its copy at 0:33, and by 0:40 that copy has expired.',
+  alt: 'Ten requests and one review replayed through a cache with a 30-second life. Four requests hit and six miss.',
+  textAlternative: 'The log lists ten requests and one review. At 0:00 the mug misses and its copy is kept until 0:30. At 0:04 the bowl misses, kept until 0:34. At 0:05 the mug hits. At 0:12 the bowl hits. At 0:14 someone reviews the mug, which changes the rating on its card, so the mug’s copy is deleted. At 0:21 the mug misses, because it has no copy, and a new copy is kept until 0:51. At 0:31 the mug hits. At 0:33 the bowl hits, just before its copy expires. At 0:40 the bowl misses, because its copy expired at 0:34, and a new copy is kept until 1:10. At 0:48 the vase misses on its first request. At 0:52 the mug misses, because its copy expired at 0:51. Four hits in ten requests, a hit ratio of 40%.',
+  caption: 'Each request is checked against when its key’s copy would expire, and each change deletes a copy. The review at 0:14 ends the mug’s first copy early; the bowl just catches its copy at 0:33, and by 0:40 that copy has expired.',
 });

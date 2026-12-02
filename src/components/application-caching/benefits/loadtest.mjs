@@ -55,6 +55,6 @@ export const loadtest = makeScene({
   duration: D * 1000,
   draw,
   alt: 'Hit ratios reported by five load tests: the same card over and over 100%; random products at a tenth of peak 42%; the real mix at a tenth of peak 72%; the real log at peak, first 10 seconds from empty, 80%; the real log replayed at peak 91%.',
-  textAlternative: 'Five load tests of the same cache design report different hit ratios. Asking for the same card over and over reports 100%. Random products at a tenth of peak traffic report 42%. The real mix of products at a tenth of peak reports 72%. Replaying the real log at peak, with its sales and price changes, reports 80% in its first ten seconds from an empty cache and settles at 91%, which is what service will see.',
+  textAlternative: 'Five load tests of the same cache design report different hit ratios. Asking for the same card over and over reports 100%. Random products at a tenth of peak traffic report 42%. The real mix of products at a tenth of peak reports 72%. Replaying the real log at peak, with its reviews and price changes, reports 80% in its first ten seconds from an empty cache and settles at 91%, which is what service will see.',
   caption: 'The same cache, tested five ways. A test’s hit ratio depends on its mix of keys and its rate, so only a replay of real traffic at the real rate tells you what to expect.',
 });

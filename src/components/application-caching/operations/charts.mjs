@@ -225,7 +225,7 @@ export const causes = makeScene({
 // ---- Recovering from each kind of failure -------------------------------------------
 // Seconds after the failure at 5 s: unreachable until `down`, refilling until `warm`.
 const recoveries = [
-  { name: 'One instance', detail: 'the process crashes', down: 8, warm: 9, refused: 'about 4,400' },  // 3 s down × 1,450, plus under 100 while refilling
+  { name: 'One instance', detail: 'the process crashes', down: 8, warm: 9, refused: 'about 4,400' },  // 3 s down × 1,450, plus about 270 reduced cards while refilling
   { name: 'One instance', detail: 'the machine is lost', down: 60, warm: 60, gap: true, refused: '87,000 a minute' },
   { name: 'Primary and replica', detail: 'failure noticed in 30 s', down: 37.4, warm: 37.4, refused: 'about 47,000' },
   { name: 'Primary and replica', detail: 'failure noticed in 5 s', down: 13.4, warm: 13.4, refused: 'about 12,000' },
@@ -275,7 +275,7 @@ function drawDeploy(t, _v, small) {
   const H = ly + (small ? 3 * 30 + 50 : 60);
   return svg(s + outcomeLine(now, 8, W, H, ['For north, time unreachable matters more than warmth', 'Unreachable time matters most'], small), small, W, H);
 }
-const deployText = 'Four timelines of the minute after a failure at 5 seconds. One instance whose process crashes is unreachable for about 3 seconds, refusing about 1,450 requests a second, about 4,400 in all, then refills within about a second, refusing fewer than a hundred more. One instance whose machine is lost is still unreachable at the end of the minute, and stays so for minutes, refusing about 87,000 a minute. A primary and replica with Sentinel’s default 30-second detection is unreachable for 32.4 seconds, then warm at once, refusing about 47,000. With 5-second detection it is unreachable for 8.4 seconds, refusing about 12,000. While the cache is unreachable, the fill limit holds the database to 1,000 builds a second and about three requests in five, 1,450 a second, are refused.';
+const deployText = 'Four timelines of the minute after a failure at 5 seconds. One instance whose process crashes is unreachable for about 3 seconds, refusing about 1,450 requests a second, about 4,400 in all, then refills, giving about 270 more requests a reduced card, nearly all in its first second. One instance whose machine is lost is still unreachable at the end of the minute, and stays so for minutes, refusing about 87,000 a minute. A primary and replica with Sentinel’s default 30-second detection is unreachable for 32.4 seconds, then warm at once, refusing about 47,000. With 5-second detection it is unreachable for 8.4 seconds, refusing about 12,000. While the cache is unreachable, the fill limit holds the database to 1,000 builds a second and about three requests in five, 1,450 a second, are refused.';
 export const deploy = makeScene({
   title: 'Recovering from each failure', duration: DD * 1000, defaultVariant: 'story', draw: drawDeploy,
   alt: deployText, textAlternative: deployText,
@@ -400,19 +400,19 @@ function drawRollout(t, variant, small) {
   s += axis(X0, X1, y1 + 2, [0, 50, 100, 150, 200], x, v2 => `${v2} s`, { size: tick(small) });
   const H = y1 + (small ? 150 : 130);
   const outcome = {
-    once: ['A good release at once: a second at the limit, about 50 refused', 'A second at the limit'],
+    once: ['A good release at once: a second at the limit, about a dozen refused', 'A second at the limit'],
     steps: ['A good release in steps: more builds for longer, never near the limit', 'More builds, never near the limit'],
     faultyOnce: ['A faulty release at once: a minute at the limit, 87,000 refused', 'A minute at the limit'],
-    faultySteps: ['A faulty release on one server: about 350 builds, nothing refused', 'Nothing refused'],
+    faultySteps: ['A faulty release on one server: about 340 builds, nothing refused', 'Nothing refused'],
   }[v];
   return svg(s + outcomeLine(now, 8.4, W, H, outcome, small), small, W, H);
 }
 const sumRefused = v => data.rolloutRefused[v].reduce((a, b) => a + b, 0);
 const rolloutAlts = {
-  once: `Card builds a second over 200 seconds while north moves to a new card format that works. All twenty servers switch at 20 seconds and every v2 key starts empty. The read path wants about 1,050 builds in that second; the fill limit holds them to ${fmt(Math.max(...data.rollout.once))} and refuses about ${fmt(Math.round(sumRefused('once') / 10) * 10)} requests. Builds fall back within a few seconds; 30 seconds later the cards filled in the first rush expire together, and a smaller second wave of builds follows. Then builds settle near 230.`,
-  steps: `The same good release in steps: one server at 20 seconds, five at 60, ten at 100 and all twenty at 140. Builds rise a little at each step and peak at ${fmt(Math.max(...data.rollout.steps))} a second, far below the fill limit of 1,000, and nothing is refused. While half the servers use each version, builds settle around 350 a second, because each version’s cards are reused by half the traffic, so in total this costs more builds than going all at once.`,
+  once: `Card builds a second over 200 seconds while north moves to a new card format that works. All twenty servers switch at 20 seconds and every v2 key starts empty. The read path wants a little over 1,000 builds in that second; the fill limit holds them to ${fmt(Math.max(...data.rollout.once))} and refuses about ${fmt(sumRefused('once'))} requests. Builds fall back within a few seconds; 30 seconds later the cards filled in the first rush expire together, and a smaller second wave of builds follows. Then builds settle near 210.`,
+  steps: `The same good release in steps: one server at 20 seconds, five at 60, ten at 100 and all twenty at 140. Builds rise a little at each step and peak at ${fmt(Math.max(...data.rollout.steps))} a second, far below the fill limit of 1,000, and nothing is refused. While half the servers use each version, builds settle around 330 a second, because each version’s cards are reused by half the traffic, so in total this costs more builds than going all at once.`,
   faultyOnce: `A faulty release, whose new format its own readers cannot use, goes to all twenty servers at 20 seconds and is rolled back at 80 seconds. Every request needs a build, so builds sit at the fill limit of 1,000 for the whole minute and about ${fmt(Math.round(sumRefused('faultyOnce') / 1000) * 1000)} requests, about 1,450 a second, are refused. The rollback is a cold start too, because the old cards expired while nobody read them.`,
-  faultySteps: `The same faulty release on one server first, at 20 seconds, rolled back at 80 seconds when the canary’s charts show it. Only that server’s 5% of the traffic needs builds for every card, so builds rise to about 350 a second, peak at ${fmt(Math.max(...data.rollout.faultySteps))}, and nothing is refused.`,
+  faultySteps: `The same faulty release on one server first, at 20 seconds, rolled back at 80 seconds when the canary’s charts show it. Only that server’s 5% of the traffic needs builds for every card, so builds rise to about 340 a second, peak at ${fmt(Math.max(...data.rollout.faultySteps))}, and nothing is refused.`,
 };
 export const rollout = makeScene({
   title: 'Builds during a format change', duration: RD * 1000, defaultVariant: 'once',
@@ -427,18 +427,18 @@ export const rollout = makeScene({
 // in time to be used; `full` the share of customers given a full card.
 const tests = {
   sized: {
-    asked: m => (m < 2 ? 230 : m < 6 ? 2450 : m < 6.15 ? 1000 : 230),
-    built: m => (m < 2 ? 230 : m < 6 ? 2450 : m < 6.15 ? 1000 : 230),
+    asked: m => (m < 2 ? 210 : m < 6 ? 2450 : m < 6.15 ? 1000 : 210),
+    built: m => (m < 2 ? 210 : m < 6 ? 2450 : m < 6.15 ? 1000 : 210),
     full: () => 100,
   },
   limited: {
-    asked: m => (m < 2 ? 230 : m < 6 ? 2450 : m < 6.05 ? 1000 : 230),
-    built: m => (m < 2 ? 230 : m < 6 ? 1000 : m < 6.05 ? 1000 : 230),
+    asked: m => (m < 2 ? 210 : m < 6 ? 2450 : m < 6.05 ? 1000 : 210),
+    built: m => (m < 2 ? 210 : m < 6 ? 1000 : m < 6.05 ? 1000 : 210),
     full: m => (m < 2 ? 100 : m < 6 ? 41 : m < 6.03 ? 80 : 100),
   },
   unlimited: {
-    asked: m => (m < 2 ? 230 : 2450),
-    built: m => (m < 2 ? 230 : m < 2.4 ? 230 + (1200 - 230) * (m - 2) / 0.4 : m < 2.6 ? 1200 : m < 3.6 ? 1200 - (1200 - 250) * (m - 2.6) : 250),
+    asked: m => (m < 2 ? 210 : 2450),
+    built: m => (m < 2 ? 210 : m < 2.4 ? 210 + (1200 - 210) * (m - 2) / 0.4 : m < 2.6 ? 1200 : m < 3.6 ? 1200 - (1200 - 250) * (m - 2.6) : 250),
     full: m => (m < 2 ? 100 : m < 2.6 ? 100 - 65 * (m - 2) / 0.6 : m < 3.6 ? 35 - 29 * (m - 2.6) : m < 6 ? 6 : 8),
   },
 };
@@ -494,8 +494,8 @@ function drawDisabled(t, variant, small) {
   return svg(s + outcomeLine(now, 8.4, W, H, outcome, small), small, W, H);
 }
 const disabledAlts = {
-  sized: 'A ten-minute test with the cache switched off from minute 2 to minute 6, against a database sized for no cache, which can build more than 2,450 cards a second. It builds every card asked for, 2,450 a second, and every customer gets a full card throughout. When the cache returns, builds briefly spike as it refills, then settle near 230.',
-  limited: 'The same test with north’s database, sized for the cache, which manages about 1,200 builds a second, and a working fill limit of 1,000. Requests ask for 2,450 builds a second; the limit lets 1,000 through, and the rest are refused and get the reduced card, so about two customers in five get a full card. When the cache returns, it refills within seconds and every customer gets a full card again.',
+  sized: 'A ten-minute test with the cache switched off from minute 2 to minute 6, against a database sized for no cache, which can build more than 2,450 cards a second. It builds every card asked for, 2,450 a second, and every customer gets a full card throughout. When the cache returns, builds briefly spike as it refills, then settle near 210.',
+  limited: 'The same test with north’s database, which cannot carry the peak alone and manages about 1,200 builds a second, and a working fill limit of 1,000. Requests ask for 2,450 builds a second; the limit lets 1,000 through, and the rest are refused and get the reduced card, so about two customers in five get a full card. When the cache returns, it refills within seconds and every customer gets a full card again.',
   unlimited: 'The same test with no working limit. Requests ask for 2,450 builds a second. The builds the database finishes in time rise to its 1,200, then collapse to about 250 as the overloaded database slows and fills time out before they can be saved; only a few per cent of customers get a full card. When the cache is switched back on, nothing is saved, so requests still ask for 2,450 builds and the service stays in that state. The shape is illustrative, not a measurement.',
 };
 export const disabled = makeScene({
@@ -535,11 +535,11 @@ function drawRefill(t, _v, small) {
   if (sweep > 31) s += chip(x(30.5), yh(70), 'second wave', '--muted', { size: 14 }) + pulse(now, 0.6 + 7.4 * 31 / 60, x(30.5), yh(87), '--muted', 8);
   s += axis(X0, X1, p2.y1 + 2, [0, 10, 20, 30, 40, 50, 60], x, sec => `${sec} s`, { size: tick(small) });
   const H = p2.y1 + (small ? 110 : 90);
-  return svg(s + outcomeLine(now, 8.4, W, H, ['Refusals end within a second; hits pass 90% in about 10 s', 'Refusals end within a second'], small), small, W, H);
+  return svg(s + outcomeLine(now, 8.4, W, H, ['Refusals nearly all in the first second; hits pass 90% in about 9 s', 'Refusals nearly all in second one'], small), small, W, H);
 }
-const refillText = `North’s shared cache restarts empty at peak, with fill work limited to 1,000 builds a second. In the first second, ${data.refill.hit[0]}% of lookups already hit, builds sit at the limit and ${data.refill.refused[0]} requests are refused; after that, none are. The usable-hit ratio passes 90% after about ten seconds. At 30 seconds, the cards saved in the first rush expire together and the ratio dips to about ${data.refill.hit[30]}% before recovering.`;
+const refillText = `North’s shared cache restarts empty at peak, with the fill token sharing each card’s fill and at most 20 builds in flight, about 1,000 a second. In the first second, ${data.refill.hit[0]}% of lookups already hit, builds sit at the limit and ${data.refill.refused[0]} requests are refused and given a reduced card; after that, ${data.refill.refused.slice(1).reduce((a, b) => a + b, 0)} more in all. The usable-hit ratio passes 80% after three and a half seconds and 90% after about nine. At 30 seconds, the cards saved in the first rush expire together and the ratio dips to about ${data.refill.hit[30]}% before recovering.`;
 export const refill = makeScene({
   title: 'A cold cache refilling under the limit', duration: FD * 1000, defaultVariant: 'story', draw: drawRefill,
   alt: refillText, textAlternative: refillText,
-  caption: 'The minute after north’s shared cache restarts empty at peak, with fill work held to 1,000 builds a second, from a simulation of north’s traffic.',
+  caption: 'The minute after north’s shared cache restarts empty at peak, with at most 20 builds in flight, from Handling cache misses’ model of north’s traffic.',
 });

@@ -3,7 +3,7 @@
 // 250 requests a second, a 30-second life, twenty servers) is the collection's, imported
 // from Deciding what and where to cache. Everything here is arithmetic or a seeded
 // simulation on that invented workload; nothing is a measurement of a running service.
-import { PRODUCTS, SERVERS, rate, totalRate, keyHitRatio, hitRatio, pickProduct, rng, copyLife, SALE_SHARE, REVIEW_SHARE, PRICE_CHANGES } from '../benefits/model.mjs';
+import { PRODUCTS, SERVERS, rate, totalRate, keyHitRatio, hitRatio, pickProduct, rng, copyLife, CHANGES, followerShare, UNIFORM_CHANGES } from '../benefits/model.mjs';
 
 export { PRODUCTS, SERVERS, totalRate, hitRatio };
 export const LIFE = 30;
@@ -12,16 +12,18 @@ export const LIFE = 30;
 export const CAPACITY = 1200;
 export const LIMIT = 1000;
 
-// North's card is deleted whenever its price, stock or rating changes: sales and reviews
-// follow requests (so they scale with traffic), price changes are spread over the catalogue.
-// These are the shared model's change rates, from Deciding what and where to cache.
-const changeRate = (i, scale = 1) => rate(i) * scale * (SALE_SHARE + REVIEW_SHARE) + PRICE_CHANGES / PRODUCTS;
+// North's card is deleted whenever its price, its rating or whether it is in stock changes:
+// reviews follow requests (so they scale with traffic); price and availability changes are
+// spread over the catalogue. These are the shared model's change rates, from Deciding what
+// and where to cache, whose card shows "in stock" rather than the stock level.
+const FOLLOWERS = followerShare(CHANGES);
+const changeRate = (i, scale = 1) => rate(i) * scale * FOLLOWERS + UNIFORM_CHANGES / PRODUCTS;
 const totalChanges = scale => { let s = 0; for (let i = 1; i <= PRODUCTS; i++) s += changeRate(i, scale); return s; };
 
 // Steady database builds a second for a workload: `scale` multiplies every product's
 // traffic; `split` spreads each product over that many keys (a key part that changes
 // nothing); `extra` adds traffic spread evenly over the catalogue, such as a crawler. Every
-// copy also ends at the card's next change (north's sales, reviews and price changes).
+// copy also ends at the card's next change (north's reviews, price and availability changes).
 export function steady({ life = LIFE, scale = 1, split = 1, extra = 0 } = {}) {
   let requests = 0, hits = 0, keys = 0;
   for (let i = 1; i <= PRODUCTS; i++) {
@@ -41,7 +43,7 @@ export function lruRun({ room = 3000, seconds = 240, warm = 60, seed = 5 } = {})
   const random = rng(seed), changeRandom = rng(seed + 1000);
   const cache = new Map();
   const lambda = totalRate, changes = totalChanges(1);
-  const followers = totalRate * (SALE_SHARE + REVIEW_SHARE);
+  const followers = totalRate * FOLLOWERS;
   let t = 0, next = -Math.log(1 - changeRandom()) / changes, requests = 0, hits = 0;
   while (true) {
     t += -Math.log(1 - random()) / lambda;
@@ -130,7 +132,7 @@ export function coldRun({ seconds = 240, moved = () => 1, limit = Infinity, seed
   const caches = { old: new Map(), new: new Map() };
   const out = [];
   const lambda = totalRate, changes = totalChanges(1);
-  const followers = totalRate * (SALE_SHARE + REVIEW_SHARE);
+  const followers = totalRate * FOLLOWERS;
   let t = 0, next = -Math.log(1 - changeRandom()) / changes;
   // Warm the old namespace as if it had been running.
   if (warmOld) {

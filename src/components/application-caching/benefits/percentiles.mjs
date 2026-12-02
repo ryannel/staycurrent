@@ -71,7 +71,7 @@ function draw(t, variant, small) {
 
 const alts = {
   none: 'With no cache, a hundred requests spread from about 5 to 64 ms: p50 18 ms, p95 40 ms, p99 56 ms, mean 20 ms.',
-  cached: 'With the card cache at 91% hits, 91 requests cluster around 0.4 ms and 9 spread from about 10 to 40 ms: p50 0.4 ms, p95 18 ms, p99 34 ms. The mean, 2.3 ms, falls in the gap between the two clumps.',
+  cached: 'With the card cache at 91% hits, 91 requests cluster around 0.4 ms and 9 spread from about 10 to 40 ms: p50 0.4 ms, p95 17 ms, p99 33 ms. The mean, 2.2 ms, falls in the gap between the two clumps.',
 };
 
 export const percentiles = makeScene({
