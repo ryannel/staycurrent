@@ -22,6 +22,22 @@ The [voice guide](references/voice.md) describes the reader and the writing the 
 admires. The [figure guide](references/figures.md) covers the components the animations
 are built with.
 
+## Reading as one piece
+
+Each article should read as if one person sat down and wrote it for the reader in front
+of them. That reader may arrive from a search, knowing nothing of the plan, the other
+articles or how this one was made, and wants to get into the subject.
+
+The rewritten caching collection showed how that gets lost. Its prose was clear and
+correct, but articles opened with paragraphs recapping the overview and announcing what
+they would do, cited their siblings by title throughout, explained where their numbers
+came from in the body, and carried sentences that existed only to reconcile one article
+with another. Each of those was reasonable on its own; together they made a careful
+engineer's filing system rather than a pleasure to read. The collection holds together
+through its shared example and its navigation, so the prose doesn't have to keep saying
+so. Point to another article where the reader would want to go there, and keep the
+paperwork of provenance for the sources and the notes on the numbers.
+
 ## What the owner requires
 
 - **The prose stands alone.** Some readers skip the figures, so the article must still
@@ -39,7 +55,10 @@ are built with.
 ## Repairs
 
 A review finding describes a problem a reader had, so fix the problem in whatever way
-reads best, without starting a wider restyle.
+reads best, without starting a wider restyle. Every round of review tends to make an
+article longer and heavier, because the easy fix is to add a sentence. Often the better
+fix is to rewrite or cut, so that the passage reads as if it had always been that way and
+the article is no harder to read than before.
 
 ## Done
 
