@@ -231,7 +231,7 @@ export const revision = laneScene({
     change: 'Each reader first reads the mug’s current revision from the database, shown as a dashed line, then looks up the card under that revision’s key. Before the change, readers hit the r7 card at £20. The price changes to £22 as revision 8. The next reader asks for r8, misses, builds the card and saves it under r8; later readers hit it. The r7 card is never read again and expires.',
     late: 'A fill reads revision 7 just before the price changes to revision 8. Readers after the change ask for r8, miss once, and then hit £22. The slow fill finally saves its £20 card under r7, which nobody asks for, so it does no harm and expires unread.',
   },
-  textAlternative: 'The price changes: every request reads the current revision from the database, then asks the cache for that revision’s card. While the mug is revision 7, requests hit card:north:mug:r7 at £20. When it becomes revision 8 at £22, requests ask for card:north:mug:r8, the first misses and builds it, and the rest hit it. The r7 entry is left alone and expires unread. A late save: a fill that read revision 7 before the change saves its £20 card under r7 after the change. No request asks for r7 any more, so the late save does no harm.',
+  textAlternative: 'The price changes: every request reads the current revision from the database, then asks the cache for that revision’s card. While the mug is revision 7, requests hit its r7 cards at £20. When it becomes revision 8 at £22, requests ask for the r8 cards, the first misses and builds it, and the rest hit it. The r7 entry is left alone and expires unread. A late save: a fill that read revision 7 before the change saves its £20 card under r7 after the change. No request asks for r7 any more, so the late save does no harm.',
   caption: 'The mug’s revision is part of its key. Every request reads the current revision first (dashed), then asks for that revision’s card.',
 });
 
@@ -328,4 +328,88 @@ export const regions = laneScene({
   textAlternative: 'No marker: a member of staff in the second region changes the price to £22; the write commits on the primary in the home region, and the local card is deleted. They reload, miss, and the refill reads the local replica, which is still behind, so they see £20 until replication arrives and the card is deleted again. Remote marker: a marker is set in the local cache before the write. The reload misses, finds the marker, and reads from the home region instead, so they see £22. The marker is removed with the card when replication arrives.',
   caption: 'A member of staff in the second region changes the price, which is written in the home region, and reloads before replication has crossed the ocean.',
   height: { large: 92, small: 112 },
+});
+
+// A Redis failover that loses an acknowledged delete, and replaying recent deletes.
+const failBase = [
+  ...dbPrice(0.12),
+  { event: 'db', at: 0.12, label: 'commit £22', colour: UPDATE },
+  { bar: 'primary', from: 0, to: 0.12, colour: GOOD, label: '£20' },
+  { bar: 'primary', from: 0.12, to: 0.15, colour: STALE, opacity: 0.85 },
+  { event: 'primary', at: 0.15, label: 'DEL', colour: UPDATE },
+  { event: 'primary', at: 0.36, label: 'fails', colour: STALE },
+  { bar: 'replica', from: 0, to: 0.12, colour: GOOD, label: '£20' },
+  { link: ['primary', 'replica'], at: 0.2, to: 0.28, colour: '--muted', dash: '2 4' },
+  { mark: 'replica', at: 0.29, label: 'DEL lost', anchor: 'start' },
+  { event: 'replica', at: 0.34, label: 'promoted', colour: SECOND },
+];
+export const failover = laneScene({
+  title: 'A delete lost in a Redis failover',
+  lanes: [['db', 'Database'], ['primary', 'Redis primary'], ['replica', 'Redis replica'], ['reads', 'Readers']],
+  defaultVariant: 'lost',
+  actions: [{ value: 'lost', label: 'Failover' }, { value: 'replay', label: 'Replay recent deletes' }],
+  variants: {
+    lost: {
+      items: [...failBase,
+        { bar: 'replica', from: 0.12, to: 1, colour: STALE, opacity: 0.85 },
+        { link: ['reads', 'replica'], at: 0.62, colour: READ }, { event: 'reads', at: 0.62, label: 'hit £20', colour: STALE },
+        { link: ['reads', 'replica'], at: 0.84, colour: READ }, { event: 'reads', at: 0.84, label: 'hit £20', colour: STALE },
+      ],
+      outcome: ['The promoted replica serves £20 until the cards expire', 'Serves £20 until they expire'],
+    },
+    replay: {
+      items: [...failBase,
+        { bar: 'replica', from: 0.12, to: 0.6, colour: STALE, opacity: 0.85 },
+        { event: 'replica', at: 0.62, label: 'replay DEL', colour: UPDATE },
+        { link: ['reads', 'replica'], at: 0.8, colour: READ }, { event: 'reads', at: 0.8, label: 'miss → £22', colour: GOOD },
+        { bar: 'replica', from: 0.86, to: 1, colour: GOOD, label: '£22' },
+      ],
+      outcome: ['Replaying the last few minutes of deletes clears the old cards', 'Replayed deletes clear them'],
+    },
+  },
+  alts: {
+    lost: 'The price commits at £22 and the mug’s cards are deleted on the Redis primary, which acknowledges the delete. The primary fails before the delete reaches its replica. The replica is promoted still holding the £20 cards, and readers hit £20 until the cards expire.',
+    replay: 'The same failover loses the delete, but after the replica is promoted the relay replays the deletes of the last few minutes. The old cards go, and the next reader misses and builds the card at £22 from the database.',
+  },
+  textAlternative: 'Failover: the price commits at £22 and the Redis primary acknowledges the delete of the mug’s cards, but fails before passing the delete to its replica. The replica is promoted with the £20 cards still in it, and serves them until they expire. Replay recent deletes: after the promotion, the deletes of the last few minutes are sent again. The £20 cards go, and the next reader builds £22 from the database.',
+  caption: 'Redis answers the delete, then fails before its replica has it. The replica takes over.',
+});
+
+// Group invalidation: what it costs depends on how often each list is read.
+const groupItems = deletes => [
+  { bar: 'changes', from: 0, to: 1, colour: UPDATE, opacity: deletes ? 0.6 : 0.2, label: deletes ? 'group deleted twice a second' : 'prices change; nothing deleted' },
+  { bar: 'busy', from: 0, to: 1, colour: GOOD, label: deletes ? '48 of every 50 reads hit' : 'nearly every read hits' },
+];
+export const groups = laneScene({
+  title: 'Deleting a group, against expiry',
+  lanes: [['changes', 'North’s prices'], ['busy', 'Busy list'], ['quiet', 'Quiet list']],
+  defaultVariant: 'group',
+  actions: [{ value: 'group', label: 'Delete the group' }, { value: 'expiry', label: '30-second expiry' }],
+  variants: {
+    group: {
+      items: [...groupItems(true),
+        { event: 'quiet', at: 0.12, label: 'miss', colour: STALE },
+        { event: 'quiet', at: 0.45, label: 'miss', colour: STALE },
+        { event: 'quiet', at: 0.78, label: 'miss', colour: STALE },
+        { mark: 'quiet', at: 0.285, label: '~20 deletes' },
+        { mark: 'quiet', at: 0.615, label: '~20 deletes' },
+      ],
+      outcome: ['Busy list: 96% hits. Quiet list: every read misses', 'Quiet list: every read misses'],
+    },
+    expiry: {
+      items: [...groupItems(false),
+        { event: 'quiet', at: 0.12, label: 'miss', colour: STALE },
+        { bar: 'quiet', from: 0.12, to: 1, colour: GOOD, opacity: 0.6 },
+        { event: 'quiet', at: 0.45, label: 'hit', colour: GOOD },
+        { event: 'quiet', at: 0.78, label: 'hit', colour: GOOD },
+      ],
+      outcome: ['Quiet list: two reads in three hit; each list rebuilt at most every 30 s', 'Quiet list: 2 reads in 3 hit'],
+    },
+  },
+  alts: {
+    group: 'Over 30 seconds, north’s prices change twice a second and every change deletes the whole group of lists. A busy list, read 50 times a second, misses only on the first read after each delete, so 48 of every 50 reads hit. A quiet list, read once every ten seconds, has been deleted about twenty times between reads, so every read misses.',
+    expiry: 'The same 30 seconds with no deletes and a 30-second lifetime. The busy list hits nearly every read. The quiet list misses on its first read, is saved for 30 seconds, and its next two reads hit.',
+  },
+  textAlternative: 'Delete the group: prices change twice a second and every change deletes all of north’s lists. A list read 50 times a second misses twice a second, so 96% of its reads still hit. A list read once every ten seconds is deleted about twenty times between reads, so every read misses. 30-second expiry: nothing is deleted. The busy list hits nearly always, and the quiet list misses once, then hits its next two reads, two hits in three.',
+  caption: 'Thirty seconds of north’s lists while prices change twice a second. The busy list is read 50 times a second, the quiet list once every ten seconds.',
 });

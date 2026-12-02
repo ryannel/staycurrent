@@ -28,7 +28,7 @@ function drawOutbox(t, variant, small) {
   marks += database(...DB, 'Database', '', committed);
   if (relay) marks += server(...R, cdc ? 'Log reader' : 'Relay');
   // The cached card: teal while it matches, coral once the database has moved on.
-  marks += cache(...C, { filled: !deleted, stale: committed && !deleted, label: 'Cache' });
+  marks += cache(...C, { filled: !deleted, stale: committed && !deleted, label: 'Cache, 8 cards' });
   if (!deleted) marks += chip(C[0], C[1], '£20', committed ? STALE : GOOD, { size: 17 });
   else { marks += text(C[0], C[1] + 6, 'empty', { size: 16, colour: '--muted' }); marks += pulse(now, 6.0, ...C, UPDATE, 37); }
   // Rows in the database: the price, and the outbox row or log record.
@@ -36,7 +36,7 @@ function drawOutbox(t, variant, small) {
   if (committed) marks += pulse(now, 2.0, rowX + 40, rowY[0], '--db', 12);
   if (relay && committed) {
     const done = outbox && now >= 6.4;
-    marks += chip(rowX, rowY[1], cdc ? 'log: mug price' : (done ? 'outbox: done' : 'outbox: delete card'), '--c3', { size: small ? 16 : 15, anchor: 'start', dash: done ? '3 4' : '' });
+    marks += chip(rowX, rowY[1], cdc ? 'log: mug price' : (done ? 'outbox: done' : 'outbox: north, mug'), '--c3', { size: small ? 16 : 15, anchor: 'start', dash: done ? '3 4' : '' });
   }
   // The change travels to the database.
   marks += travel(now, 0.8, 2.0, writer, DB, cdc ? 'UPDATE £22' : (outbox ? 'price + outbox' : 'commit £22'), UPDATE, { bend: small ? 20 : 10, size: 15 });
@@ -47,21 +47,21 @@ function drawOutbox(t, variant, small) {
     marks += text(...(small ? [C[0] - 140, C[1] + 40] : [(S[0] + C[0]) / 2, C[1] - 70]), 'no delete sent', { size: 15, colour: '--muted' });
   }
   if (relay) {
-    marks += travel(now, 3.6, 4.8, DB, R, cdc ? 'mug changed' : 'card:north:mug', '--c3', { bend: small ? 10 : 30, size: 15 });
-    marks += travel(now, 4.9, 6.0, R, C, 'DEL', UPDATE, { bend: small ? 0 : -30, size: 15 });
+    marks += travel(now, 3.6, 4.8, DB, R, cdc ? 'mug changed' : 'north, mug', '--c3', { bend: small ? 10 : 30, size: 15 });
+    marks += travel(now, 4.9, 6.0, R, C, 'DEL × 8 keys', UPDATE, { bend: small ? 0 : -30, size: 15 });
   }
   if (variant === 'request' && now >= 4) marks += text(C[0], C[1] + (small ? 98 : 92), 'until it expires', { size: 15, colour: '--muted' });
   const outcomes = {
-    request: ['The card says £20 until it expires', 'The card says £20 until expiry'],
-    outbox: ['The relay deletes the card although the server crashed', 'The relay deletes it anyway'],
-    cdc: ['The log reader deletes the card after a change no app code made', 'The log reader deletes it'],
+    request: ['The cards say £20 until they expire', 'The cards say £20 until expiry'],
+    outbox: ['The relay deletes the cards although the server crashed', 'The relay deletes them anyway'],
+    cdc: ['The log reader deletes the cards after a change no app code made', 'The log reader deletes them'],
   };
   return svg(lines + marks + outcomeLine(now, 9.5, W, H, outcomes[variant] ?? outcomes.request, small), small, W, H);
 }
 const outboxAlts = {
   request: 'A server commits the mug’s new price, £22, to the database and then crashes before sending its delete. Nothing else knows to delete the card, so the cache keeps serving £20 until the card expires.',
-  outbox: 'A server commits the new price and, in the same transaction, an outbox row naming the card’s key. It crashes before deleting. A relay reads the outbox row, sends the delete to the cache, and marks the row done. The cache is empty, so the next read builds £22.',
-  cdc: 'An administrator changes the price with SQL, so no application code runs. A log reader sees the change in the database’s log, works out the card’s key, and deletes it from the cache.',
+  outbox: 'A server commits the new price and, in the same transaction, an outbox row recording what changed: north’s mug. It crashes before deleting. A relay reads the outbox row, works out the keys of all eight of the mug’s cards, deletes them in one command, and marks the row done. The cache is empty, so the next read builds £22.',
+  cdc: 'An administrator changes the price with SQL, so no application code runs. A log reader sees the change in the database’s log, works out the keys of all eight of the mug’s cards, and deletes them from the cache.',
 };
 export const outbox = makeScene({
   title: 'Who sends the delete',
@@ -107,7 +107,7 @@ function drawDependents(t, variant, small) {
   s += text(CX, CY - 50, 'Cache', { size: 17, colour: '--muted', anchor: 'start' });
   // The mug's card is deleted by every design.
   const cardGone = mugChanged && now >= 2.6;
-  s += text(CX, CY + 7, 'card:north:mug', { size: 18, anchor: 'start', opacity: cardGone ? 0.4 : 1 });
+  s += text(CX, CY + 7, 'mug’s 8 cards', { size: 18, anchor: 'start', opacity: cardGone ? 0.4 : 1 });
   s += cardGone ? chip(CX + (small ? 360 : 300), CY, 'deleted', '--muted', { size: 15, anchor: 'end', dash: '3 4' }) : chip(CX + (small ? 360 : 300), CY, '£20', GOOD, { size: 16, anchor: 'end' });
   // The cheap-products list.
   const LY = CY + (small ? 64 : 72);
@@ -140,7 +140,7 @@ function drawDependents(t, variant, small) {
   return svg(s + outcomeLine(now, 11.5, W, H, outcomes[variant] ?? outcomes.card, small), small, W, H);
 }
 const depAlts = {
-  card: 'The mug’s price changes from £20 to £22 and its card is deleted, but the cached cheap-products list still shows the mug at £20. Then the bowl drops from £24 to £19; nothing deletes the list, so the bowl never appears on it until it expires.',
+  card: 'The mug’s price changes from £20 to £22 and its cards are deleted, but the cached cheap-products list still shows the mug at £20. Then the bowl drops from £24 to £19; nothing deletes the list, so the bowl never appears on it until it expires.',
   members: 'The list records its members: spoon, plate and mug. When the mug changes, the list is deleted and rebuilt with the spoon and plate. When the bowl drops to £19, it is not a recorded member, so nothing deletes the list and the bowl is missing.',
   rule: 'The list is deleted by a rule: any change to a north price under £21, before or after. The mug’s change deletes it and it is rebuilt without the mug; the bowl’s drop to £19 deletes it again and it is rebuilt with the bowl.',
 };
