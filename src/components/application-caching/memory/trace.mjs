@@ -64,11 +64,12 @@ export function explain(policy, step) {
   if (step === 0) return {
     lru: 'The cache has four places, all full: the mug, spoon and bowl are this minute’s favourites and the plate was asked for once. Least recently used evicts whichever has gone longest without a request.',
     lfu: 'The same four products, each with a count of its uses. Least frequently used evicts the lowest count, and a newcomer starts at one.',
-    admit: 'The same four products. The filter counts every request it has seen, kept or not, and lets a newcomer in only if its count beats the count of the entry it would replace.',
+    admit: 'The same four products, with the requests each has had so far: mug 3, spoon 2, bowl 2, plate 1. The filter counts every request it sees, kept or not, lets a newcomer in only if its count beats the count of the entry it would replace, and every so often halves all its counts.',
   }[policy];
   const i = step - 1, req = s.req, phase = phaseOf(i);
-  const lead = `${step}. ${phase}: ${req.key}.`;
-  if (s.outcome === 'hit') return `${lead} It is in the cache: a hit, and no database work.${policy === 'admit' && step >= 9 && req.key === 'plate' ? ' The plate survived because nothing has been let in to replace it.' : ''}`;
+  const halving = s.halved ? ` First the filter halves every count, as it does every so often: the old favourites drop to ${s.seen.mug}, ${s.seen.spoon} and ${s.seen.bowl}, the plate to ${s.seen.plate}.` : '';
+  const lead = `${step}. ${phase}: ${req.key}.${halving}`;
+  if (s.outcome === 'hit') return `${lead} It is in the cache: a hit, and no database work.`;
   if (s.outcome === 'built, not kept') {
     const victim = list[step - 1].slots[0];
     return `${lead} A miss, so the card is built (${BUILD_MS} ms). Its count is ${s.seen[req.key]}, not more than the ${victim.key}’s ${s.seen[victim.key]}, so it is sent to the customer but not kept.`;
@@ -76,7 +77,7 @@ export function explain(policy, step) {
   const extra = {
     lru: req.phase === 'The export' ? ` The export will never ask for it again, but it is now the most recent entry.` : req.phase === 'Favourites return' ? ' A favourite pushed out by the export, built again, and it pushes out another.' : '',
     lfu: req.phase === 'Fashion moves' && step > 9 ? ' The old favourites keep their high counts, so the two new products keep evicting each other.' : '',
-    admit: req.key === 'teapot' ? ' Its count finally beats the victim’s.' : '',
+    admit: req.key === 'teapot' ? ` Its count, ${s.seen.teapot}, beats the plate’s ${s.seen.plate} now that the old counts have faded.` : req.key === 'plate' ? ` At ${s.seen.plate} its count finally beats the ${s.evicted}’s.` : '',
   }[policy];
   return `${lead} A miss, so the card is built (${BUILD_MS} ms) and kept; the ${s.evicted}, the ${order[policy]}, is evicted.${extra}`;
 }

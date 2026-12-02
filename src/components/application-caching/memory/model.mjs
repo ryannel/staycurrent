@@ -1,53 +1,54 @@
 // Cache memory and eviction: the numbers its figures draw, kept in one place.
-// - shop(): the reuse model shared with Deciding what and where to cache (50,000 cards,
-//   Zipf-like popularity, 20,000 requests a second, 30-second copies). Computed.
-// - measured: one run on a disposable Redis 7.0.15 (see the article's closing notes and
-//   docs/article-work/caching-collection-rewrite-2026-12-01/cache-memory/evidence/).
+// - The shop: the collection's shared model, imported from Deciding what and where to
+//   cache's model.mjs (10,000 products, popularity one over rank, the mug at 250 card
+//   requests a second, about 2,450 in all, 30-second copies). Computed.
+// - simulated.mjs: replays of that model at each amount of room in memory (see
+//   docs/article-work/caching-collection-rewrite-2026-12-01/cache-memory/evidence/sim.mjs).
+// - measured: one run on a disposable Redis 7.0.15 (evidence/lab-output.txt, 2 December 2026).
 // - traceReplay(): the hand-sized trace stepped through in the policy figure.
+import { BUILD, PRODUCTS, TOP, headShare, hitRatio, liveCopies, totalRate } from '../benefits/model.mjs';
+import { simulated } from './simulated.mjs';
 
-export const CARDS = 50000, REQUESTS = 20000, LIFETIME = 30, BUILD_MS = 20;
-export const MUG_RANK = 7;
-
-// Requests a second for the card ranked k when `cards` products share `requests`.
-const harmonic = n => { let h = 0; for (let k = 1; k <= n; k++) h += 1 / k; return h; };
-const cache = new Map();
-// Analytic model: a card asked for λ times a second, kept T seconds after each build, has
-// a copy λT/(1+λT) of the time, hits that share of its requests and is built λ/(1+λT)
-// times a second. With room for `budget` cards, the best fixed choice keeps the most
-// popular ones.
-export function shop(budget = CARDS, { cards = CARDS, requests = REQUESTS, lifetime = LIFETIME } = {}) {
-  const id = `${budget}:${cards}:${requests}:${lifetime}`;
-  if (cache.has(id)) return cache.get(id);
-  const H = harmonic(cards);
-  let hits = 0, builds = 0, resident = 0;
-  for (let k = 1; k <= cards; k++) {
-    const l = requests / (k * H);
-    if (k <= budget) { const f = l * lifetime / (1 + l * lifetime); hits += l * f; builds += l / (1 + l * lifetime); resident += f; }
-    else builds += l;
-  }
-  const out = { budget, hitRatio: hits / requests, builds, resident, workSeconds: builds * BUILD_MS / 1000 };
-  cache.set(id, out);
-  return out;
-}
-export const rate = (k, cards = CARDS, requests = REQUESTS) => requests / (k * harmonic(cards));
+export const CARDS = PRODUCTS, LIFETIME = 30, BUILD_MS = BUILD, REQUESTS = totalRate;
+export const rate = k => TOP / k;
 export const residentShare = (k, lifetime = LIFETIME) => { const l = rate(k); return l * lifetime / (1 + l * lifetime); };
-export const shareOfRequests = top => { const H = harmonic(CARDS); let s = 0; for (let k = 1; k <= top; k++) s += 1 / (k * H); return s; };
+export const shareOfRequests = headShare;
+// Room for every card: what the 30-second lifetime alone allows.
+export const unlimited = { hitRatio: hitRatio(LIFETIME), builds: totalRate * (1 - hitRatio(LIFETIME)), resident: liveCopies(LIFETIME) };
 
-// Observed on Redis 7.0.15 (jemalloc 5.3.0), 1 December 2026.
+// The miss-ratio curve, by room in memory (entries the cache can hold at once), read
+// from the simulated replays by straight-line interpolation between replayed budgets.
+const points = [{ room: 0, lru: { hitRatio: 0, builds: totalRate }, best: { hitRatio: 0, builds: totalRate } }, ...simulated.curve];
+export function atRoom(room, which = 'lru') {
+  if (room >= points.at(-1).room) return points.at(-1)[which];
+  let i = 1; while (points[i].room < room) i++;
+  const a = points[i - 1], b = points[i], f = (room - a.room) / (b.room - a.room);
+  return { hitRatio: a[which].hitRatio + (b[which].hitRatio - a[which].hitRatio) * f, builds: a[which].builds + (b[which].builds - a[which].builds) * f };
+}
+export const curvePoints = points;
+
+// Observed on Redis 7.0.15 (jemalloc 5.3.0), 2 December 2026: evidence/lab-output.txt.
 export const measured = {
-  keyBytes: 34,                 // card:v1:north:mug:en-GB:GBP:public
-  mugUsage: 1112,               // MEMORY USAGE, 1,000-byte value (also 1,018)
-  overBoundaryUsage: 1368,      // MEMORY USAGE, 1,019-byte value
-  perCard: 1131, perCardWithExpiry: 1174, // used_memory added per card, 50,000 cards
-  feedValue: 1799000, feedUsage: 1835080,
-  early: { saved: 1000, left: 33, evicted: 36351, expired: 0, seconds: 2.8 },
-  lingering: { expiring: 10000, among: 110000, reclaimedAfter13s: 318 },
-  sampled: { five: 3690, ten: 1746, of: 40000 },
-  lfuFreq: [[0, 5], [1, 6], [10, 7], [100, 11], [1000, 16], [10000, 47]],
-  volatile: { withExpiry: 20000, without: 18000, evicted: 20000, attempted: 40000, stored: 21441, refused: 18559 },
-  replica: { maxmemory: 67108864, before: { used: 66543248, rss: 77611008 }, stalled: { used: 177904904, notCounted: 110817088, rss: 210911232, evicted: 99543 }, after: { used: 67073888, rss: 176975872 } },
-  snapshotCow: 43642880,
-  churn: { full: { used: 115091776, rss: 126234624 }, half: { used: 59140128, rss: 126234624 }, refilled: { used: 75161664, rss: 137375744 } },
+  keyBytes: 34,                  // card:v1:north:mug:en-GB:GBP:public
+  cardBytes: 843,                // Deciding what and where to cache's card for the mug
+  mugUsage: 984,                 // MEMORY USAGE (section B), also for an 890-byte value
+  overBoundaryUsage: 1112,       // MEMORY USAGE, 891-byte value
+  perCard: 1010, perCardWithExpiry: 1060, // used_memory added per card, 10,000 cards (C)
+  emptyServer: 939936,           // used_memory of an empty server (C)
+  catalogueUsed: 11542144,       // used_memory with all 10,000 cards and their expiries (C)
+  connections: { count: 200, used: 7667424 }, // C2
+  room32: 23889,                 // cards held under maxmemory 32mb with 200 connections open (C3)
+  feedValue: 1637167, feedUsage: 1835080, // D
+  early: { saved: 1000, others: 40000, left: 259, evicted: 9698, expired: 0, seconds: 2.3 }, // E
+  deadEvicted: { dead: 4964, evicted: 4184, validLost: 3319, deadHeld: 4092, deadEvicted: 865 }, // E2 (4,964 - 4,092 - 7 expired)
+  lingering: { expiring: 10000, among: 110000, at13: 303, at60: 1592, used0: 115688000, used13: 115426080, used60: 114106144, usedAfterReads: 105522064 }, // F
+  sampled: { five: 3637, ten: 1777, of: 40000 }, // G
+  lfuFreq: [[0, 5], [1, 6], [10, 6], [100, 9], [1000, 18], [10000, 46]], // H
+  volatile: { withExpiry: 6000, without: 4000, attempted: 10000, evicted: 6000, stored: 6449, refused: 3551, allkeysEvicted: 9700 }, // I
+  replica: { maxmemory: 33554432, before: { used: 12616064, rss: 20451328 }, stalled: { used: 125198528, notCounted: 91645848, rss: 150999040, evicted: 79883 }, after: { used: 33548928, rss: 106463232 } }, // J
+  replies: { clients: 8, perReply: 4000, buffers: 7726440, used: 28217472, evicted: 2480, cards: 20000, after: { used: 28369264, buffers: 7726440, held: 17620 }, withLimit: { evictedClients: 8, evicted: 0 } }, // J2
+  snapshotCow: 13492224, snapshotUsed: 33332624, // K
+  churn: { full: { used: 102286688, rss: 110080000 }, half: { used: 52737088, rss: 110080000, frag: 1.94 }, refilled: { used: 68716576, rss: 121352192 }, purged: { rss: 121352192 } }, // L
 };
 export const MiB = b => b / 1048576;
 
@@ -63,18 +64,23 @@ export const trace = {
     { key: 'teapot', phase: 'Fashion moves' }, { key: 'plate', phase: 'Fashion moves' }, { key: 'teapot', phase: 'Fashion moves' },
     { key: 'plate', phase: 'Fashion moves' }, { key: 'teapot', phase: 'Fashion moves' }, { key: 'plate', phase: 'Fashion moves' },
   ],
+  // The admission filter halves every count it keeps once, here, before fashion moves:
+  // TinyLFU does this after a fixed number of requests, so old popularity fades.
+  halveBefore: 8,
 };
 // Replays the trace under one policy and returns a state after each request.
 // lru: evict the least recently used. lfu: evict the lowest count among residents (a
-// count kept only while resident), ties to the least recent. admit: keep LRU order, but a
-// newcomer enters only if its count of all requests so far beats the count of the entry
-// it would replace (TinyLFU's rule, without the counts ever being halved).
+// count kept only while resident, never aged), ties to the least recent. admit: keep LRU
+// order, but a newcomer enters only if its count of all requests so far beats the count
+// of the entry it would replace (TinyLFU's rule), with every count halved once.
 export function traceReplay(policy) {
   let slots = trace.start.map(s => ({ ...s }));
   const seen = Object.fromEntries(trace.start.map(s => [s.key, s.count]));
   const states = [{ slots: slots.map(s => ({ ...s })), builds: 0, hits: 0, note: 'start' }];
   let builds = 0, hits = 0;
-  for (const req of trace.requests) {
+  trace.requests.forEach((req, n) => {
+    let halved = false;
+    if (policy === 'admit' && n === trace.halveBefore) { for (const k of Object.keys(seen)) seen[k] = Math.floor(seen[k] / 2); halved = true; }
     seen[req.key] = (seen[req.key] ?? 0) + 1;
     const i = slots.findIndex(s => s.key === req.key);
     let outcome, evicted = null;
@@ -94,7 +100,7 @@ export function traceReplay(policy) {
       }
     }
     if (policy === 'admit') slots.forEach(s => { s.count = seen[s.key]; });
-    states.push({ slots: slots.map(s => ({ ...s })), builds, hits, req, outcome, evicted, seen: { ...seen } });
-  }
+    states.push({ slots: slots.map(s => ({ ...s })), builds, hits, req, outcome, evicted, halved, seen: { ...seen } });
+  });
   return states;
 }

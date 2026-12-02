@@ -9,7 +9,7 @@ const { chromium } = require('playwright');
 const sharp = require('sharp');
 import { scenes } from '../../../../../src/components/application-caching/memory/scenes.mjs';
 
-const [base = 'http://localhost:4506', out = '.', ...only] = process.argv.slice(2);
+const [base = 'http://127.0.0.1:4524', out = '.', ...only] = process.argv.slice(2);
 const FRAMES = [0.08, 0.2, 0.32, 0.44, 0.56, 0.68, 0.8, 0.9, 1];
 const issues = [];
 const browser = await chromium.launch();
@@ -24,7 +24,7 @@ for (const width of [1280, 375]) {
       const kind = await fig.getAttribute('data-kind');
       if (only.length && !only.includes(kind)) continue;
       const scene = scenes[kind];
-      const variants = scene.range ? ['20', '3', '50'] : (scene.actions ?? [{ value: scene.defaultVariant }]).map(a => a.value);
+      const variants = scene.range ? ['3000', '500', '10000'] : (scene.actions ?? [{ value: scene.defaultVariant }]).map(a => a.value);
       for (const variant of variants) {
         const tiles = [];
         for (const t of FRAMES) {
