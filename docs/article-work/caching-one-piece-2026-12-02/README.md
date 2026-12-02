@@ -28,7 +28,7 @@ overview (`index`) was rewritten and edited separately and is not in this round.
 | Caching with Redis | Sonnet | Reader, accuracy | Two | Every Medium gone; one piece |
 | Operating a cache | Sonnet | Reader, accuracy | Two | Close to a pleasure; no longer a runbook |
 
-All eight merged into `claude/focused-cerf-opp432`; collection read running (`collection-read.md`).
+All eight merged into `claude/focused-cerf-opp432`. Collection read (strongest model): no Critical, seven Medium (`collection-read.md`); decisions in `collection-decisions.md`; repaired by one Sonnet agent, confirmed (`collection-confirmation.md`), the three remaining points and a few Lows then fixed and merged. Publication awaits the owner.
 
 ## What the round showed
 
