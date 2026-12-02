@@ -1,4 +1,4 @@
-// Adapted for Cache memory and eviction (preview port 4524 in the repair round, [data-memory-figure]) from Freshness and invalidation's controls.mjs; adds the budget slider and the stepped trace.
+// Adapted for Cache memory and eviction (preview port 4534 in the second repair round, [data-memory-figure]) from Freshness and invalidation's controls.mjs; adds the budget slider and the stepped trace.
 // Control check for the caching overview's figures on the live preview page.
 // For each figure: it plays from the first frame when scrolled into view and settles at
 // the final frame; Pause stops it and Resume continues; Replay restarts it; every
@@ -84,7 +84,7 @@ for (const width of [1280, 375]) {
       await page.keyboard.press('ArrowRight');
       await wait(150);
       const st = await fig.evaluate(r => ({ v: r.dataset.variant, p: r.dataset.progress, out: r.querySelector('output').textContent, vt: r.querySelector('input').getAttribute('aria-valuetext'), label: r.querySelector('.delight-stage').getAttribute('aria-label') }));
-      st.v === '3500' && st.p === '1' && st.out === '3500 cards' && st.vt === st.out && st.label.includes('3,500') ? pass(`${name}: slider moves by keyboard, redraws and relabels`) : fail(`${name}: slider ${JSON.stringify(st)}`);
+      st.v === '3500' && st.p === '1' && st.out === '3,500 cards' && st.vt === st.out && st.label.includes('3,500') ? pass(`${name}: slider moves by keyboard, redraws and relabels`) : fail(`${name}: slider ${JSON.stringify(st)}`);
     }
     const alt = await fig.$('details.bounce-text p');
     (alt && (await alt.textContent()).length > 80) ? pass(`${name}: has a text alternative`) : fail(`${name}: missing text alternative`);

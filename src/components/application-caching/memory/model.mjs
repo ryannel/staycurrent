@@ -27,7 +27,8 @@ export function atRoom(room, which = 'lru') {
 }
 export const curvePoints = points;
 
-// Observed on Redis 7.0.15 (jemalloc 5.3.0), 2 December 2026: evidence/lab-output.txt.
+// Observed on Redis 7.0.15 (jemalloc 5.3.0), 2 December 2026: evidence/lab-output.txt, except
+// `replies`, which is from the second run, evidence/lab-output-repair2.txt.
 export const measured = {
   keyBytes: 34,                  // card:v1:north:mug:en-GB:GBP:public
   cardBytes: 843,                // Deciding what and where to cache's card for the mug
@@ -41,12 +42,29 @@ export const measured = {
   feedValue: 1637167, feedUsage: 1835080, // D
   early: { saved: 1000, others: 40000, left: 259, evicted: 9698, expired: 0, seconds: 2.3 }, // E
   deadEvicted: { dead: 4964, evicted: 4184, validLost: 3319, deadHeld: 4092, deadEvicted: 865 }, // E2 (4,964 - 4,092 - 7 expired)
-  lingering: { expiring: 10000, among: 110000, at13: 303, at60: 1592, used0: 115688000, used13: 115426080, used60: 114106144, usedAfterReads: 105522064 }, // F
+  lingering: { expiring: 10000, among: 110000, at13: 303, at60: 1592, used0: 115688000, used13: 115426080, used60: 114106144, usedAfterReads: 105522064,
+    // [seconds after expiry, reclaimed, used_memory]
+    series: [[0, 0, 115688000], [2, 43, 115692320], [5, 138, 115596064], [10, 247, 115483424], [13, 303, 115426080], [20, 512, 115212064], [30, 755, 114963232], [45, 1185, 114522912], [60, 1592, 114106144]] }, // F
   sampled: { five: 3637, ten: 1777, of: 40000 }, // G
   lfuFreq: [[0, 5], [1, 6], [10, 6], [100, 9], [1000, 18], [10000, 46]], // H
   volatile: { withExpiry: 6000, without: 4000, attempted: 10000, evicted: 6000, stored: 6449, refused: 3551, allkeysEvicted: 9700 }, // I
   replica: { maxmemory: 33554432, before: { used: 12616064, rss: 20451328 }, stalled: { used: 125198528, notCounted: 91645848, rss: 150999040, evicted: 79883 }, after: { used: 33548928, rss: 106463232 } }, // J
-  replies: { clients: 8, perReply: 4000, buffers: 7726440, used: 28217472, evicted: 2480, cards: 20000, after: { used: 28369264, buffers: 7726440, held: 17620 }, withLimit: { evictedClients: 8, evicted: 0 } }, // J2
+  // J2, from the second run (evidence/lab-output-repair2.txt, port 56434): a full cache,
+  // then eight slow readers, one at a time, each asking for 4,000 cards in one MGET.
+  // Per reader: [reply buffers, used_memory, evicted_keys so far, cards held, clients evicted].
+  replies: {
+    clients: 8, perReply: 4000, run: 'lab-output-repair2.txt',
+    full: { cards: 30271, used: 33542840 },
+    readers: [[639672, 33552408, 642, 29629, 0], [1154040, 33533328, 1186, 29085, 0], [1606896, 33458400, 1682, 28589, 0], [1916224, 33570704, 1895, 28376, 0],
+      [2348576, 33442480, 2423, 27848, 0], [2816792, 33468960, 2855, 27416, 0], [3392704, 33509000, 3399, 26872, 0], [3866064, 33457040, 3895, 26376, 0]],
+    waiting: { buffers: 3804648, used: 33395624, evicted: 3895, held: 26376 },
+    withLimit: {
+      full: { cards: 30265, used: 33567088 },
+      readers: [[639672, 33572624, 668, 29597, 0], [1133536, 33541192, 1164, 29101, 0], [1565888, 33515448, 1612, 28653, 0], [1545384, 33494936, 1612, 28653, 1],
+        [1586392, 33535960, 1612, 28653, 2], [1565888, 33515448, 1612, 28653, 3], [1545384, 33494936, 1612, 28653, 4], [1565888, 33515448, 1612, 28653, 5]],
+      waiting: { buffers: 1524944, used: 33474504, evicted: 1612, held: 28653, clientsEvicted: 5 },
+    },
+  },
   snapshotCow: 13492224, snapshotUsed: 33332624, // K
   churn: { full: { used: 102286688, rss: 110080000 }, half: { used: 52737088, rss: 110080000, frag: 1.94 }, refilled: { used: 68716576, rss: 121352192 }, purged: { rss: 121352192 } }, // L
 };
