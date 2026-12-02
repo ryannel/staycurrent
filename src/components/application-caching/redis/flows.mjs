@@ -77,7 +77,7 @@ export const requestPath = makeScene({
   alt: pathAlts.miss,
   altFor: v => pathAlts[v] ?? pathAlts.miss,
   textAlternative: `Miss: ${pathAlts.miss} Hit: ${pathAlts.hit} Cache stalled: ${pathAlts.stall}`,
-  caption: 'The mug’s request takes one of three paths through the read path. The times are the collection’s round numbers: a 0.4 ms lookup, a 20 ms build and a 10 ms limit on waiting for the cache.',
+  caption: 'The mug’s request takes one of three paths through the read path. The times are round numbers: a 0.4 ms lookup, a 20 ms build and a 10 ms limit on waiting for the cache.',
 });
 
 // ---- A crowd at the mug's expiry --------------------------------------------------

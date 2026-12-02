@@ -2,7 +2,7 @@
 // can return (answers), a stalled cache with and without a cool-off (cooloff), and many
 // cards in one round trip (batch). Values are the article's: its limits, its round
 // numbers, and the request times measured in its lab run.
-import { axis, bar, chip, makeScene, path, pulse, svg, text, ease, phase } from '../bounce/ink.mjs';
+import { axis, bar, chip, chipWidth, makeScene, path, pulse, svg, text, ease, phase } from '../bounce/ink.mjs';
 
 // Cache calls are blue; red (--miss) is kept for no reply, a cut-off, a miss and the
 // fallback; the deadline is a limit, drawn in ink.
@@ -63,7 +63,7 @@ function drawBudget(t, variant, small) {
     });
     if (shown >= sum - 1e-6) {
       // A card arrives in teal; the stalled database's request gets the fallback instead.
-      s += chip(X1 - 8, y - 30, row.total, row.fallback ? STALE : GOOD, { size: 16, anchor: 'end' });
+      s += chip(Math.min(Math.max(u(sum) + 10, small ? X0 + 130 : 0), X1 - 8 - chipWidth(row.total, 16)), y - 30, row.total, row.fallback ? STALE : GOOD, { size: 16, anchor: 'start' });
       s += pulse(now, start + span, u(sum), y, row.fallback ? STALE : GOOD, 10);
     }
   });
@@ -125,11 +125,11 @@ export const answers = makeScene({
   draw: drawAnswers,
   alt: answersAlt,
   textAlternative: answersAlt,
-  caption: 'Six answers to one GET for the mug’s key. The overview’s sketch saw only two of them: a card, or None.',
+  caption: 'Six answers to one GET for the mug’s key. A bare cache-aside sketch sees only two of them: a card, or None.',
 });
 
 // ---- A stalled cache, with and without a cool-off ----------------------------------
-const MEASURED = [13.3, 12.5, 12.5, 12.7, 12.3, 1.7, 1.2, 1.9];   // lab run of 2 December (second repair), ms per request
+const MEASURED = [11.7, 12.5, 11.9, 11.8, 12.0, 1.2, 1.0, 1.0];   // lab run of 2 December, ms per request, as printed in the article
 const CO = 11;
 function drawCooloff(t, variant, small) {
   const now = t * CO;
@@ -167,7 +167,7 @@ function drawCooloff(t, variant, small) {
 }
 const coolAlts = {
   plain: 'Redis has stopped answering. Eight requests for the mug in a row each wait about 10 milliseconds for the cache, then read the database, taking 12 to 13 milliseconds each.',
-  cool: 'Redis has stopped answering. Measured in the lab: the first five requests each waited about 10 milliseconds and took 12.3 to 13.3 milliseconds. After five failures in a row the code skipped the cache for a second, so requests six to eight went straight to the database and took 1.2 to 1.9 milliseconds.',
+  cool: 'Redis has stopped answering. Measured in the lab: the first five requests each waited about 10 milliseconds and took 11.7 to 12.5 milliseconds. After five failures in a row the code skipped the cache for a second, so requests six to eight went straight to the database and took 1.0 to 1.2 milliseconds.',
 };
 export const cooloff = makeScene({
   title: 'Eight requests while Redis is stalled',
@@ -253,5 +253,5 @@ export const batch = makeScene({
   alt: batchAlts.each,
   altFor: v => batchAlts[v] ?? batchAlts.each,
   textAlternative: `One card at a time: ${batchAlts.each} One MGET: ${batchAlts.mget}`,
-  caption: 'North’s home page lists 24 products under £21, and three of their cards are missing. The lookups and fills, drawn on one clock with the collection’s round numbers.',
+  caption: 'North’s home page lists 24 products under £21, and three of their cards are missing. The lookups and fills, drawn on one clock.',
 });
