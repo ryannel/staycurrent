@@ -4,7 +4,9 @@
 import { makeScene } from '../bounce/ink.mjs';
 import { laneDraw } from './lanes.mjs';
 
-const OLD = '--miss', GOOD = '--cache', A = '--c0', B = '--c1', UPD = '--c2', C = '--c3';
+// Server A is blue, B plum and C ink; red (--miss) marks only a card that no longer
+// matches the database, or a refusal.
+const OLD = '--miss', GOOD = '--cache', A = '--c1', B = '--c3', UPD = '--c2', C = '--ink';
 const ms = v => (v ? `${v} ms` : '0');
 
 // ---- The late save, and its replay with a fill token -------------------------------
@@ -60,7 +62,7 @@ const late = {
       { kind: 'bar', lane: 'cache', from: 84.4, to: 200, colour: GOOD, label: '£22', open: true },
     ],
     outcome: ['A’s late £20 is refused; the cache keeps £22', 'Late £20 refused · cache keeps £22'],
-    alt: 'The same schedule with a fill token. Server A reserves the key with a placeholder, reads £20 and pauses. Server B finds the placeholder, so it reads £20 for its own caller and saves nothing. The price change commits £22 and the delete removes A’s placeholder. Server C reserves, reads £22 and saves it. At 150 ms A’s save is refused, and the cache keeps £22.',
+    alt: 'The same schedule with a fill token. Server A reserves the key with its token, reads £20 and pauses. Server B finds the token, so it reads £20 for its own caller and saves nothing. The price change commits £22 and the delete removes A’s token. Server C reserves, reads £22 and saves it. At 150 ms A’s save is refused, and the cache keeps £22.',
   },
   'late-delete': {
     items: [
@@ -77,7 +79,7 @@ const late = {
       { kind: 'bar', lane: 'cache', from: 150, to: 165, colour: OLD, label: '£20', dx: -46, phoneDx: -50 },
     ],
     outcome: ['No delete yet, nothing to refuse: £20 is served until the delete arrives', 'Old £20 until the late delete'],
-    alt: 'The fill token with a delete that arrives late. Server A reserves, reads £20 and pauses. The price change commits £22 at 60 ms, but its delete has not arrived. Servers B and C find A’s placeholder, read the database for their own callers and save nothing; C reads £22. At 150 ms A’s save is accepted, because nothing has revoked its placeholder, and the old £20 is served until the delete arrives at 165 ms and removes it.',
+    alt: 'The fill token with a delete that arrives late. Server A reserves, reads £20 and pauses. The price change commits £22 at 60 ms, but its delete has not arrived. Servers B and C find A’s token, read the database for their own callers and save nothing; C reads £22. At 150 ms A’s save is accepted, because nothing has revoked its token, and the old £20 is served until the delete arrives at 165 ms and removes it.',
   },
 };
 const lateSpec = v => ({ span: [0, 200], lanes: lateLanes, ticks: [0, 50, 100, 150, 200], tick: ms, ...late[v] });
@@ -90,7 +92,7 @@ export const lateSave = makeScene({
   draw: (t, v, small) => lateDraws.plain(t, small),
   alt: late.plain.alt,
   textAlternative: late.plain.alt,
-  caption: 'The mug’s card has just expired. Server A reads £20 before the price change and saves it after the delete, over Server C’s correct £22 card. Teal marks a card that matches the database; coral, one that does not.',
+  caption: 'The mug’s card has just expired. Server A reads £20 before the price change and saves it after the delete, over Server C’s correct £22 card. Teal marks a card that matches the database; red, one that does not.',
 });
 
 export const replay = makeScene({
@@ -102,7 +104,7 @@ export const replay = makeScene({
   alt: late.token.alt,
   altFor: v => (late[v] ?? late.token).alt,
   textAlternative: `Plain save: ${late.plain.alt} Fill token: ${late.token.alt} Delete arrives late: ${late['late-delete'].alt}`,
-  caption: 'The same schedule replayed. The placeholder makes the delete revoke A’s right to save, so its late £20 is refused. A token can only act on a delete that has arrived: a late delete leaves nothing to refuse.',
+  caption: 'The same schedule replayed. The fill token makes the delete revoke A’s right to save, so its late £20 is refused. A token can only act on a delete that has arrived: a late delete leaves nothing to refuse.',
 });
 
 // ---- Look-alikes that pass a fill-and-read-back test -------------------------------
@@ -129,14 +131,14 @@ const alikes = {
       { kind: 'chip', lane: 'a', at: 1.9, label: 'reads £20', phone: '', colour: A, anchor: 'start' },
       { kind: 'chip', lane: 'a', at: 3.7, label: 'GET: still mine', phone: 'checks', colour: A, anchor: 'start' },
       { kind: 'chip', lane: 'a', at: 8.6, label: 'SET XX £20', phone: 'SET XX', colour: A },
-      { kind: 'chip', lane: 'b', at: 6.6, label: 'reserves', phone: '', colour: B, anchor: 'start' },
-      { kind: 'chip', lane: 'b', at: 9.9, label: 'refused', colour: OLD, anchor: 'end' },
+      { kind: 'chip', lane: 'b', at: 6.6, label: 'reserves, reads £22', phone: 'reads £22', colour: B, anchor: 'start' },
+      { kind: 'chip', lane: 'b', at: 9.9, label: 'refused', colour: OLD, anchor: 'end', place: 'above' },
       { kind: 'bar', lane: 'cache', from: 0.2, to: 6.3, colour: A, ghost: true, label: 'filling A' },
-      { kind: 'bar', lane: 'cache', from: 6.6, to: 8.6, colour: B, ghost: true, label: 'filling B', phone: 'B' },
+      { kind: 'bar', lane: 'cache', from: 6.6, to: 8.6, colour: B, ghost: true, label: 'filling B', phone: 'B’s' },
       { kind: 'bar', lane: 'cache', from: 8.6, to: 10, colour: OLD, label: '£20', open: true },
     ],
     outcome: ['Checked, then written: the delete fell between them. £20 cached', 'Check, then write: £20 cached'],
-    alt: 'Server A reserves the key, reads £20, then checks with GET that its placeholder is still there. The price commits £22 and the delete removes the placeholder. Server B reserves the empty key and reads £22. Server A then writes £20 with SET XX, which only requires that some value exists, so it replaces B’s placeholder. B’s publish is refused, and £20 is cached.',
+    alt: 'Server A reserves the key, reads £20, then checks with GET that its token is still there. The price commits £22 and the delete removes the token. Server B reserves the empty key and reads £22. Server A then writes £20 with SET XX, which only requires that some value exists, so it replaces B’s token. B’s publish is refused, and £20 is cached.',
   },
   after: {
     lanes: base4,
@@ -148,8 +150,8 @@ const alikes = {
       { kind: 'bar', lane: 'cache', from: 5.4, to: 8.4, colour: A, ghost: true, label: 'filling A' },
       { kind: 'bar', lane: 'cache', from: 8.4, to: 10, colour: OLD, label: '£20', open: true },
     ],
-    outcome: ['A fresh claim for an old read: £20 cached', 'Late claim: £20 cached'],
-    alt: 'Server A misses and reads £20 first. The price commits £22 and the delete finds nothing to remove. Only then does A reserve the key, which succeeds because it is empty, and its publish matches its own new placeholder, so £20 is cached.',
+    outcome: ['A fresh token for an old read: £20 cached', 'Late token: £20 cached'],
+    alt: 'Server A misses and reads £20 first. The price commits £22 and the delete finds nothing to remove. Only then does A reserve the key, which succeeds because it is empty, and its publish matches its own new token, so £20 is cached.',
   },
   watch: {
     lanes: base4,
@@ -190,7 +192,7 @@ export const lookalikes = makeScene({
   caption: 'Four guards that pass a test which fills the card and reads it back, because in that test nothing happens between the read and the save. Each lets £20 back in once a delete lands there.',
 });
 
-// ---- How long a placeholder lives ---------------------------------------------------
+// ---- How long a fill token lives -----------------------------------------------------
 // Milliseconds after Server A reserves. The token lives 200 ms; a fill's database read is
 // cut off at 50 ms; requests arrive every 4 ms (250 a second).
 const life = {
@@ -205,10 +207,11 @@ const life = {
       { kind: 'chip', lane: 'a', at: 2, label: 'reserves, reads', phone: 'reserves', colour: A, anchor: 'start' },
       { kind: 'chip', lane: 'a', at: 120, label: 'paused', colour: '--muted' },
       { kind: 'chip', lane: 'a', at: 250, label: 'refused', colour: OLD },
-      { kind: 'chip', lane: 'b', at: 205, label: 'reserves, saves', phone: 'saves', colour: B, anchor: 'end', dx: -3 },
+      { kind: 'bar', lane: 'b', from: 200, to: 226, colour: B, opacity: 0.3 },
+      { kind: 'chip', lane: 'b', at: 200, label: 'reserves, saves', phone: 'saves', colour: B, anchor: 'start', dx: 3 },
     ],
     outcome: ['Two database reads for one card: A’s work is thrown away', 'Two reads, one card'],
-    alt: 'Server A reserves the mug’s key for 200 milliseconds and reads the database, then pauses for 250 milliseconds. The placeholder expires at 200 milliseconds. Server B then reserves, reads the database again and saves the card. At 250 milliseconds A’s save is refused. The cache holds a correct card, but the database did the work twice.',
+    alt: 'Server A reserves the mug’s key for 200 milliseconds and reads the database, then pauses for 250 milliseconds. The token expires at 200 milliseconds. Server B then reserves, reads the database again and saves the card. At 250 milliseconds A’s save is refused. The cache holds a correct card, but the database did the work twice.',
   },
   crash: {
     lanes: [{ id: 'db', name: 'Database' }, { id: 'cache', name: 'Cache' }, { id: 'a', name: 'Server A' }, { id: 'others', name: 'Other requests' }],
@@ -223,7 +226,7 @@ const life = {
       { kind: 'chip', lane: 'others', at: 202, label: 'reserves, saves', phone: 'saves', colour: B, anchor: 'start' },
     ],
     outcome: ['A crashed holder: 200 ms of misses, about 50 database reads', 'Crashed holder: about 50 reads'],
-    alt: 'Server A reserves the mug’s key and crashes. Its placeholder stays for 200 milliseconds, and every request in that time, about 50 at 250 a second, misses, reads the database and cannot save. When the placeholder expires, the next request reserves and saves the card.',
+    alt: 'Server A reserves the mug’s key and crashes. Its token stays for 200 milliseconds, and every request in that time, about 50 at 250 a second, misses, reads the database and cannot save. When the token expires, the next request reserves and saves the card.',
   },
   release: {
     lanes: [{ id: 'db', name: 'Database' }, { id: 'cache', name: 'Cache' }, { id: 'a', name: 'Server A' }, { id: 'b', name: 'Server B' }],
@@ -240,13 +243,13 @@ const life = {
       { kind: 'chip', lane: 'b', at: 56, label: 'reserves at once, saves', phone: 'saves', colour: B, anchor: 'start' },
     ],
     span: [0, 160], ticks: [0, 50, 100, 150],
-    outcome: ['A failed fill gives its claim back: the next request fills at once', 'Released: filled at once'],
-    alt: 'Server A reserves the mug’s key and reads the database, but the read fails at its 50 millisecond limit. A deletes its own placeholder straight away. Server B, the next request, finds the key empty, reserves, reads the database and saves the card at about 76 milliseconds, instead of waiting out A’s 200 millisecond placeholder.',
+    outcome: ['A failed fill gives its token back: the next request fills at once', 'Released: filled at once'],
+    alt: 'Server A reserves the mug’s key and reads the database, but the read fails at its 50 millisecond limit. A deletes its own token straight away. Server B, the next request, finds the key empty, reserves, reads the database and saves the card at about 76 milliseconds, instead of waiting out A’s 200 millisecond token.',
   },
 };
 const lifeDraws = Object.fromEntries(Object.entries(life).map(([v, s]) => [v, laneDraw({ span: s.span ?? [0, 300], ticks: s.ticks ?? [0, 100, 200, 300], tick: ms, outcome: s.outcome, lanes: s.lanes, items: s.items })]));
 export const lifetime = makeScene({
-  title: 'How long a placeholder lives',
+  title: 'How long a fill token lives',
   duration: 10000,
   defaultVariant: 'slow',
   actions: [{ value: 'slow', label: 'A slow fill' }, { value: 'crash', label: 'A crashed server' }, { value: 'release', label: 'A failed fill' }],
@@ -254,7 +257,7 @@ export const lifetime = makeScene({
   alt: life.slow.alt,
   altFor: v => (life[v] ?? life.slow).alt,
   textAlternative: `A slow fill: ${life.slow.alt} A crashed server: ${life.crash.alt} A failed fill: ${life.release.alt}`,
-  caption: 'The placeholder’s lifetime never makes a wrong save possible; it decides how much work is wasted. Too short, and slow fills lose their claim. Too long, and a crashed server stops anyone saving the card. A fill that fails gives its claim back at once.',
+  caption: 'The token’s lifetime never makes a wrong save possible; it decides how much work is wasted. Too short, and slow fills lose their token. Too long, and a crashed server stops anyone saving the card. A fill that fails gives its token back at once.',
 });
 
 // ---- Comparing source revisions ------------------------------------------------------
@@ -308,8 +311,8 @@ const revs = {
       { kind: 'bar', lane: 'run', from: 6.3, to: 10, colour: '--muted', opacity: 0.5, label: 'run c21e' },
       { kind: 'bar', lane: 'marker', from: 2.9, to: 5.0, colour: UPD, label: '2', dx: 8 },
       { kind: 'chip', lane: 'a', at: 8.0, label: 'run changed: refused', phone: 'refused', colour: OLD },
-      { kind: 'chip', lane: 'b', at: 5.8, label: 'reads rev 2', phone: 'rev 2', colour: B, anchor: 'start' },
-      { kind: 'chip', lane: 'b', at: 9.3, label: 'saves £22', colour: B },
+      { kind: 'chip', lane: 'b', at: 5.8, label: 'notes c21e, reads rev 2', phone: 'c21e, rev 2', colour: B, anchor: 'start' },
+      { kind: 'chip', lane: 'b', at: 9.3, label: 'saves £22', colour: B, place: 'above' },
       { kind: 'bar', lane: 'cache', from: 9.3, to: 10, colour: GOOD, label: '£22', dx: -40, open: true },
     ],
     outcome: ['A began before the restart: refused. B began after it: saved', 'Before the restart: refused · after: saved'],
@@ -354,7 +357,7 @@ const pg = {
     { kind: 'bar', lane: 'rev', from: 8.2, to: 10, colour: GOOD, label: '3: higher', phone: '3', dx: 4 },
   ],
   outcome: ['In commit order, xmin went 740, then 739; the revision went 2, then 3', 'xmin 740 → 739 · revision 2 → 3'],
-  alt: 'Transaction T2 begins first and is given transaction ID 739. T1 is given 740, changes the mug to £22 and commits, so the mug row’s xmin becomes 740 and its revision 2. T2 then renames the mug, waiting for T1’s row lock, and commits: the row’s xmin becomes 739, lower than before, while its revision becomes 3.',
+  alt: 'Transaction T2 begins first, writes the spoon and is given transaction ID 739. T1 is then given 740 and changes the mug to £22. T2 tries to rename the mug and waits, because T1 holds the mug’s row lock. T1 commits, so the mug row’s xmin becomes 740 and its revision 2. T2’s rename then goes ahead and commits: the row’s xmin becomes 739, lower than before, while its revision becomes 3.',
 };
 const pgDraw = laneDraw({ span: [0, 10], ...pg });
 export const xmin = makeScene({

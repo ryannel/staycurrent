@@ -3,7 +3,8 @@
 // The 59.8 s and the 10 ms are from the article's lab run; the lanes are not to scale.
 import { laneScene, STALE, GOOD } from '../freshness/lanes.mjs';
 
-const DB = '--db', UPDATE = '--c2', READ = '--c0', MUTED = '--muted';
+// A request's own calls are blue; red (STALE) marks timeouts, refusals and the stale £20.
+const DB = '--db', UPDATE = '--c2', READ = '--c1', MUTED = '--muted', SLOT = '--c3';
 
 // ---- A stalled Redis, with the library's defaults and with north's limits ----------
 const stalled = { bar: 'redis', from: 0.06, to: 1, colour: STALE, opacity: 0.35, label: 'stalled' };
@@ -85,8 +86,53 @@ export const late = laneScene({
   },
   alts: {
     plain: 'A slow fill misses and reads £20. The price then commits at £22, and the delete finds nothing to remove. The fill saves its £20 card afterwards, and the next reader hits £20, which stays cached for another 30 seconds.',
-    token: 'A slow fill misses and reserves the key with a placeholder, its fill token, then reads £20. The price commits at £22 and the delete removes the placeholder. When the fill tries to save, its token is gone, so the save is refused. The next reader misses, reads £22 and saves it.',
+    token: 'A slow fill misses and reserves the key with its fill token, then reads £20. The price commits at £22 and the delete removes the token. When the fill tries to save, its token is gone, so the save is refused. The next reader misses, reads £22 and saves it.',
   },
-  textAlternative: 'Plain save: a slow fill misses and reads £20 just before the price commits at £22. The delete finds nothing to remove. The fill then saves £20, and the next reader hits the old price, cached for another 30 seconds. Fill token: the fill reserves the key with a placeholder before reading £20. The delete after the commit removes that record, so when the fill tries to save, its token is gone and Redis refuses the save. The next reader misses, reads £22 and saves it.',
+  textAlternative: 'Plain save: a slow fill misses and reads £20 just before the price commits at £22. The delete finds nothing to remove. The fill then saves £20, and the next reader hits the old price, cached for another 30 seconds. Fill token: the fill reserves the key with its fill token before reading £20. The delete after the commit removes that token, so when the fill tries to save, its token is gone and Redis refuses the save. The next reader misses, reads £22 and saves it.',
   caption: 'A fill reads the mug at £20 just before the price changes to £22, and saves after the delete. A fill token lives in the card’s own key, so the delete revokes it.',
+});
+
+// ---- A stuck database read and the fill slot -----------------------------------------
+// One server, one fill slot. The database stops answering just after request A's read
+// begins. Positions are fractions of an illustrative timeline, not to scale.
+const stopped = (to = 1, label = 'stopped') => ({ bar: 'db', from: 0.14, to, colour: STALE, opacity: 0.35, label });
+export const cutoff = laneScene({
+  title: 'A stuck database read and the fill slot',
+  lanes: [['a', 'Request A'], ['b', 'Request B'], ['c', 'Request C'], ['slot', 'Fill slot'], ['db', 'Database']],
+  defaultVariant: 'server',
+  actions: [{ value: 'server', label: 'Server’s limit only' }, { value: 'client', label: 'Client’s cut-off too' }],
+  height: { small: 100, large: 74 },
+  variants: {
+    server: {
+      items: [stopped(),
+        { event: 'a', at: 0.1, label: 'read', colour: READ }, { link: ['a', 'db'], at: 0.1, colour: READ },
+        { bar: 'slot', from: 0.1, to: 1, colour: SLOT, label: 'held by A' },
+        { mark: 'a', at: 0.42, label: 'statement_timeout cannot fire' },
+        { event: 'b', at: 0.3, label: 'refused', colour: STALE },
+        { event: 'c', at: 0.52, label: 'refused', colour: STALE },
+        { skip: 0.66, label: 'minutes pass' },
+        { event: 'a', at: 0.86, label: 'still waiting', colour: STALE },
+      ],
+      outcome: ['One stuck read holds the only slot for minutes; every other fill is refused', 'Stuck read holds the slot: all refused'],
+    },
+    client: {
+      items: [stopped(0.66),
+        { event: 'a', at: 0.1, label: 'read', colour: READ }, { link: ['a', 'db'], at: 0.1, colour: READ },
+        { bar: 'slot', from: 0.1, to: 0.36, colour: SLOT, label: 'A' },
+        { event: 'a', at: 0.4, label: 'cut off', colour: STALE },
+        { event: 'b', at: 0.42, label: 'read', colour: READ }, { link: ['b', 'db'], at: 0.42, colour: READ }, { bar: 'slot', from: 0.42, to: 0.66, colour: SLOT, label: 'B' },
+        { event: 'b', at: 0.7, label: 'cut off', colour: STALE },
+        { mark: 'db', at: 0.93, label: 'answers again', anchor: 'end' },
+        { event: 'c', at: 0.76, label: 'read', colour: READ }, { link: ['c', 'db'], at: 0.78, colour: READ }, { bar: 'slot', from: 0.78, to: 0.84, colour: SLOT, label: 'C' },
+        { event: 'c', at: 0.92, label: 'card', colour: GOOD },
+      ],
+      outcome: ['Each stuck read frees the slot at 50 ms; then cards flow again', 'Slot freed at 50 ms; then cards again'],
+    },
+  },
+  alts: {
+    server: 'The database stops answering just after request A’s read begins. PostgreSQL’s own statement timeout cannot fire on a stopped server, so A waits, holding the server’s only fill slot. Requests B and C find the slot taken and are refused. Minutes later, A is still waiting.',
+    client: 'The same stopped database, with the client’s own cut-off. At 50 milliseconds the client shuts A’s connection, A gets the fallback and gives the slot back. Request B takes the slot and is cut off in its turn. When the database answers again, request C takes the slot, reads and gets its card.',
+  },
+  textAlternative: 'Server’s limit only: the database stops just after request A’s read begins; PostgreSQL’s statement timeout cannot fire on a stopped server, so A holds the server’s only fill slot for minutes, and every other request is refused. Client’s cut-off too: the client shuts A’s connection at its 50 millisecond limit, so A gets the fallback and the slot is free again; B is cut off in its turn, and once the database answers again, C reads and gets its card.',
+  caption: 'PostgreSQL stops answering in the middle of a read. A limit that only the server enforces never fires, and the stuck read keeps the server’s only fill slot; a limit the client enforces frees it at 50 ms.',
 });

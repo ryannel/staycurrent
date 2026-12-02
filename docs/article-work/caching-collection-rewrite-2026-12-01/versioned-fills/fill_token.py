@@ -24,7 +24,7 @@ def plain_fill(cache, key, read_card):
 # <publish-simple>
 PUBLISH = """
 if redis.call('GET', KEYS[1]) ~= 'filling:' .. ARGV[1] then
-  return 0                                  -- not our placeholder any more
+  return 0                                  -- not our token any more
 end
 redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
 return 1
@@ -32,15 +32,15 @@ return 1
 # </publish-simple>
 
 # <run-scripts>
-FILLING_MS = 200        # how long a placeholder may wait for its fill
+FILLING_MS = 200        # how long a fill token may wait for its fill
 CARD_MS = 30_000        # the card's lifetime, as before
 
 # All three scripts compare the Redis server's run_id as well as the token, so a
-# placeholder copied to a promoted replica, or restored from a snapshot, never matches.
+# token copied to a promoted replica, or restored from a snapshot, never matches.
 RESERVE = """
 local run = string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
-local placeholder = 'filling:' .. ARGV[1] .. ':' .. run
-if redis.call('SET', KEYS[1], placeholder, 'NX', 'PX', ARGV[2]) then
+local token = 'filling:' .. ARGV[1] .. ':' .. run
+if redis.call('SET', KEYS[1], token, 'NX', 'PX', ARGV[2]) then
   return 1
 end
 return 0

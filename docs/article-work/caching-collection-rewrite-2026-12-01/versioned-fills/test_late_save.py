@@ -13,10 +13,11 @@ import redis
 
 from fill_token import Fill, plain_fill
 
+
+# <test>
 KEY = "card:north:mug"
 
 
-# <test>
 @pytest.fixture
 def redis_cache():          # not "cache": pytest already has a fixture by that name
     client = redis.Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
@@ -43,7 +44,7 @@ def test_late_save_is_refused(redis_cache):
     assert fill.reserve()                    # 1. A misses and reserves
     card = source.read_card()                # 2. A reads £20
     source.commit_price("£22")               # 3. the price change commits
-    assert redis_cache.delete(KEY) == 1      # 4. the delete removes A's placeholder
+    assert redis_cache.delete(KEY) == 1      # 4. the delete removes A's token
     assert fill.publish(card) is False       # 5. A's save is refused
     assert redis_cache.get(KEY) is None      # the cache holds nothing old
     assert card["price"] == "£20"            # A's own caller still has its card
@@ -84,18 +85,18 @@ def test_failed_fill_releases_its_claim(redis_cache):
 def test_release_never_removes_another_fill(redis_cache):
     a, b = Fill(redis_cache, KEY), Fill(redis_cache, KEY)
     assert a.reserve()
-    redis_cache.delete(KEY)                  # a price change removes A's claim
-    assert b.reserve()                       # B claims the empty key
+    redis_cache.delete(KEY)                  # a price change removes A's token
+    assert b.reserve()                       # B reserves the empty key
     assert a.release() is False              # A's late release leaves B's claim
     assert redis_cache.get(KEY).startswith("filling:" + b.token)
 
 
-def test_lost_claim(redis_cache):
+def test_lost_token(redis_cache):
     source = Source()
     a = Fill(redis_cache, KEY, lifetime_ms=50)
     assert a.reserve()
     old = source.read_card()
-    time.sleep(0.1)                          # A's placeholder lapses
+    time.sleep(0.1)                          # A's token lapses
     b = Fill(redis_cache, KEY)
     assert b.reserve()
     new = source.read_card()
@@ -119,7 +120,7 @@ def test_guarded_card_as_listed(redis_cache):
         guarded_card(redis_cache, KEY, failing_read)
     except TimeoutError:
         pass
-    assert redis_cache.get(KEY) is None                # the failed read gave its claim back
+    assert redis_cache.get(KEY) is None                # the failed read gave its token back
     first = guarded_card(redis_cache, KEY, source.read_card)          # a miss: fills
     source.commit_price("£22")                         # no delete: the cache keeps £20
     again = guarded_card(redis_cache, KEY, source.read_card)          # a hit

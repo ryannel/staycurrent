@@ -106,7 +106,8 @@ function drawSlowdown(t, variant, small) {
     s += text(cx, base + 26, String(n), { size: small ? 16 : 17, colour: '--muted' });
     if (p <= 0) return;
     const h = ms * p;
-    s += `<rect x="${(cx - bw / 2).toFixed(1)}" y="${y(h).toFixed(1)}" width="${bw.toFixed(1)}" height="${(base - y(h)).toFixed(1)}" rx="3" fill="var(${n > 4 ? '--miss' : '--db'})" opacity="${n > 4 ? 0.85 : 0.75}"/>`;
+    // Every bar is a build, so every bar is the database's colour: slow is not a miss.
+    s += `<rect x="${(cx - bw / 2).toFixed(1)}" y="${y(h).toFixed(1)}" width="${bw.toFixed(1)}" height="${(base - y(h)).toFixed(1)}" rx="3" fill="var(--db)"/>`;
     if (p >= 1) s += text(cx, y(ms) - 8, `${Math.round(ms)}`, { size: small ? 15 : 17, weight: 600 });
   });
   s += text((X0 + X1) / 2, base + 54, 'builds running at once', { size: small ? 16 : 16, colour: '--muted' });
@@ -174,7 +175,7 @@ function drawServers(t, variant, small) {
 }
 const serverAlts = {
   mug: 'A load balancer sends the mug’s five misses to twenty servers at random. Each lands on a different server, so each server sees one miss and reads the database: five reads.',
-  sale: 'During the sale, 51 misses are sent at random to twenty servers. They land on eighteen of them, two or three apiece. Each server shares its misses down to one read, so the database receives eighteen reads.',
+  sale: 'During the sale, 51 misses are sent at random to twenty servers. They land on eighteen of them, between one and five apiece. Each server shares its misses down to one read, so the database receives eighteen reads.',
 };
 export const servers = makeScene({
   title: 'Where the misses land',

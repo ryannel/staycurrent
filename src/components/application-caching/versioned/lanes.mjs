@@ -57,7 +57,7 @@ export function laneDraw(spec) {
         const y = laneY[it.lane];
         const end = x(Math.min(it.to ?? t1, head));
         if (it.ghost) {
-          // A placeholder: an outline, because it holds a claim, not a card.
+          // A fill token: an outline, because it holds a right to save, not a card.
           const w = Math.max(end - x(it.from), 2);
           under += `<rect x="${x(it.from).toFixed(1)}" y="${y - 7}" width="${w.toFixed(1)}" height="14" rx="7" fill="none" stroke="var(${it.colour})" stroke-width="1.6" stroke-dasharray="4 4"/>`;
         } else {
@@ -85,7 +85,7 @@ export function laneDraw(spec) {
         const dx = small ? (it.phoneDx ?? it.dx ?? 0) : (it.dx ?? 0);
         const label = small ? (it.phone ?? it.label) : it.label;
         if (!label) continue;
-        const cy = it.place === 'above' ? (small ? y + 26 : y - 24) : y;
+        const cy = it.place === 'above' ? (small ? y + 30 : y - 29) : y;
         over += chip(inside(x(it.at) + dx, label, it.anchor ?? 'middle'), cy, label, it.colour, { size: cs, anchor: 'start' });
         over += pulse(now, clock(it.at), x(it.at), y, it.colour, 8);
       }
@@ -97,7 +97,8 @@ export function laneDraw(spec) {
       under += path(`M${X0} ${y}H${X1}`, { colour: '--muted', width: 1.2 });
       for (const v of spec.ticks) {
         under += path(`M${x(v)} ${y}V${y + 6}`, { colour: '--muted', width: 1.2 });
-        under += text(x(v), y + 26, spec.tick ? spec.tick(v) : String(v), { size: small ? 16 : 15, colour: '--muted' });
+        // The last label is kept inside the drawing rather than centred past its edge.
+        under += text(Math.min(x(v), W - 28), y + 26, spec.tick ? spec.tick(v) : String(v), { size: small ? 16 : 15, colour: '--muted' });
       }
       y += 44;
     } else {

@@ -4,10 +4,11 @@
 // outcome on screen. Clocks illustrate order and proportion, not measured durations.
 //
 // Items (times in the scene's unit, 0…span):
-//   { bar: lane, from, to, colour, label?, opacity?, dash?, h? }   something held over time
+//   { bar: lane, from, to, colour, label?, labelAt?, opacity?, dash?, h? }   something held over time
 //   { event: lane, at, label, colour, dash? }   a chip on the lane (a read, a save, a refusal)
 //   { link: [fromLane, toLane], at, to?, colour?, dash? }   a connector, curved when `to` is later
 //   { mark: lane, at, label, colour?, anchor?, below? }   small text beside the lane
+// Any item with a label may also carry `phone`, a shorter label for the phone layout.
 //   { ticks: lane, from, to, every, colour? }   short strokes: a waiter looking again
 //   { dot: lane, at, colour, r? }   a flat disc: one request
 //   { vline: at, label?, colour?, dash? }   a line across every lane (an expiry, a lease lapsing)
@@ -59,7 +60,8 @@ export function laneScene({ title, lanes, span, axis, unit = 'ms', variants, def
       } else if (it.bar) {
         if (!shown(it.from)) continue;
         lines += bar(u(it.from), cut(it.to), y[it.bar], it.colour, it.h ?? 10, it.opacity ?? 1);
-        if (it.label) chips += chip(u(it.from), labelY(it.bar), it.label, it.labelColour ?? it.colour, { size: cs, anchor: 'start', dash: it.dash ?? '' });
+        const lab = small ? (it.phone ?? it.label) : it.label;
+        if (lab) chips += chip(u(it.labelAt ?? it.from), labelY(it.bar), lab, it.labelColour ?? it.colour, { size: cs, anchor: 'start', dash: it.dash ?? '' });
       } else if (it.ticks) {
         for (let f = it.from; f <= it.to + 1e-9 && shown(f); f += it.every) lines += path(`M${r1(u(f))} ${y[it.ticks] - 7}V${y[it.ticks] + 7}`, { colour: it.colour ?? '--muted', width: 1.4 });
       } else if (it.dot) {
@@ -76,13 +78,14 @@ export function laneScene({ title, lanes, span, axis, unit = 'ms', variants, def
       } else if (it.event) {
         if (!shown(it.at)) continue;
         // Keep a chip inside the drawing when its moment is near either edge.
-        const w = chipWidth(it.label, cs), cx = Math.min(W - 6 - w / 2, Math.max(6 + w / 2, u(it.at)));
-        chips += chip(cx, y[it.event], it.label, it.colour, { size: cs, dash: it.dash ?? '' });
+        const lab = small ? (it.phone ?? it.label) : it.label;
+        const w = chipWidth(lab, cs), cx = Math.min(W - 6 - w / 2, Math.max(6 + w / 2, u(it.at)));
+        chips += chip(cx, y[it.event], lab, it.colour, { size: cs, dash: it.dash ?? '' });
         lines += pulse(now, clock(it.at), u(it.at), y[it.event], it.colour, 14);
       } else if (it.mark) {
         if (!shown(it.at)) continue;
         const below = it.below ?? small;
-        chips += text(u(it.at), below ? y[it.mark] + 30 : y[it.mark] - 18, it.label, { size: small ? 16 : 15, colour: it.colour ?? '--muted', anchor: it.anchor ?? 'middle' });
+        chips += text(u(small ? (it.phoneAt ?? it.at) : it.at), below ? y[it.mark] + 30 : y[it.mark] - 18, small ? (it.phone ?? it.label) : it.label, { size: small ? 16 : 15, colour: it.colour ?? '--muted', anchor: (small ? it.phoneAnchor : undefined) ?? it.anchor ?? 'middle' });
       }
     }
     if (now >= clock(span) + 0.2) chips += text(W / 2, H - (small ? 22 : 18), v.outcome[small ? 1 : 0], { size: small ? 19 : 20, weight: 600 });

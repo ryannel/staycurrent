@@ -7,7 +7,7 @@ the article shows is cut from this file, so the two cannot differ.
     redis==8.2.0, psycopg[binary]==3.3.9, psycopg-pool==3.3.3, Python 3.11 or later
 
 The fill token is the collection's one design, from Versioned cache fills: the card's own
-key holds "filling:<token>:<run_id>" for at most 200 ms while one request fills it.
+key holds "filling:<random>:<run_id>" for at most 200 ms while one request fills it.
 """
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ SLOT_WAIT = 0.040         # how long one may wait: the build ahead and most of t
 DB_LIMIT = 0.050          # one fill's database read, cut off at this limit
 MIN_READ = 0.005          # a fill with less time than this left is not started
 POLL = 0.005              # how often a waiting request looks again
-TOKEN_LIFETIME = 0.200    # a placeholder vanishes if its holder dies: twice the deadline
+TOKEN_LIFETIME = 0.200    # a fill token vanishes if its holder dies: twice the deadline
 COOL_OFF = 1.0            # skip the cache this long after ERRORS_IN_A_ROW failures
 ERRORS_IN_A_ROW = 5
 
@@ -114,25 +114,26 @@ def make_redis(host: str, port: int) -> redis.Redis:
         socket_connect_timeout=CACHE_CONNECT,
         socket_timeout=CACHE_REPLY,           # wait this long for each reply
         retry=Retry(NoBackoff(), 0),          # no retries: the deadline has no room
-        protocol=2,                           # send nothing extra on connect
+        protocol=2,                           # no HELLO when a connection opens
+        driver_info=None,                     # and no CLIENT SETINFO either
         socket_keepalive=True,
     )
     return redis.Redis(connection_pool=pool)
 
 
 # ---- The fill token (from Versioned cache fills) ----------------------------------
-# One key, two jobs. A miss reserves the card's own key with a placeholder,
-# "filling:<token>:<run_id>", for at most 200 ms, before reading the database. Other
-# requests that find it wait for that fill (the lease of Handling cache misses). The
-# update's delete removes it along with any card, so a fill that read the old price
-# finds its placeholder gone and its save is refused. A holder whose fill fails or is
-# refused releases the placeholder at once. The run_id names the Redis process: after
-# a restart or a failover it differs, so a placeholder Redis cannot vouch for is
-# refused too. Unknown means refuse. These are Versioned cache fills' scripts, unchanged.
+# One key, two jobs. Before reading the database, a miss writes its fill token,
+# "filling:<random>:<run_id>", into the card's own key for at most 200 ms. Other
+# requests that find the token wait for that fill, as in Handling cache misses. The
+# update's delete removes the token along with any card, so a fill that read the old
+# price finds its token gone and its save is refused. A holder whose fill fails or is
+# refused releases its token at once. The run_id names the Redis process: after a
+# restart or a failover it differs, so a token Redis cannot vouch for is refused too.
+# Unknown means refuse. These are Versioned cache fills' scripts, unchanged.
 RESERVE = """
 local run = string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
-local placeholder = 'filling:' .. ARGV[1] .. ':' .. run
-if redis.call('SET', KEYS[1], placeholder, 'NX', 'PX', ARGV[2]) then
+local token = 'filling:' .. ARGV[1] .. ':' .. run
+if redis.call('SET', KEYS[1], token, 'NX', 'PX', ARGV[2]) then
   return 1
 end
 return 0
@@ -398,7 +399,7 @@ class CardCache:
         return answer
 
     def release(self, tokens: dict[str, str], deadline: Deadline):
-        """Give claims back at once, so the next request need not wait them out."""
+        """Give tokens back at once, so the next request need not wait them out."""
         if not tokens:
             return
         if deadline.left() < CACHE_CALL_MAX:
@@ -499,35 +500,42 @@ class CardCache:
     def call(self, what: str, command, *args, **kwargs):
         with self.lock:
             if time.monotonic() < self.skip_until or self.probing:
-                self.counts["cache skipped"] += 1
+                self.counts["cache skipped"] += 1   # cooling off, or one call is trying
                 return FAILED
             if self.errors_in_a_row >= ERRORS_IN_A_ROW:
-                self.probing = True             # after the cool-off, one call tries
+                self.probing = True             # the cool-off is over: this call tries
         try:
             result = command(*args, **kwargs)
         except redis.OutOfMemoryError:
-            self.count(f"{what} refused: out of memory")    # Redis is up, but full
-            return self.answered(True)
+            self.count(f"{what} refused: out of memory")
+            self.redis_replied()                # Redis is up, but full
+            return FAILED
         except redis.TimeoutError:
-            return self.failed("timeout")
+            return self.redis_failed("timeout")
         except redis.ConnectionError as error:
             if str(error) == "No connection available.":    # redis-py's pool wait
                 self.count("cache pool busy")   # a burst on this server, not Redis
-                return self.answered(False)
-            return self.failed("connection")
+                self.redis_not_reached()
+                return FAILED
+            return self.redis_failed("connection")
         except redis.RedisError:
-            return self.failed("error")
-        self.answered(True)
+            return self.redis_failed("error")
+        self.redis_replied()
         return result
 
-    def answered(self, redis_answered: bool):
+    def redis_replied(self):
+        """Redis answered, even if with an error: any run of failures is over."""
         with self.lock:
             self.probing = False
-            if redis_answered:
-                self.errors_in_a_row = 0
-        return FAILED
+            self.errors_in_a_row = 0
 
-    def failed(self, how: str):
+    def redis_not_reached(self):
+        """A local problem, such as no free pooled connection: not held against Redis."""
+        with self.lock:
+            self.probing = False
+
+    def redis_failed(self, how: str):
+        """Redis gave no answer in time: count it, and after ERRORS_IN_A_ROW, cool off."""
         with self.lock:
             self.counts[f"cache {how}"] += 1
             self.errors_in_a_row += 1
