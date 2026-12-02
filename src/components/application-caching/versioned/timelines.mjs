@@ -367,5 +367,5 @@ export const xmin = makeScene({
   draw: (t, v, small) => pgDraw(t, small),
   alt: pg.alt,
   textAlternative: pg.alt,
-  caption: 'Two edits to the mug on PostgreSQL 16. The row’s xmin went down between the first commit and the second, while a revision column bumped by each update went up. Observed on a disposable database.',
+  caption: 'Two edits to the mug on PostgreSQL 16. The row’s xmin went down between the first commit and the second, while a revision column bumped by each update went up.',
 });
