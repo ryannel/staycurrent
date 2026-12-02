@@ -158,11 +158,11 @@ const xfetch = region('xfetch');
 
 <Code code={xfetch} lang="python" theme="css-variables" />
 
-<p>The head start is the last build time, multiplied by <code>BETA</code> and by <code>-ln(random)</code>. That last factor is below 1 almost two times in three, above 3 one time in twenty, and above 6 about one time in four hundred. So most readers look ahead by less than one build time, and a rare one looks a few builds ahead. The busier the card, the more readers roll the dice, and the earlier one of them wins. The entry carries the last build time and its expiry, and the winner refreshes in the background exactly as the soft limit’s reader does, with the same marker and guarded save.</p>
+<p>The head start is the last build time, multiplied by <code>BETA</code> and by <code>-ln(random)</code>. That last factor is usually small, so most readers look ahead by less than one build time, and a rare one looks a few builds ahead. The busier the card, the more readers roll the dice, and the earlier one of them wins. The winner refreshes in the background exactly as the soft limit’s reader does, with the same marker and guarded save.</p>
 
 <MissesFigure kind="early" number={10} />
 
-<p>In a model of 20,000 cards, with the mug’s 20 ms build, XFetch at 250 a second started about two refreshes per card, against five misses without it. At the sale’s 2,500 a second, about 2.7 refreshes ran per card and nobody missed, where 51 readers would otherwise have missed. The paper shows this rule is close to the best of those that do not need to know the request rate: duplicates stay at a small constant however busy the key. The marker catches most duplicates and the guarded save makes the rest harmless.</p>
+<p>In a model of 20,000 cards with the mug’s 20 ms build, XFetch at the sale’s 2,500 a second started under three refreshes per card and nobody missed, where 51 readers would otherwise have missed. The paper shows this rule is close to the best of those that do not need to know the request rate: duplicate refreshes stay few however busy the key. The marker catches most of them and the guarded save makes the rest harmless.</p>
 
 <p>North uses the soft limit for its product cards, because it is simpler and needs no extra fields. XFetch suits cards that are costly to build, because it refreshes less often for the same protection. Memcached’s meta protocol has a deterministic version: a lookup can ask to be the one client that refreshes an item with less than a given time left.</p>
 
@@ -184,13 +184,13 @@ const xfetch = region('xfetch');
 
 <p>The database needs a limit of its own, one that counts card builds whatever their keys. North asks for about 2,450 cards a second at its peak. With a warm cache about 91% hit, so the database builds about 210 a second. It can build about 1,200 a second at full stretch, and beyond that builds share the processors and all of them slow down. So north sets its limit just below: at most 1,000 builds a second, leaving room for checkout and everything else.</p>
 
-<p>Limit how many builds run at once, not how many start each second. Little’s law connects them: the number in progress equals the rate times how long each takes, so a thousand a second at 20 ms each is 20 builds at once. The difference shows when the database slows down. A limit on starts per second keeps sending a thousand a second into a database that can no longer finish them. A limit on builds at once lets fewer start as each takes longer, because a new one starts only when an old one finishes. Netflix’s concurrency-limits library makes the same argument.</p>
+<p>Limit how many builds run at once, not how many start each second. Little’s law connects them: the number in progress equals the rate times how long each takes, so a thousand a second at 20 ms each is 20 builds at once. The difference shows when the database slows down. A limit on starts keeps sending a thousand a second into a database that can no longer finish them. A limit on builds at once lets fewer start as each takes longer, because a new one starts only when an old one finishes.</p>
 
-<p>Figure 12 plays the hardest case in a model, the first 120 ms after the cache empties. Every request misses a different card, about two and a half a millisecond, and the database can build only about 1.2 a millisecond. With no limit, every miss starts a build. Past 24 at once every build slows, and builds that pass their 50 ms limit are cut off having saved nothing. After 120 ms, 123 builds are crawling along, 19 have been saved and 154 cut off.</p>
+<p>Figure 12 plays the hardest case in a model, the first 120 ms after the cache empties. Every request misses a different card, and twice as many arrive as the database can build. With no limit, every miss starts a build. Past 24 at once every build slows, and builds that pass their 50 ms limit are cut off having saved nothing. After 120 ms only 19 cards have been saved and 154 builds cut off.</p>
 
 <MissesFigure kind="admission" number={12} />
 
-<p>With a limit of 20, the database never slows. Every admitted build finishes in 20 ms and is saved: 102 in the same 120 ms, none cut off. The limit turns away 174 misses, more than it admits, and that is not a flaw. Twice as many misses arrive as the database can build, so the excess exists either way. The limit decides only what it costs: a quick reduced card for some callers, rather than every build dragged past its limit and nobody served.</p>
+<p>With a limit of 20, the database never slows. Every admitted build finishes in 20 ms and is saved: 102 in the same 120 ms, none cut off. The limit turns away more misses than it admits, and that is not a flaw. The excess exists either way. The limit decides only what it costs: a quick reduced card for some callers, rather than every build dragged past its limit and nobody served.</p>
 
 <p>Enforce the limit in the application, in front of the database read, and not in Redis, because one of the cases it guards against is Redis being unreachable. Twenty builds across twenty servers is one per server, with a short queue behind it.</p>
 
@@ -198,11 +198,11 @@ const xfetch = region('xfetch');
 
 <p>A build the limit turns away raises <code>Refused</code>, a kind of <code>Unavailable</code> that the page handles like any other failure, and the token holder gives its token back as it does after a failed read.</p>
 
-<p>Splitting one limit across servers has a cost, because an idle place on one server cannot take a burst on another, and how long a queued miss may wait sets how much. In a model of north’s ordinary load, a queue that waited 10 ms turned away about one miss in nine, because the build ahead takes 20 ms. A 40 ms wait turned away about one in three hundred. A single limit of 20 pooled across the shop turned away none, and a connection pooler in front of the database, with 20 connections for card builds, is one such limit. North waits 40 ms.</p>
+<p>Splitting one limit across servers has a cost: an idle place on one server cannot take a burst on another, so a short queue absorbs the unevenness. North queues two requests for up to 40 ms. In a model of its ordinary load, a queue that waited only 10 ms turned away about one miss in nine, because the build ahead takes 20 ms, and a 40 ms wait turned away almost none. A connection pooler in front of the database, with 20 connections for card builds, gives the same protection as one pooled limit.</p>
 
-<p>The split also grows with the fleet. Scale north to forty servers and the same setting lets 40 builds run at once, more than the database can carry. Eight worker processes per host, each with a limit of one, let 160 run across twenty hosts. Set the per-process limit from the total you want, recompute it when the fleet changes, or let each process find its own from the database’s response times.</p>
+<p>The split also has to follow the fleet. Forty servers with the same setting would let 40 builds run at once, more than the database can carry, and eight worker processes per host would let 160. Set the per-process limit from the total you want, and recompute it when the fleet changes.</p>
 
-<p>A crawler needs two more defences. Many of its requests are for names that do not exist, and a product that does not exist never gets a card, so every request for it is a fill. So refuse names that cannot be valid before any fill, by checking the shape of the product name and the locale, currency and audience against short lists, and cache the absence of names that look valid. Then give unauthenticated and known bot traffic a smaller limit of its own, so a crawler’s long tail cannot take the places the mug’s page needs. Google’s SRE book calls this shedding the least important work first.</p>
+<p>A crawler needs two more defences. Many of its requests are for names that do not exist, and a product that does not exist never gets a card, so every request for it is a fill. Refuse names that cannot be valid before any fill, and cache the absence of names that look valid. Then give unauthenticated and bot traffic a smaller limit of its own, so a crawler’s long tail cannot take the places the mug’s page needs. Google’s SRE book calls this shedding the least important work first.</p>
 
 <h3 id="refused-fills">What a refused caller receives</h3>
 
@@ -210,35 +210,35 @@ const xfetch = region('xfetch');
 
 <ul>
 <li><strong>An old copy the budget allows.</strong> If the cache still holds the card within its 30 seconds, as it does with a soft limit, serve that.</li>
-<li><strong>A reduced card.</strong> Most of the 20 ms build goes on things other than the mug’s name and price, such as the delivery date. A card made from the name and price alone needs one read by primary key, about a hundredth of a full build’s work in a test against PostgreSQL. It shows the right price and leaves the delivery date to the basket. Even reads that cheap add up when thousands arrive, so they get a limit of their own, a few at once on each server. When that is full too, the caller gets the next answer.</li>
+<li><strong>A reduced card.</strong> Most of the 20 ms build goes on things other than the mug’s name and price, such as the delivery date. A card made from the name and price alone needs one read by primary key, about a hundredth of a full build’s work in a test against PostgreSQL. It shows the right price and leaves the delivery date to the basket. Even reads that cheap add up, so they get a small limit of their own. When that is full too, the caller gets the next answer.</li>
 <li><strong>A quick, honest error</strong>, for callers that can do something with one, such as another service. An HTTP 503 with a <code>Retry-After</code> header tells it to come back later rather than straight away.</li>
 </ul>
 
-<p>What a refused caller must not get is a long wait in a queue, which only moves the waiting somewhere else; by the time the database reaches them, the people who sent the requests have gone. North’s queue holds two requests for at most 40 ms. Nor should a refused caller simply try again at once, which turns one refusal into several requests. A rising count of refused fills is the clearest early sign that the database is near its limit, so count them.</p>
+<p>What a refused caller must not get is a long wait in a queue, which only moves the waiting somewhere else: by the time the database reaches them, the people who sent the requests have gone. Nor should it try again at once, which turns one refusal into several requests. A rising count of refused fills is the clearest early sign that the database is near its limit, so count them.</p>
 
 <h3 id="cache-unreachable">When the cache cannot be reached</h3>
 
-<p>The same limit protects the database when the cache is down. Without the cache every request needs a build, about 2,450 a second for north, more than ten times the warm cache’s load and twice what the database can carry, and there is no token to share fills. In a model of the shop, that load slowed every build until its read was cut off, and from then on no request got its card in time.</p>
+<p>The same limit protects the database when the cache is down. Without the cache every request needs a build, about 2,450 a second for north, twice what the database can carry, and there is no token to share fills. In a model of the shop, that load slowed every build until its read was cut off, and from then on no request got its card in time.</p>
 
 <MissesFigure kind="outage" number={13} />
 
-<p>With the limit, the model’s database runs its thousand builds a second and stays quick. About two requests in five got full cards and the rest got reduced ones straight away. That is worse service than usual, and visibly so, but every page answered quickly and the database stayed healthy for when the cache came back.</p>
+<p>With the limit, the model’s database runs its thousand builds a second and stays quick. Some requests got full cards and the rest got reduced ones straight away. That is worse service than usual, and visibly so, but every page answered quickly and the database stayed healthy for when the cache came back.</p>
 
 <h2 id="empty-cache">Refilling an empty cache gradually</h2>
 
 <p>The hardest miss of all is the cache that restarts empty. Every key misses at once, sharing helps only within each key, and the database sees the whole shop’s traffic when it is least ready. A model of the shop replays a restart: north’s 2,450 card requests a second spread over 10,000 products, a few of them getting most of the traffic. Three designs:</p>
 
 <ul>
-<li><strong>Every miss reads.</strong> The database is swamped within a fraction of a second and builds start failing. About three requests in four got nothing in time.</li>
-<li><strong>One fill per key, through the token.</strong> Better, but not enough. It removes duplicate reads of popular cards, but the database still gets a build for every different card wanted at once. The hit ratio stalled at about 31%, and two requests in three got nothing in time.</li>
-<li><strong>The token and the fill limit.</strong> The database never has more than 20 builds in flight, so every build finishes and is saved. At first three requests in four got full cards and the rest got reduced ones; within two seconds reduced cards were rare, and the hit ratio was back near its usual level after about ten.</li>
+<li><strong>Every miss reads.</strong> The database is swamped within a fraction of a second and builds start failing. Most requests got nothing in time.</li>
+<li><strong>One fill per key, through the token.</strong> Better, but not enough. It removes duplicate reads of popular cards, but the database still gets a build for every different card wanted at once. The hit ratio stalled well short of normal, and most requests still got nothing in time.</li>
+<li><strong>The token and the fill limit.</strong> The database never has more than 20 builds in flight, so every build finishes and is saved. Most requests got full cards from the start and the rest got reduced ones; reduced cards were rare within two seconds, and the hit ratio was back near its usual level after about ten.</li>
 </ul>
 
 <MissesFigure kind="restart" number={14} />
 
-<p>Why does a limit make recovery quicker when it lets less work through? Because the work it lets through finishes. The model also shows how close to the edge the token alone is: give the database a quarter more capacity, or allow reads 75 ms instead of 50, and the token alone recovered within a few seconds. You rarely know which side of that edge your own system is on, and the limit makes the answer not matter. It also refills in the right order, because the cards that come back first are the ones asked for most. In the model, the top 1,000 products drew about three lookups in four, so the cache was useful again long before it was full.</p>
+<p>Why does a limit make recovery quicker when it lets less work through? Because the work it lets through finishes. The token alone is close to the edge: in the model, a quarter more database capacity was enough for it to recover. You rarely know which side of that edge your own system is on, and the limit makes the answer not matter. It also refills in the right order, because the cards that come back first are the ones asked for most, so the cache is useful again long before it is full.</p>
 
-<p>Three things help further. Warm the most requested cards from recent logs before the cache takes traffic, at a pace inside the fill limit and with jittered lifetimes, or the whole warmed set expires together 30 seconds later. When replacing a cache, send the new one a tenth of the traffic first and more as its hit ratio climbs. And Facebook, when a whole cluster of memcache servers starts cold, has its clients fetch missing values from a warm cluster’s cache, which brings it to full capacity in hours rather than days; deletes in the cold cluster carry a two-second hold-off so a stale warm copy is not re-added. <a href={hrefFor('operating-caches')}>Operating a cache</a> covers scheduling these, and practising them by running with the cache switched off.</p>
+<p>Three things help further. Warm the most requested cards from recent logs before the cache takes traffic, at a pace inside the fill limit and with jittered lifetimes, or the whole warmed set expires together 30 seconds later. When replacing a cache, send the new one a tenth of the traffic first and more as its hit ratio climbs. And Facebook, when a whole cluster of memcache servers starts cold, has its clients fetch missing values from a warm cluster, which brings it to full capacity in hours rather than days. <a href={hrefFor('operating-caches')}>Operating a cache</a> covers practising all this by running with the cache switched off.</p>
 
 <h2 id="choosing">Putting it together for north</h2>
 
@@ -255,11 +255,11 @@ const xfetch = region('xfetch');
 <tr><th scope="row">Many different cards at once</th><td>At most 20 builds in flight across the shop: one per server, two queued for up to 40 ms; refused callers get an old copy, a reduced card or a quick error</td></tr>
 <tr><th scope="row">A crawler</th><td>Invalid names refused before any fill, absence cached, a smaller limit for bot traffic</td></tr>
 <tr><th scope="row">The cache restarts empty</th><td>The same limit, so popular cards refill first; warm them with jittered lifetimes</td></tr>
-<tr><th scope="row">The cache cannot be reached</th><td>The same limit, with reduced cards for everyone else</td></tr>
+<tr><th scope="row">The cache cannot be reached</th><td>The same limit; callers it refuses get reduced cards</td></tr>
 </tbody>
 </table></div>
 
-<p>None of these is much code. What makes them work is deciding three numbers first: how long a page may wait for its card, how old a card may be, and how many builds the database can carry at once. With those settled, every miss, whether one card or ten thousand, has an answer that keeps both the person and the database waiting no longer than they can afford. <a href={hrefFor('redis')}>Caching with Redis</a> assembles the token, deadlines, limit and jitter into one read path; the soft-limit refresh and coalescing stay here.</p>
+<p>None of these is much code. What makes them work is deciding three numbers first: how long a page may wait for its card, how old a card may be, and how many builds the database can carry at once. With those settled, every miss, whether one card or ten thousand, has an answer that keeps both the person and the database waiting no longer than they can afford.</p>
 
 <section class="essay-sources" aria-labelledby="sources">
 <h2 id="sources">Sources and further reading</h2>
