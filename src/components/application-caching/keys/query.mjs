@@ -28,44 +28,48 @@ const IDS = ['--c1', '--c2', '--c3', '--c0', '--muted', '--db'];
 function draw(t, variant, small) {
   const keys = keysFor[variant] ?? keysFor.raw;
   const now = t * D;
-  const W = small ? 440 : 760, size = small ? 13 : 14;
-  const AX = small ? 16 : 20;
-  const rowY = i => (small ? 50 : 54) + i * (small ? 38 : 48);
-  // The distinct keys, in order of first appearance.
+  const W = small ? 440 : 760, size = small ? 17 : 14;
+  const AX = 16 + (small ? 0 : 4);
+  const rowY = i => (small ? 54 : 54) + i * (small ? 42 : 48);
+  // The distinct keys, in order of first appearance, numbered so that on a phone each
+  // address names its key by number as well as by colour.
   const distinct = [...new Set(keys)];
-  const keyY = j => small ? rowY(5) + 92 + j * 40 : 54 + (j + (6 - distinct.length) / 2) * 48;
-  const KX = small ? 24 : 736;
+  const keyY = j => small ? rowY(5) + 100 + j * 42 : 54 + (j + (6 - distinct.length) / 2) * 48;
+  const KX = small ? 26 : 736;
   // A key is wrong when addresses with different meanings share it.
   const wrong = k => new Set(keys.map((kk, i) => kk === k ? MEANING[i] : null).filter(m => m !== null)).size > 1;
+  const colourOf = k => wrong(k) ? '--miss' : IDS[distinct.indexOf(k) % IDS.length];
   const at = i => 0.6 + i * 0.85;
-  let s = text(AX, small ? 22 : 24, 'Address', { size: small ? 16 : 18, weight: 600, anchor: 'start', colour: '--muted' });
-  s += text(small ? AX : 736, small ? rowY(5) + 54 : 24, 'Key', { size: small ? 16 : 18, weight: 600, anchor: small ? 'start' : 'end', colour: '--muted' });
+  let s = text(AX, small ? 22 : 24, 'Address', { size: small ? 17 : 18, weight: 600, anchor: 'start', colour: '--muted' });
+  if (small) s += text(W - 16, 22, 'Key', { size: 17, weight: 600, anchor: 'end', colour: '--muted' });
+  s += text(small ? AX : 736, small ? rowY(5) + 60 : 24, small ? 'Keys made' : 'Key', { size: small ? 17 : 18, weight: 600, anchor: small ? 'start' : 'end', colour: '--muted' });
   const keyShown = j => now >= at(keys.indexOf(distinct[j])) + 0.6;
   ADDRESSES.forEach((a, i) => {
     const y = rowY(i), w = chipWidth(a, size), j = distinct.indexOf(keys[i]);
-    const colour = wrong(keys[i]) ? '--miss' : IDS[j % IDS.length];
+    const colour = colourOf(keys[i]);
     s += chip(AX, y, a, '--muted', { anchor: 'start', size });
     const p = phase(now, at(i), at(i) + 0.6);
-    if (p > 0) {
-      if (!small) {
-        const kw = chipWidth(keys[i], size);
-        s += curve([AX + w + 6, y], [KX - kw - 6, keyY(j)], 0, { colour, opacity: Math.max(0.2, p * 0.75) });
-      }
+    if (p <= 0) return;
+    if (small) {
+      if (p >= 1) s += disc(W - 44, y, colour, 5) + text(W - 16, y + 6, String(j + 1), { size: 17, weight: 600, anchor: 'end' });
+    } else {
+      const kw = chipWidth(keys[i], size);
+      s += curve([AX + w + 6, y], [KX - kw - 6, keyY(j)], 0, { colour, opacity: Math.max(0.2, p) });
       if (p >= 1) s += disc(AX + w + 14, y, colour, 6);
     }
   });
   distinct.forEach((k, j) => {
     if (!keyShown(j)) return;
-    const colour = wrong(k) ? '--miss' : IDS[j % IDS.length];
+    const colour = colourOf(k);
     const y = keyY(j);
-    if (small) s += disc(KX, y, colour, 6) + chip(KX + 14, y, k, colour, { anchor: 'start', size });
+    if (small) s += text(8, y + 6, String(j + 1), { size: 17, weight: 600, anchor: 'start' }) + chip(KX, y, k, colour, { anchor: 'start', size: chipWidth(k, 17) + KX > W - 2 ? 16 : 17 });
     else s += chip(KX, y, k, colour, { anchor: 'end', size });
-    s += pulse(now, at(keys.indexOf(k)) + 0.6, small ? KX + 14 + chipWidth(k, size) / 2 : KX - chipWidth(k, size) / 2, y, colour, 30, 0.5);
+    s += pulse(now, at(keys.indexOf(k)) + 0.6, small ? KX + chipWidth(k, size) / 2 : KX - chipWidth(k, size) / 2, y, colour, 30, 0.5);
   });
   const ty = small ? keyY(5) + 50 : rowY(5) + 76;
   if (now >= at(5) + 1) {
     const [big, sub, colour] = tallies[variant] ?? tallies.raw;
-    s += text(W / 2, ty, big, { size: small ? 18 : 21, weight: 600, colour });
+    s += text(W / 2, ty, big, { size: small ? 19 : 21, weight: 600, colour });
     s += text(W / 2, ty + 28, sub, { size: small ? 16 : 17, colour: '--muted' });
   }
   return svg(s, small, W, ty + 44);
