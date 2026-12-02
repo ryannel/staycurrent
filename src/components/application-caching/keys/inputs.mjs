@@ -12,6 +12,7 @@ const variants = {
       ['cookie: currency=EUR', 'EUR'], ['customer 4182'], ['utm_source=mail'], ['request id 7f3a9c'],
     ],
     card: 'Mug bleu €23',
+    more: 'en stock · jeudi',
   },
   gb: {
     fields: [
@@ -19,6 +20,7 @@ const variants = {
       ['no currency cookie', 'GBP'], ['customer 977'], ['utm_source=ads'], ['request id 2b81e0'],
     ],
     card: 'Blue mug £20',
+    more: 'in stock · Thursday',
   },
 };
 const USED = 4;
@@ -32,7 +34,7 @@ function draw(t, variant, small) {
   const FX = small ? 16 : 24;
   const S = small ? [372, 150] : [500, 170];
   const FMT = small ? [372, 268] : [500, 300];
-  const CARD = small ? [372, 46] : [680, 170];
+  const CARD = small ? [350, 46] : [656, 150];
   const KY = small ? 350 : 440;
   const parts = ['card', 'v1', ...v.fields.slice(0, USED).map(f => f[1])];
   const row = keyRow(parts, W / 2, KY, { size });
@@ -56,7 +58,7 @@ function draw(t, variant, small) {
   s += pulse(now, 4.1, ...S, '--cache', 30);
   // The card it builds.
   s += travel(now, 4.4, 5.2, S, CARD, v.card, '--cache', { size: 15 });
-  if (now >= 5.2) s += chip(...CARD, v.card, '--cache', { size: 15 }) + pulse(now, 5.2, ...CARD, '--cache', 20);
+  if (now >= 5.2) s += chip(...CARD, v.card, '--cache', { size: 15 }) + chip(CARD[0], CARD[1] + 32, v.more, '--cache', { size: 14 }) + pulse(now, 5.2, ...CARD, '--cache', 20);
   // The key assembles from the build: the type, the version, then the four inputs.
   const kStart = 5.8, step = 0.42;
   let shown = 0;
@@ -73,8 +75,8 @@ function draw(t, variant, small) {
 }
 
 const alts = {
-  fr: 'A reader in France asks for the mug’s card. The request brings seven things: the address north.example, the path /products/mug, the header Accept-Language: fr-FR,fr;q=0.9, a cookie currency=EUR, customer 4182, a tracking parameter utm_source=mail and a request ID. The card build uses the shop north, the product mug, the locale fr-FR and the currency EUR, and builds the card “Mug bleu, €23”. The customer, the tracking parameter and the request ID are not used. The key is assembled from the type card, the format version v1 from the build’s code, and the four inputs: card:v1:north:mug:fr-FR:EUR.',
-  gb: 'A reader in Britain asks for the mug’s card. The header says en-GB, there is no currency cookie so the build uses the default, GBP, and the customer is 977. The build uses north, mug, en-GB and GBP and builds “Blue mug, £20”. The customer, the tracking parameter and the request ID are not used. The key is card:v1:north:mug:en-GB:GBP.',
+  fr: 'A reader in France asks for the mug’s card. The request brings seven things: the address north.example, the path /products/mug, the header Accept-Language: fr-FR,fr;q=0.9, a cookie currency=EUR, customer 4182, a tracking parameter utm_source=mail and a request ID. The card build uses the shop north, the product mug, the locale fr-FR and the currency EUR, and builds the card: “Mug bleu, €23”, in stock, delivered Thursday. The customer, the tracking parameter and the request ID are not used. The key is assembled from the type card, the format version v1 from the build’s code, and the four inputs: card:v1:north:mug:fr-FR:EUR.',
+  gb: 'A reader in Britain asks for the mug’s card. The header says en-GB, there is no currency cookie so the build uses the default, GBP, and the customer is 977. The build uses north, mug, en-GB and GBP and builds “Blue mug, £20”, in stock, delivered Thursday. The customer, the tracking parameter and the request ID are not used. The key is card:v1:north:mug:en-GB:GBP.',
 };
 
 export const inputs = makeScene({
@@ -86,5 +88,5 @@ export const inputs = makeScene({
   alt: alts.fr,
   altFor: v => alts[v] ?? alts.fr,
   textAlternative: `${alts.fr} ${alts.gb}`,
-  caption: 'The key takes the values the build used, and nothing else. The customer, the tracking parameter and the request ID make no difference to the card.',
+  caption: 'The key takes the values the build used, and nothing else. The stock level and the delivery day depend only on the product, so they add no parts; the customer, the tracking parameter and the request ID make no difference to the card.',
 });

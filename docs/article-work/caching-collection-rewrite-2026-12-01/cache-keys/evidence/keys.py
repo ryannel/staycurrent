@@ -6,11 +6,14 @@ The Node program keys.mjs reads vectors.json and checks it builds the same keys.
 import hashlib
 import json
 import re
+import sys
+import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from urllib.parse import parse_qsl, quote
 
 CARD_FORMAT = 1
+LIVE_CARD_FORMATS = (1,)   # (1, 2) while a deploy or a rollback has both running
 LIST_FORMAT = 1
 SEARCH_FORMAT = 1
 
@@ -39,13 +42,21 @@ class CardContext:
     audience: str    # from the signed-in account, never from the request
 
 
-def card_key(c: CardContext) -> str:
+def card_key(c: CardContext, fmt: int = CARD_FORMAT) -> str:
     return ":".join([
-        "card", f"v{CARD_FORMAT}",
+        "card", f"v{fmt}",
         part(c.shop, SLUG), part(c.product, SLUG),
         part(c.locale, LOCALES), part(c.currency, CURRENCIES),
         part(c.audience, AUDIENCES),
     ])
+
+
+def all_card_keys(shop: str, product: str) -> list[str]:
+    """Every card key a change to this product must delete: each live format,
+    locale, currency and audience."""
+    return [card_key(CardContext(shop, product, loc, cur, aud), fmt)
+            for fmt in LIVE_CARD_FORMATS for loc in sorted(LOCALES)
+            for cur in sorted(CURRENCIES) for aud in sorted(AUDIENCES)]
 
 
 def resolve_locale(accept_language: str, default="en-GB") -> str:
@@ -136,17 +147,27 @@ def escaped_search_key(shop, term, tag):
                      quote(term, safe=""), quote(tag, safe="")])
 
 
+SAFE = 2**53 - 1   # the largest whole number JavaScript holds exactly
+
+
 def canonical_json(parts) -> str:
-    """Compact JSON of strings and integers only, written the way JavaScript's
-    JSON.stringify writes it, so that both programs produce the same bytes."""
+    """Compact JSON of strings and whole numbers JavaScript can hold exactly, written
+    the way JavaScript's JSON.stringify writes them, so both programs produce the
+    same bytes."""
     for p in parts:
-        if not (isinstance(p, str) or (isinstance(p, int) and not isinstance(p, bool))):
-            raise TypeError(f"key parts must be strings or integers: {p!r}")
+        if not (isinstance(p, str) or
+                (isinstance(p, int) and not isinstance(p, bool) and -SAFE <= p <= SAFE)):
+            raise TypeError(f"key parts must be strings or safe whole numbers: {p!r}")
     return json.dumps(parts, separators=(",", ":"), ensure_ascii=False)
 
 
+def normalise_text(text: str) -> str:
+    """The text as the search uses it: one Unicode form, no outer spaces, lower case."""
+    return unicodedata.normalize("NFC", text).strip().lower()
+
+
 def search_key(shop, locale, currency, term, tag, page=1) -> str:
-    request = canonical_json([term, tag, page])
+    request = canonical_json([normalise_text(term), normalise_text(tag), page])
     digest = hashlib.sha256(request.encode("utf-8")).hexdigest()
     return ":".join(["search", f"v{SEARCH_FORMAT}", part(shop, SLUG),
                      part(locale, LOCALES), part(currency, CURRENCIES), digest])
@@ -201,11 +222,26 @@ def test_joined_keys_collide_and_encoded_keys_do_not():
 
 
 def test_floats_are_refused():
-    try:
-        canonical_json(["north", 2100.0])
-    except TypeError:
-        return
-    raise AssertionError("accepted a float")
+    for bad in [2100.0, 2**53]:
+        try:
+            canonical_json(["north", bad])
+        except TypeError:
+            continue
+        raise AssertionError(f"accepted {bad!r}")
+
+
+def test_one_search_one_key_however_typed():
+    nfc = "café crème"
+    nfd = unicodedata.normalize("NFD", nfc)
+    assert nfc.encode() != nfd.encode()          # different bytes for the same text
+    keys = {search_key("north", "fr-FR", "EUR", t, "{tasse}") for t in [nfc, nfd, " Café Crème "]}
+    assert len(keys) == 1, keys
+
+
+def test_all_card_keys_names_every_variant():
+    keys = all_card_keys("north", "mug")
+    assert len(keys) == 8 * len(LIVE_CARD_FORMATS) == len(set(keys)), keys
+    assert card_key(CardContext("north", "mug", "fr-FR", "EUR", "trade")) in keys
 
 
 VECTOR_INPUTS = [
@@ -218,10 +254,14 @@ VECTOR_INPUTS = [
     ("search", ["north", "en-GB", "GBP", "blue", "mug:gift", 1]),
     ("search", ["north", "fr-FR", "EUR", "café crème", "{tasse}", 1]),
     ("search", ["north", "en-GB", "GBP", "say \"hi\"", "", 1]),
+    ("search", ["north", "fr-FR", "EUR", " Cafe\u0301 Cr\u00e8me ", "{tasse}", 1]),
+    ("card-all", ["north", "mug"]),
 ]
 
 
 def build(kind, args):
+    if kind == "card-all":
+        return all_card_keys(*args)
     if kind == "card":
         return card_key(CardContext(*args))
     if kind == "list":
@@ -230,6 +270,7 @@ def build(kind, args):
 
 
 if __name__ == "__main__":
+    print("Python", sys.version.split()[0])
     tests = [f for name, f in sorted(globals().items()) if name.startswith("test_")]
     for t in tests:
         t()
@@ -238,7 +279,7 @@ if __name__ == "__main__":
     with open("vectors.json", "w", encoding="utf-8") as f:
         json.dump(vectors, f, ensure_ascii=False, indent=1)
     for v in vectors:
-        print(v["key"])
+        print(v["key"] if isinstance(v["key"], str) else f'{len(v["key"])} card keys: ' + " ".join(v["key"]))
     print("joined:", joined_search_key("north", "blue:mug", "gift"), "|", joined_search_key("north", "blue", "mug:gift"))
     print("escaped:", escaped_search_key("north", "blue:mug", "gift"), "|", escaped_search_key("north", "blue", "mug:gift"))
     print("python default json.dumps:", json.dumps(["café crème", "{tasse}", 1]), json.dumps([2100.0]))
