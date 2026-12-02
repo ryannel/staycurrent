@@ -31,3 +31,18 @@ From `collection-read.md`, 2 December 2026. All seven Medium findings are accept
 - **M7.** Deciding what and where to cache describes what Freshness and invalidation
   actually does about the cut-off: the card carries the cut-off and the day either side, so
   nothing has to expire at the cut-off.
+
+## After the confirmation (`collection-confirmation.md`)
+
+- **N1, the sampler.** Times alone cannot catch a card filled from a stale source, so the
+  checker also compares the sampled card's contents with the product row read from the
+  primary; a mismatch with no change since the read means the fill read a stale source.
+  A broken promise is a card served past the 30-second limit, which can happen only if the
+  age check fails, and the article says so plainly.
+- **N2, the cheap-products list.** The cached list holds the 24 product ids in order; the
+  page fetches their cards on every visit, as Caching with Redis and Deciding describe. The
+  reason to cache it is that its query runs on every visit to the busiest page, thousands
+  of times a second, so nearly every lookup hits and it clears the overview's break-even.
+  It still depends on prices through which products it contains.
+- **M3, residual.** Cache memory and eviction's "every card" becomes every default-variant
+  card wherever it names the 10 MiB total.
