@@ -1,10 +1,9 @@
 // Timeline figures for Operating a cache, drawn with Freshness and invalidation's lane
 // renderer (imported unchanged): a delete lost at failover (lostdelete), what a restart
-// restores (restart) and a failover between regions (regions). Clocks illustrate order,
-// not measured durations.
+// restores (restart). Clocks illustrate order, not measured durations.
 import { laneScene, STALE, GOOD } from '../freshness/lanes.mjs';
 
-const UPDATE = '--c2', READ = '--c1', DISK = '--c3', ARRIVE = '--c1', REFILL = '--c3';
+const UPDATE = '--c2', READ = '--c1', DISK = '--c3';
 
 // ---- A delete the promoted replica never heard ---------------------------------------
 const lostBase = [
@@ -47,7 +46,7 @@ export const lostdelete = laneScene({
     replay: 'The same failover, but after it a job replays the deletes from the outbox rows of the last minute against the new primary. The replayed delete removes the £20 card, so the next read misses and builds £22.',
   },
   textAlternative: 'After the failover: the old primary saves £20 and copies it to the replica; the replica is promoted alone during a network split, still holding the right price; the price commits at £22 and the delete reaches only the old primary; the new primary still holds £20 and serves it. Replay the outbox: after the failover, recent deletes from the outbox are sent to the new primary, the £20 card is removed, and the next read builds £22.',
-  caption: 'The mug’s card through a failover in which the replica is promoted on the far side of a network split,.',
+  caption: 'The mug’s card through a failover in which the replica is promoted on the far side of a network split.',
   height: { large: 96, small: 116 },
 });
 
@@ -98,70 +97,5 @@ export const restart = laneScene({
   },
   textAlternative: 'No persistence: Redis is killed, the delete for the £22 price fails, Redis restarts empty, and the next read builds £22. Snapshot: 1,000 cards with 30-second lives are saved, Redis is killed and restarts 31 seconds later, and all 1,000 are loaded already expired. Append-only file: the £20 card is logged, Redis is killed, the delete for £22 fails, and replaying the file brings the £20 card back with 25 seconds left.',
   caption: 'The mug’s card through a Redis restart with each kind of persistence.',
-  height: { large: 96, small: 116 },
-});
-
-// ---- Failing over between regions ------------------------------------------------------
-const regionReturn = [
-  { event: 'home', at: 0.3, label: 'region fails', colour: STALE },
-  { bar: 'home', from: 0.3, to: 0.74, colour: '--muted', opacity: 0.25 },
-  { event: 'home', at: 0.8, label: 'caught up, emptied', colour: UPDATE },
-  { bar: 'home', from: 0.86, to: 1, colour: GOOD },
-];
-export const regions = laneScene({
-  title: 'Failing over between regions',
-  lanes: [['home', 'Home region'], ['second', 'Second cache'], ['builds', 'Second builds']],
-  defaultVariant: 'standby',
-  actions: [{ value: 'standby', label: 'Standby region' }, { value: 'both', label: 'Both serving, same cards' }, { value: 'other', label: 'Both serving, other currencies' }],
-  variants: {
-    both: {
-      items: [
-        { bar: 'home', from: 0, to: 0.3, colour: GOOD, label: 'serving' },
-        ...regionReturn,
-        { bar: 'second', from: 0, to: 1, colour: GOOD, label: 'warm with the same cards' },
-        { bar: 'builds', from: 0, to: 0.3, colour: '--db', label: 'about 210' },
-        { bar: 'builds', from: 0.3, to: 1, colour: '--db', label: 'about 260: twice the traffic' },
-      ],
-      outcome: ['A warm region takes twice the traffic for little extra work', 'A warm region copes'],
-    },
-    other: {
-      items: [
-        { bar: 'home', from: 0, to: 0.3, colour: GOOD, label: 'serving' },
-        ...regionReturn,
-        { bar: 'second', from: 0, to: 0.3, colour: GOOD, label: 'own cards' },
-        { event: 'second', at: 0.3, label: 'new keys arrive', colour: ARRIVE },
-        { bar: 'second', from: 0.36, to: 0.48, colour: REFILL },
-        { bar: 'second', from: 0.48, to: 0.58, colour: GOOD },
-        { bar: 'second', from: 0.58, to: 1, colour: GOOD, label: 'warm: both' },
-        { bar: 'builds', from: 0, to: 0.3, colour: '--db', label: 'about 210' },
-        { bar: 'builds', from: 0.3, to: 0.48, colour: '--db', label: 'at 1,000' },
-        { bar: 'builds', from: 0.48, to: 0.58, colour: '--db' },
-        { bar: 'builds', from: 0.58, to: 1, colour: '--db', label: 'about 420' },
-      ],
-      outcome: ['Different keys: the arriving share starts cold', 'The arriving share starts cold'],
-    },
-    standby: {
-      items: [
-        { bar: 'home', from: 0, to: 0.3, colour: GOOD, label: 'serving' },
-        ...regionReturn,
-        { bar: 'second', from: 0, to: 0.3, colour: '--muted', opacity: 0.3, label: 'standby: empty', labelColour: '--muted' },
-        { event: 'second', at: 0.3, label: 'all traffic', colour: ARRIVE },
-        { bar: 'second', from: 0.36, to: 0.48, colour: REFILL },
-        { bar: 'second', from: 0.48, to: 0.58, colour: GOOD },
-        { bar: 'second', from: 0.58, to: 1, colour: GOOD, label: 'warm' },
-        { bar: 'builds', from: 0.3, to: 0.48, colour: '--db', label: 'at 1,000' },
-        { bar: 'builds', from: 0.48, to: 0.58, colour: '--db' },
-        { bar: 'builds', from: 0.58, to: 1, colour: '--db', label: 'about 260' },
-      ],
-      outcome: ['The standby region begins its failover with a cold cache', 'The standby starts cold'],
-    },
-  },
-  alts: {
-    standby: 'The home region serves customers and then fails. The second region’s cache has been a standby serving nobody, so it is empty when all the traffic arrives; for the few seconds the cache takes to refill, its builds sit at the fill limit of 1,000 and the requests above the limit are refused, and then builds settle at about 260 a second. When the home region returns, its database replica catches up and its cache is emptied before it takes traffic again.',
-    both: 'Both regions serve customers every day in the same languages and currencies, so the second region’s cache is warm with the cards the arriving customers want. When the home region fails and its traffic moves across, builds in the second region rise only from about 210 to about 260 a second. When the home region returns, its database replica catches up and its cache is emptied before it takes traffic again.',
-    other: 'Both regions serve customers every day, but in different currencies, so the cards the arriving customers want are under keys the second region has never held. Its cache is warm for its own customers and cold for the new ones: for a few seconds builds sit at the fill limit of 1,000 while those cards fill, then settle at about 420 a second, two sets of cards at about 210 each. When the home region returns, its database replica catches up and its cache is emptied before it takes traffic again.',
-  },
-  textAlternative: 'Standby region: the second region’s cache is empty when the home region fails, so it starts with a cold cache at twice the usual traffic, builds at the fill limit of 1,000 while it refills, then settles at about 260 a second. Both serving, same cards: the second region’s cache is already warm with the cards the arriving customers want, so taking twice the traffic raises builds only from about 210 to about 260 a second. Both serving, other currencies: the arriving customers want cards under keys the second region never held, so for their share the takeover is a cold start; builds sit at the limit while those cards fill, then settle at about 420. In every case, the home region’s database catches up and its cache is emptied before it serves again.',
-  caption: 'North’s home region fails and the second region takes all its traffic, then the home region returns.',
   height: { large: 96, small: 116 },
 });

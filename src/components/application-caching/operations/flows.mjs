@@ -176,11 +176,9 @@ export const queue = makeScene({
 const SD = 11;
 // One case per verdict of the article's judge(); the last row names what decides it.
 const samples = {
-  current: { served: 'r8 · public · 12:00:00', row: 'r8 · changed 11:52:10', key: 'Newer revision', behind: 'none', verdict: 'current', colour: GOOD },
-  within: { served: 'r7 · public · 12:00:00', row: 'r8 · changed 11:59:59.4', key: 'Behind by at least', behind: '0.6 s', verdict: 'within a second', colour: GOOD },
+  fresh: { served: 'r8 · public · 12:00:00', row: 'r8 · changed 11:52:10', key: 'Newer revision', behind: 'none', verdict: 'fresh', colour: GOOD },
   late: { served: 'r7 · public · 12:00:00', row: 'r8 · changed 11:59:54', key: 'Behind by at least', behind: '6 s', verdict: 'late, inside the 30 s', colour: '--c3' },
   broken: { served: 'r7 · public · 12:00:00', row: 'r8 · changed 11:59:15', key: 'Behind by at least', behind: '45 s', verdict: 'broken promise', colour: BAD },
-  old: { served: 'r8 · public · 12:00:00', row: 'r8 · changed 11:52:10', key: 'Card built from the database', behind: '40 s before serving', verdict: 'too old', colour: BAD },
   wrong: { served: 'r8 · trade · 12:00:00', row: 'r8 · changed 11:52:10', key: 'Card is for', behind: 'trade, not public', verdict: 'wrong answer', colour: BAD },
   unknown: { served: 'r6 · public · 12:00:00', row: 'r8 · changed 12:00:20', key: 'Changes since r6', behind: 'r7 and r8; r7’s time unseen', verdict: 'unknown, counted', colour: '--muted' },
 };
@@ -217,19 +215,18 @@ function drawSampler(t, variant, small) {
   return svg(lines + marks, small, W, H);
 }
 const samplerAlts = {
-  current: 'The server copies one served card in a thousand to a sample queue. A minute later the checker takes the sample and reads the mug from the primary database. The card served at 12:00:00 was revision 8, and the primary’s latest revision is still 8, changed at 11:52:10. Verdict: current.',
-  within: 'The sampled card was revision 7, served at 12:00:00. The primary shows revision 8, committed at 11:59:59.4, so the card was at least 0.6 seconds behind. Verdict: within a second, the usual case of the promise.',
+  fresh: 'The server copies one served card in a thousand to a sample queue. A minute later the checker takes the sample and reads the mug from the primary database. The card served at 12:00:00 was revision 8, and the primary’s latest revision is still 8, changed at 11:52:10. Verdict: fresh.',
   late: 'The sampled card was revision 7, served at 12:00:00. A minute later the primary shows revision 8, committed at 11:59:54, so the card was at least 6 seconds behind when it was served. Verdict: late, but inside the 30-second promise.',
   broken: 'The sampled card was revision 7, served at 12:00:00. The primary shows revision 8, committed at 11:59:15, so the card was at least 45 seconds behind. Verdict: broken promise.',
-  old: 'The sampled card was revision 8, the latest, but it was built from the database 40 seconds before it was served, past the 30-second age limit. Verdict: too old, a broken promise whatever the database says now.',
   wrong: 'The reader asked for the mug’s public card but was served a trade card. Verdict: wrong answer, whatever its revision.',
   unknown: 'The sampled card was revision 6, served at 12:00:00. A minute later the primary shows revision 8, committed 20 seconds after serving. Revision 7 came in between, and the checker cannot see when, so it cannot tell whether the card was already behind when it was served. Verdict: unknown, counted separately.',
 };
+const samplerNames = { fresh: 'Fresh', late: 'Late', broken: 'Broken promise', wrong: 'Wrong answer', unknown: 'Unknown' };
 export const sampler = makeScene({
   title: 'Checking a served card', duration: SD * 1000, defaultVariant: 'late',
-  actions: [{ value: 'current', label: 'Current' }, { value: 'within', label: 'Within a second' }, { value: 'late', label: 'Late' }, { value: 'broken', label: 'Broken promise' }, { value: 'old', label: 'Too old' }, { value: 'wrong', label: 'Wrong answer' }, { value: 'unknown', label: 'Unknown' }],
+  actions: Object.entries(samplerNames).map(([value, label]) => ({ value, label })),
   draw: drawSampler, alt: samplerAlts.late, altFor: v => samplerAlts[v] ?? samplerAlts.late,
-  textAlternative: Object.entries(samplerAlts).map(([k, a]) => `${{ current: 'Current', within: 'Within a second', late: 'Late', broken: 'Broken promise', old: 'Too old', wrong: 'Wrong answer', unknown: 'Unknown' }[k]}: ${a}`).join(' '),
+  textAlternative: Object.entries(samplerAlts).map(([k, a]) => `${samplerNames[k]}: ${a}`).join(' '),
   caption: 'A sampled card of the mug, checked against the primary database a minute after it was served.',
 });
 
@@ -262,19 +259,8 @@ const accessRuns = {
       [0, 'EVAL publish card:…:mug', 'allowed', GOOD],
       [1, 'INFO server · GET · SET … PX', 'allowed', GOOD],
       [0, 'GET card:…:mug', 'the card: a hit', GOOD],
-      [0, 'KEYS card:*', 'refused, as wanted', GOOD],
-      [0, 'EVAL … FLUSHALL', 'refused in the script', GOOD],
     ],
-    outcome: ['The read path fills, and the rest is still refused', 'It fills; the rest is refused'],
-  },
-  keys: {
-    user: 'a user with ~card:* and every command',
-    rows: [
-      [0, 'GET session:abc', 'refused, as wanted', GOOD],
-      [0, 'FLUSHALL', 'allowed: empties the cache', BAD],
-      [0, 'no user or password: GET', 'NOAUTH, as wanted', GOOD],
-    ],
-    outcome: ['A key pattern does not stop a command that names no key', 'Key patterns do not stop FLUSHALL'],
+    outcome: ['The read path fills the cache and the next request hits', 'It fills; the next request hits'],
   },
 };
 const roomy = label => (/[A-Z]{3}/.test(label) ? `\u2009${label}\u2009` : label);
@@ -303,13 +289,12 @@ function drawAccess(t, variant, small) {
 }
 const accessAlts = {
   obvious: 'The card servers’ user with the obvious rules, GET, MGET, SET and DEL. A request for the mug misses, then its reservation, an EVAL script, is refused with a permission error, so the card is built from the database and not saved. The next request misses again and the same happens. Every request builds, and the cache never fills.',
-  north: 'The card servers’ user with north’s rules, which add EVAL and INFO. A request misses; the reservation script runs, and inside it INFO server and SET with NX are allowed; the publish script runs INFO, GET and SET, also allowed; the next request’s GET finds the card. KEYS is still refused, and a script that tries FLUSHALL is refused inside the script.',
-  keys: 'A user allowed only keys matching card:* but every command is refused GET on a session key, yet FLUSHALL, which names no key, is allowed. With the default user switched off, a connection with no user or password is refused with NOAUTH.',
+  north: 'The card servers’ user with north’s rules, which add EVAL and INFO. A request misses; the reservation script runs, and inside it INFO server and SET with NX are allowed; the publish script runs INFO, GET and SET, also allowed; the next request’s GET finds the card.',
 };
 export const access = makeScene({
   title: 'Who may run what', duration: AD * 1000, defaultVariant: 'obvious', draw: drawAccess,
-  actions: [{ value: 'obvious', label: 'The obvious rules' }, { value: 'north', label: 'North’s rules' }, { value: 'keys', label: 'Keys only' }],
+  actions: [{ value: 'obvious', label: 'The obvious rules' }, { value: 'north', label: 'North’s rules' }],
   alt: accessAlts.obvious, altFor: v => accessAlts[v] ?? accessAlts.obvious,
-  textAlternative: `The obvious rules: ${accessAlts.obvious} North’s rules: ${accessAlts.north} Keys only: ${accessAlts.keys}`,
-  caption: 'Commands checked by Redis against three sets of access rules: two requests for the mug’s card under the obvious rules and under north’s, then commands no card server should send, including a user limited by key pattern alone.',
+  textAlternative: `The obvious rules: ${accessAlts.obvious} North’s rules: ${accessAlts.north}`,
+  caption: 'The commands Redis checks for two requests for the mug’s card, under the obvious access rules and under north’s.',
 });

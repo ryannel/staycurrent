@@ -365,7 +365,7 @@ const rolloutMarks = {
 };
 function drawRollout(t, variant, small) {
   const now = t * RD;
-  const v = data.rollout[variant] ? variant : 'once';
+  const v = data.rollout[variant] ? variant : 'faultyOnce';
   const series = data.rollout[v];
   const { W, X0, X1, y0, y1 } = frame(small, { top: 40, height: small ? 300 : 260 });
   const SEC = data.rolloutSeconds, YMAX = 1300;
@@ -415,10 +415,10 @@ const rolloutAlts = {
   faultySteps: `The same faulty release on one server first, at 20 seconds, rolled back at 80 seconds when the canary’s charts show it. Only that server’s 5% of the traffic needs builds for every card, so builds rise to about 340 a second, peak at ${fmt(Math.max(...data.rollout.faultySteps))}, and nothing is refused.`,
 };
 export const rollout = makeScene({
-  title: 'Builds during a format change', duration: RD * 1000, defaultVariant: 'once',
-  actions: [{ value: 'once', label: 'All at once' }, { value: 'steps', label: 'In steps' }, { value: 'faultyOnce', label: 'Faulty, all at once' }, { value: 'faultySteps', label: 'Faulty, one server first' }],
-  draw: drawRollout, alt: rolloutAlts.once, altFor: v => rolloutAlts[v] ?? rolloutAlts.once,
-  textAlternative: `All at once: ${rolloutAlts.once} In steps: ${rolloutAlts.steps} Faulty, all at once: ${rolloutAlts.faultyOnce} Faulty, one server first: ${rolloutAlts.faultySteps}`,
+  title: 'Builds during a format change', duration: RD * 1000, defaultVariant: 'faultyOnce',
+  actions: [{ value: 'faultyOnce', label: 'Faulty, all at once' }, { value: 'faultySteps', label: 'Faulty, one server first' }, { value: 'once', label: 'Good, all at once' }, { value: 'steps', label: 'Good, in steps' }],
+  draw: drawRollout, alt: rolloutAlts.faultyOnce, altFor: v => rolloutAlts[v] ?? rolloutAlts.faultyOnce,
+  textAlternative: `Faulty, all at once: ${rolloutAlts.faultyOnce} Faulty, one server first: ${rolloutAlts.faultySteps} Good, all at once: ${rolloutAlts.once} Good, in steps: ${rolloutAlts.steps}`,
   caption: 'Card builds a second as north’s servers move to a new card format under a new key version, when the release works and when it is faulty.',
 });
 
