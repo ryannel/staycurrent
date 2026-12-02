@@ -105,24 +105,38 @@ export const restart = laneScene({
 const regionReturn = [
   { event: 'home', at: 0.3, label: 'region fails', colour: STALE },
   { bar: 'home', from: 0.3, to: 0.74, colour: '--muted', opacity: 0.25 },
-  { event: 'home', at: 0.8, label: 'empty first', colour: UPDATE },
+  { event: 'home', at: 0.8, label: 'caught up, emptied', colour: UPDATE },
   { bar: 'home', from: 0.86, to: 1, colour: GOOD },
 ];
 export const regions = laneScene({
   title: 'Failing over between regions',
   lanes: [['home', 'Home region'], ['second', 'Second cache'], ['builds', 'Second builds']],
   defaultVariant: 'standby',
-  actions: [{ value: 'standby', label: 'Standby region' }, { value: 'both', label: 'Both regions serving' }],
+  actions: [{ value: 'standby', label: 'Standby region' }, { value: 'both', label: 'Both serving, same cards' }, { value: 'other', label: 'Both serving, other currencies' }],
   variants: {
     both: {
       items: [
         { bar: 'home', from: 0, to: 0.3, colour: GOOD, label: 'serving' },
         ...regionReturn,
-        { bar: 'second', from: 0, to: 1, colour: GOOD, label: 'warm with its own customers’ cards' },
-        { bar: 'builds', from: 0, to: 0.3, colour: '--db', label: 'about 210' },
-        { bar: 'builds', from: 0.3, to: 1, colour: '--db', label: 'about 255: twice the traffic' },
+        { bar: 'second', from: 0, to: 1, colour: GOOD, label: 'warm with the same cards' },
+        { bar: 'builds', from: 0, to: 0.3, colour: '--db', label: 'about 230' },
+        { bar: 'builds', from: 0.3, to: 1, colour: '--db', label: 'about 290: twice the traffic' },
       ],
       outcome: ['A warm region takes twice the traffic for little extra work', 'A warm region copes'],
+    },
+    other: {
+      items: [
+        { bar: 'home', from: 0, to: 0.3, colour: GOOD, label: 'serving' },
+        ...regionReturn,
+        { bar: 'second', from: 0, to: 0.3, colour: GOOD, label: 'own cards' },
+        { event: 'second', at: 0.3, label: 'new keys arrive', colour: STALE },
+        { bar: 'second', from: 0.36, to: 0.56, colour: UPDATE, opacity: 0.7 },
+        { bar: 'second', from: 0.56, to: 1, colour: GOOD, label: 'warm: both' },
+        { bar: 'builds', from: 0, to: 0.3, colour: '--db', label: 'about 230' },
+        { bar: 'builds', from: 0.3, to: 0.56, colour: STALE, label: 'at 1,000' },
+        { bar: 'builds', from: 0.56, to: 1, colour: '--db', label: 'about 460' },
+      ],
+      outcome: ['Different keys: the arriving share starts cold', 'The arriving share starts cold'],
     },
     standby: {
       items: [
@@ -132,17 +146,18 @@ export const regions = laneScene({
         { event: 'second', at: 0.3, label: 'all traffic', colour: STALE },
         { bar: 'second', from: 0.36, to: 0.56, colour: UPDATE, opacity: 0.7 },
         { bar: 'second', from: 0.56, to: 1, colour: GOOD, label: 'warm' },
-        { bar: 'builds', from: 0.3, to: 0.56, colour: STALE, label: 'at 600' },
-        { bar: 'builds', from: 0.56, to: 1, colour: '--db', label: 'about 255' },
+        { bar: 'builds', from: 0.3, to: 0.56, colour: STALE, label: 'at 1,000' },
+        { bar: 'builds', from: 0.56, to: 1, colour: '--db', label: 'about 290' },
       ],
       outcome: ['The standby region begins its failover with a cold cache', 'The standby starts cold'],
     },
   },
   alts: {
-    standby: 'The home region serves customers and then fails. The second region’s cache has been a standby serving nobody, so it is empty when all the traffic arrives; its builds hit the database’s limit while the cache refills, and then settle at about 255 a second. When the home region returns, its cache is emptied before it takes traffic again.',
-    both: 'Both regions serve customers every day, so the second region’s cache is warm. When the home region fails and its traffic moves across, builds in the second region rise only from about 210 to about 255 a second. When the home region returns, its cache is emptied before it takes traffic again.',
+    standby: 'The home region serves customers and then fails. The second region’s cache has been a standby serving nobody, so it is empty when all the traffic arrives; its builds sit at the fill limit of 1,000 while the cache refills, and then settle at about 290 a second. When the home region returns, its database replica catches up and its cache is emptied before it takes traffic again.',
+    both: 'Both regions serve customers every day in the same languages and currencies, so the second region’s cache is warm with the cards the arriving customers want. When the home region fails and its traffic moves across, builds in the second region rise only from about 230 to about 290 a second. When the home region returns, its database replica catches up and its cache is emptied before it takes traffic again.',
+    other: 'Both regions serve customers every day, but in different currencies, so the cards the arriving customers want are under keys the second region has never held. Its cache is warm for its own customers and cold for the new ones: builds sit at the fill limit of 1,000 while those cards fill, then settle at about 460 a second, two sets of cards at about 230 each. When the home region returns, its database replica catches up and its cache is emptied before it takes traffic again.',
   },
-  textAlternative: 'Standby region: the second region’s cache is empty when the home region fails, so it starts with a cold cache at twice the usual traffic, builds at the database’s limit while it refills, then settles. Both regions serving: the second region’s cache is already warm, so taking twice the traffic raises builds only from about 210 to about 255 a second. In both, the home region’s cache is emptied before it serves again.',
+  textAlternative: 'Standby region: the second region’s cache is empty when the home region fails, so it starts with a cold cache at twice the usual traffic, builds at the fill limit of 1,000 while it refills, then settles at about 290 a second. Both serving, same cards: the second region’s cache is already warm with the cards the arriving customers want, so taking twice the traffic raises builds only from about 230 to about 290 a second. Both serving, other currencies: the arriving customers want cards under keys the second region never held, so for their share the takeover is a cold start; builds sit at the limit while those cards fill, then settle at about 460. In every case, the home region’s database catches up and its cache is emptied before it serves again.',
   caption: 'North’s home region fails and the second region takes all its traffic, then the home region returns.',
   height: { large: 96, small: 116 },
 });

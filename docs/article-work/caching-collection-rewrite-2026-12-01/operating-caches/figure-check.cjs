@@ -43,6 +43,70 @@ async function overlaps(fig) {
   });
 }
 
+// Measured contrast in the visible drawing, from computed colours (opacity blended onto
+// the page background): every label against the background (WCAG text, at least 4.5:1),
+// every coloured mark that is not a hairline guide against the background (at least 3:1),
+// and every mark colour against the miss colour, so nothing that is not a miss could be
+// read as one. Returns the worst cases.
+async function contrast(fig) {
+  return fig.evaluate(root => {
+    const svg = [...root.querySelectorAll('.delight-stage svg')].find(s => s.getBoundingClientRect().width > 0);
+    if (!svg) return null;
+    const parse = c => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const v = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return { r: v[0], g: v[1], b: v[2], a: v.length > 3 ? v[3] : 1 }; };
+    let bgEl = root; let bg = null;
+    while (bgEl && !bg) { const c = parse(getComputedStyle(bgEl).backgroundColor); if (c && c.a > 0) bg = c; bgEl = bgEl.parentElement; }
+    bg = bg ?? { r: 255, g: 255, b: 255, a: 1 };
+    const lum = c => { const f = x => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); };
+    const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+    // Perceptual distance (CIE76 ΔE in L*a*b*): luminance contrast cannot tell coral from
+    // the miss colour's red-orange, or teal from it either, so hue needs its own measure.
+    const toLab = c => { const f = x => { x /= 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }; const [r, g, b] = [f(c.r), f(c.g), f(c.b)];
+      const X = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047, Y = 0.2126 * r + 0.7152 * g + 0.0722 * b, Z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;
+      const t = v => (v > 0.008856 ? Math.cbrt(v) : 7.787 * v + 16 / 116); return [116 * t(Y) - 16, 500 * (t(X) - t(Y)), 200 * (t(Y) - t(Z))]; };
+    const deltaE = (a, b) => { const [p, q] = [toLab(a), toLab(b)]; return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); };
+    const blend = (c, alpha, under) => ({ r: c.r * alpha + under.r * (1 - alpha), g: c.g * alpha + under.g * (1 - alpha), b: c.b * alpha + under.b * (1 - alpha) });
+    const opacityOf = el => { let o = 1; for (let e = el; e && e !== svg; e = e.parentElement) o *= Number(getComputedStyle(e).opacity); return o; };
+    const probe = document.createElement('span'); probe.style.color = 'var(--miss)'; root.appendChild(probe);
+    const miss = parse(getComputedStyle(probe).color); probe.remove();
+    const lineProbe = document.createElement('span'); lineProbe.style.color = 'var(--line)'; root.appendChild(lineProbe);
+    const line = parse(getComputedStyle(lineProbe).color); lineProbe.remove();
+    const same = (a, b) => a && b && Math.abs(a.r - b.r) + Math.abs(a.g - b.g) + Math.abs(a.b - b.b) < 6;
+    const texts = [], marks = [], nearMiss = [];
+    for (const t of svg.querySelectorAll('text')) {
+      if (!t.textContent.trim() || t.getBoundingClientRect().width === 0) continue;
+      const c = parse(getComputedStyle(t).fill); if (!c) continue;
+      // A chip's label sits on the chip's own fill.
+      const rect = t.parentElement.tagName === 'g' ? t.parentElement.querySelector('rect') : null;
+      const under = rect ? blend(parse(getComputedStyle(rect).fill) ?? bg, 1, bg) : bg;
+      texts.push({ text: t.textContent.trim().slice(0, 40), ratio: ratio(blend(c, opacityOf(t), under), under) });
+    }
+    for (const el of svg.querySelectorAll('rect, circle, path')) {
+      const st = getComputedStyle(el);
+      const op = opacityOf(el);
+      if (op < 0.5) continue;                 // fading pulses and tinted backdrops
+      for (const prop of ['fill', 'stroke']) {
+        const c = parse(st[prop]); if (!c || c.a === 0) continue;
+        if (same(c, bg) || same(c, line)) continue;     // the paper, and hairline guides
+        if (prop === 'stroke' && parseFloat(st.strokeWidth) < 1.5) continue;
+        const shown = blend(c, op, bg);
+        marks.push({ el: el.tagName, colour: `rgb(${c.r},${c.g},${c.b})`, ratio: ratio(shown, bg) });
+        if (!same(c, miss)) nearMiss.push({ colour: `rgb(${c.r},${c.g},${c.b})`, ratio: deltaE(c, miss) });
+      }
+    }
+    const worst = (xs, n = 3) => xs.sort((a, b) => a.ratio - b.ratio).slice(0, n).map(x => ({ ...x, ratio: Math.round(x.ratio * 100) / 100 }));
+    const uniq = xs => [...new Map(xs.map(x => [x.colour, x])).values()];
+    return { texts: worst(texts), marks: worst(uniq(marks)), nearMiss: worst(uniq(nearMiss)) };
+  });
+}
+const checkContrast = (label, c, entry) => {
+  if (!c) return;
+  entry.contrast = entry.contrast ?? [];
+  entry.contrast.push(c);
+  if (c.texts[0] && c.texts[0].ratio < 4.5) problem(label, `label contrast ${c.texts[0].ratio}:1 ("${c.texts[0].text}")`);
+  if (c.marks[0] && c.marks[0].ratio < 3) problem(label, `mark contrast ${c.marks[0].ratio}:1 (${c.marks[0].colour} ${c.marks[0].el})`);
+  if (c.nearMiss[0] && c.nearMiss[0].ratio < 15) problem(label, `${c.nearMiss[0].colour} is close to the miss colour (ΔE ${c.nearMiss[0].ratio})`);
+};
+
 const settle = async (fig, page, extra = 400) => {
   // Wait until the player reports progress 1 (or the stepped figure, which has none).
   for (let i = 0; i < 150; i++) {
@@ -94,6 +158,7 @@ const settle = async (fig, page, extra = 400) => {
       await fig.screenshot({ path: path.join(out, `${tag}-${kind}-settled.png`) });
       const settled = await overlaps(fig);
       settled.forEach(h => problem(`${label} settled`, `overlap ${h}`));
+      checkContrast(`${label} settled`, await contrast(fig), entry);
       entry.transientOverlaps = [...transient].filter(h => !settled.includes(h));
       const pauseHidden = await fig.locator('[data-pause]').isHidden();
       if (!pauseHidden) problem(label, 'Pause still shown after the animation settled');
@@ -131,6 +196,7 @@ const settle = async (fig, page, extra = 400) => {
         await fig.screenshot({ path: path.join(out, `${tag}-${kind}-${value}-settled.png`) });
         const o = await overlaps(fig);
         o.forEach(h => problem(`${label} ${value} settled`, `overlap ${h}`));
+        checkContrast(`${label} ${value} settled`, await contrast(fig), entry);
         entry.variants.push({ value, alt, overlaps: o.length });
       }
       run.figures.push(entry);
@@ -161,5 +227,9 @@ const settle = async (fig, page, extra = 400) => {
   fs.writeFileSync(path.join(out, 'figure-check.json'), JSON.stringify(report, null, 1));
   console.log(`${report.problems.length} problems`);
   report.problems.forEach(p => console.log(' -', p));
+  for (const r of report.runs) for (const f of r.figures) if (f.contrast) {
+    const t = Math.min(...f.contrast.map(c => c.texts[0]?.ratio ?? 99)), m = Math.min(...f.contrast.map(c => c.marks[0]?.ratio ?? 99)), n = Math.min(...f.contrast.map(c => c.nearMiss[0]?.ratio ?? 99));
+    console.log(`contrast ${r.tag} ${f.kind}: labels ≥ ${t.toFixed(2)}, marks ≥ ${m.toFixed(2)}, non-miss colours ΔE from miss ≥ ${n.toFixed(1)}`);
+  }
   for (const r of report.runs) for (const f of r.figures) if (f.transientOverlaps.length) console.log(`transient ${r.tag} ${f.kind}: ${f.transientOverlaps.length}`, f.transientOverlaps.slice(0, 4).join(' | '));
 })();

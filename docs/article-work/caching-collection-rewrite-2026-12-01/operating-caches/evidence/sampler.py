@@ -19,7 +19,7 @@ class Sample:          # recorded when a cached card is served
 
 @dataclass
 class Row:             # the product on the primary, read about a minute later
-    revision: int
+    revision: int      # goes up by one with every change, as in Freshness and invalidation
     changed_at: float  # when its latest revision committed
 
 
@@ -28,8 +28,12 @@ def judge(s, row):
         return "wrong answer"              # someone else's card
     if s.served_at - s.observed_at > BUDGET:
         return "too old"                   # outlived its age limit
-    if row.revision == s.revision or row.changed_at > s.served_at:
-        return "current"                   # nothing newer had committed
+    if row.revision == s.revision:
+        return "current"                   # nothing newer has committed
+    if row.changed_at > s.served_at:       # the latest change came after serving
+        if row.revision == s.revision + 1:
+            return "current"               # ... and it was the only change
+        return "unknown"                   # an earlier change may have been missed
     behind = s.served_at - row.changed_at  # at least this far behind
     if behind > BUDGET:
         return "broken promise"
@@ -43,6 +47,7 @@ if __name__ == '__main__':
     cases = [
         ('current card', Sample(mug, mug, 8, t - 5, t), Row(8, t - 400), 'current'),
         ('changed after it was served', Sample(mug, mug, 7, t - 5, t), Row(8, t + 2), 'current'),
+        ('two changes, the last after serving', Sample(mug, mug, 6, t - 5, t), Row(8, t + 2), 'unknown'),
         ('served 0.4 s after a change', Sample(mug, mug, 7, t - 5, t), Row(8, t - 0.4), 'within a second'),
         ('served 6 s after a change', Sample(mug, mug, 7, t - 5, t), Row(8, t - 6), 'late'),
         ('served 45 s after a change', Sample(mug, mug, 7, t - 20, t), Row(8, t - 45), 'broken promise'),
