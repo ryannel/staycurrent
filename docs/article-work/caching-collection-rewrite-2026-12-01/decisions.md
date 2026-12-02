@@ -33,3 +33,23 @@ Every repairer applies these, as well as the findings in their article's own rev
 - Cache memory's repair found that Operating a cache's figure for room for 3,000 cards (84%, about 390 builds a second) counts cards allowed rather than places in memory; with room for 3,000 the shared model gives about 82% and 440. Operating's repair corrects it. Cache memory's card is 843 bytes, its working set about 6,350 cards and north's budget maxmemory 32mb.
 - Animation reviews of two articles found request lines drawn in a coral almost indistinguishable from the miss colour (1.21:1), so correct hits read as misses. Across the collection, nothing that is not a miss or a wrong answer is drawn in a colour a reader could take for the miss colour; second repairs fix this in their own figures.
 - Operating a cache's access rules grant exactly what the practice read path sends; its access_lab.py tests them against the practice code. If a later repair changes the commands the read path sends, rerun that lab.
+
+## After the collection read (2 December 2026)
+
+- **The card shows whether a product is in stock, not its stock level.** The collection read
+  found that with the stock level on the card, every sale deletes it and the mug's copy lives
+  about 0.4 seconds, which every later article contradicts. A coarse in-stock flag changes
+  only when stock runs out or returns, so copies live their 30 seconds unless the price, a
+  review or the availability changes. Deciding what and where to cache and the shared model
+  change to match; the model's figures are then the collection's single source for the warm
+  build rate and the cold start.
+- **One owner per lesson:** Versioned cache fills teaches the fill token; Handling cache
+  misses uses it as the thing requests wait on, with a pointer back; Caching with Redis
+  assembles it into code without teaching it again. Freshness and invalidation owns
+  client-side tracking; Deciding what and where to cache only says what it costs.
+- **Claims match what is built:** where one article says another contains something, the
+  other contains it, or the claim changes.
+- **One name for each thing:** "the fill token" everywhere, and one name for the helper that
+  lists a card's keys.
+- Previous and next now follow the whole reading order (src/lib/application-caching.ts), so
+  Versioned cache fills is no longer skipped.
