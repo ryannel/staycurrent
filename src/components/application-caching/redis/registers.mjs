@@ -2,7 +2,7 @@
 // can return (answers), a stalled cache with and without a cool-off (cooloff), and many
 // cards in one round trip (batch). Values are the article's: its limits, its round
 // numbers, and the request times measured in its lab run.
-import { axis, bar, chip, makeScene, path, pulse, svg, text, ease, phase } from '../bounce/ink.mjs';
+import { axis, bar, chip, chipWidth, makeScene, path, pulse, svg, text, ease, phase } from '../bounce/ink.mjs';
 
 // Cache calls are blue; red (--miss) is kept for no reply, a cut-off, a miss and the
 // fallback; the deadline is a limit, drawn in ink.
@@ -63,7 +63,7 @@ function drawBudget(t, variant, small) {
     });
     if (shown >= sum - 1e-6) {
       // A card arrives in teal; the stalled database's request gets the fallback instead.
-      s += chip(X1 - 8, y - 30, row.total, row.fallback ? STALE : GOOD, { size: 16, anchor: 'end' });
+      s += chip(Math.min(Math.max(u(sum) + 10, small ? X0 + 130 : 0), X1 - 8 - chipWidth(row.total, 16)), y - 30, row.total, row.fallback ? STALE : GOOD, { size: 16, anchor: 'start' });
       s += pulse(now, start + span, u(sum), y, row.fallback ? STALE : GOOD, 10);
     }
   });
