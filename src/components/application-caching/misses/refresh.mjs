@@ -35,7 +35,7 @@ export const serveold = laneScene({
         { vline: 30, label: 'hard limit', anchor: 'start' },
         { bar: 'card', from: 20.4, to: 45, colour: CARD, label: 'new card' },
         ...readers(0.75, 19.25), ...readers(21, 44.5),
-        { dot: 'readers', at: 20.2, colour: TOKEN, r: 8 }, { mark: 'readers', at: 20.2, label: 'one takes the token and refreshes', colour: '--ink' },
+        { dot: 'readers', at: 20.2, colour: TOKEN, r: 8 }, { mark: 'readers', at: 20.2, label: 'one claims the refresh', colour: '--ink' },
         { event: 'db', at: 20.3, label: 'build', colour: DB },
       ],
       outcome: ['One reader refreshes after 20 s and nobody waits', 'Refreshed at 20 s; nobody waits'],
@@ -43,16 +43,16 @@ export const serveold = laneScene({
   },
   alts: {
     wait: 'The mug’s card is read about every second and a half in this drawing. At 30 seconds it expires; the readers in the next 20 ms, about five of them, miss and wait for one build, then the new card is saved.',
-    refresh: 'The card has a soft limit at 20 seconds and a hard limit at 30. The first reader after 20 seconds takes the fill token, starts a build in the background and is given the old card at once. Everyone keeps getting the old card until the new one is saved moments later; nobody waits, and the card never reaches its hard limit.',
+    refresh: 'The card has a soft limit at 20 seconds and a hard limit at 30. The first reader after 20 seconds claims the refresh, starts a build in the background and is given the old card at once. Everyone keeps getting the old card until the new one is saved moments later; nobody waits, and the card never reaches its hard limit.',
   },
-  textAlternative: 'Expire, then wait: the card lives its full 30 seconds; when it expires, the readers who arrive during the 20 ms build miss and wait. Refresh after 20 s: the first reader after the 20-second soft limit takes the token and refreshes in the background, still receiving the old card; every reader is answered at once, and the new card replaces the old one ten seconds before the hard limit.',
+  textAlternative: 'Expire, then wait: the card lives its full 30 seconds; when it expires, the readers who arrive during the 20 ms build miss and wait. Refresh after 20 s: the first reader after the 20-second soft limit claims the refresh and rebuilds the card in the background, still receiving the old card; every reader is answered at once, and the new card replaces the old one ten seconds before the hard limit.',
   caption: 'The same card with and without a soft limit. Refreshing after 20 seconds, while the old card is still within its 30-second budget, means nobody waits for the build.',
 });
 
 // ---- Probabilistic early refresh (XFetch) ------------------------------------------------
 // Twelve requests, 4 ms apart, in the mug's last 48 ms. Each draws a head start of
 // 20 ms × −ln(random); these draws are illustrative. A head start that reaches past the
-// expiry refreshes; the second such reader finds the token taken.
+// expiry refreshes; the second such reader finds the refresh already claimed.
 const ROWS = [[-48, 6], [-44, 12], [-40, 3], [-36, 40], [-32, 9], [-28, 4], [-24, 14], [-20, 25], [-16, null], [-12, null], [-8, null], [-4, null]];
 const WIN = -36, DUP = -20, SAVED = -16, ED = 10;
 function drawEarly(t, variant, small) {
@@ -99,8 +99,8 @@ function drawEarly(t, variant, small) {
     s += path(`M${x(at) + 6} ${y}H${x(tip)}`, { colour, width: wins ? 2.2 : 1.6 });
     if (p > 0.2) s += path(`M${x(tip) - 6} ${y - 4}L${x(tip)} ${y}L${x(tip) - 6} ${y + 4}`, { colour, width: wins ? 2.2 : 1.6 });
     if (p >= 1 && wins) {
-      const label = at === WIN ? 'reaches past: refreshes' : 'reaches past: token taken';
-      s += text(x(at) - 12, y + 5, small ? (at === WIN ? 'refreshes' : 'token taken') : label, { size: 14, weight: 600, colour: at === WIN ? '--ink' : '--muted', anchor: 'end' });
+      const label = at === WIN ? 'reaches past: refreshes' : 'reaches past: already claimed';
+      s += text(x(at) - 12, y + 5, small ? (at === WIN ? 'refreshes' : 'claimed') : label, { size: 14, weight: 600, colour: at === WIN ? '--ink' : '--muted', anchor: 'end' });
     }
   });
   s += axis(X0, X1, base, [-48, -32, -16, 0], x, v => v ? `${String(v).replace('-', '−')} ms` : '0', { size: small ? 15 : 15 });
@@ -111,9 +111,9 @@ export const early = makeScene({
   title: 'Probabilistic early refresh',
   duration: ED * 1000,
   draw: drawEarly,
-  alt: 'Requests for the mug arrive every 4 ms in the last 48 ms of its card. Each draws a random head start, drawn as an arrow; most are short and fall before the expiry. The one at 36 ms before expiry draws 40 ms, reaches past it and refreshes the card, which is saved 16 ms before the old one would have expired. One later arrow also reaches past, but finds the token taken. Requests after the save hit the new card.',
-  textAlternative: 'Each request in the card’s last moments adds a random head start, usually less than one build time, to the time now. Most head starts fall short of the expiry. One, drawn 36 ms before expiry, reaches past it, so that request refreshes the card in the background; the new card is saved 16 ms before the old one would have expired. A second request also reaches past the expiry but finds the fill token taken, so it does nothing. Nobody misses.',
-  caption: 'Each request rolls a random head start, scaled by the 20 ms build time. The first to reach past the expiry refreshes the card early; a second one finds the token taken. The draws shown are illustrative.',
+  alt: 'Requests for the mug arrive every 4 ms in the last 48 ms of its card. Each draws a random head start, drawn as an arrow; most are short and fall before the expiry. The one at 36 ms before expiry draws 40 ms, reaches past it and refreshes the card, which is saved 16 ms before the old one would have expired. One later arrow also reaches past, but finds the refresh already claimed. Requests after the save hit the new card.',
+  textAlternative: 'Each request in the card’s last moments adds a random head start, usually less than one build time, to the time now. Most head starts fall short of the expiry. One, drawn 36 ms before expiry, reaches past it, so that request refreshes the card in the background; the new card is saved 16 ms before the old one would have expired. A second request also reaches past the expiry but finds the refresh already claimed, so it does nothing. Nobody misses.',
+  caption: 'Each request rolls a random head start, scaled by the 20 ms build time. The first to reach past the expiry refreshes the card early; a second one finds the refresh already claimed. The draws shown are illustrative.',
 });
 
 // ---- Expiry jitter ---------------------------------------------------------------------

@@ -149,10 +149,10 @@ export const crowd = makeScene({
 
 // ---- The limit on fill work while the cache is down -------------------------------
 const LD = 12;
-// Requests arrive every 0.55 s of scene time; a fill takes 1.4 s and a slot wait 0.7 s,
-// in the same 2 : 1 ratio as the 20 ms build and the 10 ms wait.
+// Requests arrive every 0.55 s of scene time; a fill takes 1.4 s and a slot wait 2.8 s,
+// in the same 1 : 2 ratio as the 20 ms build and the 40 ms wait.
 const ARRIVALS = Array.from({ length: 10 }, (_, i) => 0.6 + i * 0.55);
-const FILL = 1.4, WAITS = 0.7, QUEUE = 2;
+const FILL = 1.4, WAITS = 2.8, QUEUE = 2;
 // Plan each request once: when its fill starts, or when it is refused, and why.
 function plan(limited) {
   const fills = [], out = [];
@@ -200,7 +200,7 @@ function drawLimit(t, variant, small) {
       marks += travelDisc(now, o.start + FILL - 0.5, o.start + FILL, D, S, DB, { bend: small ? -30 : 20 });
       marks += travel(now, o.start + FILL, o.start + FILL + 0.7, S, IN, 'card', GOOD, { size: 14 });
     } else {
-      marks += travel(now, o.refuse, o.refuse + 0.8, S, IN, 'fallback', MUTED, { size: 14, bend: 60 });
+      marks += travel(now, o.refuse, o.refuse + 0.8, S, IN, 'fallback', MUTED, { size: 14, bend: small ? -70 : 60 });
     }
   }
   const shed = p.filter(o => o.refuse !== undefined && now >= o.refuse).length;
@@ -214,7 +214,7 @@ function drawLimit(t, variant, small) {
 }
 const limitAlts = {
   every: `The cache is down, so every request on this server misses and becomes a database fill. Ten requests arrive faster than the database answers, and up to ${peakOf(PLANS.every)} fills run at once.`,
-  slots: `The cache is down. The server runs one fill at a time, and up to two more requests may wait for the slot, each for at most 10 milliseconds. Requests that get the slot read the database and return the card; the rest, ${PLANS.slots.filter(o => o.refuse !== undefined).length} of the ten, get the page’s fallback. The database never runs more than one of this server’s fills at once.`,
+  slots: `The cache is down. The server runs one fill at a time, and up to two more requests may wait for the slot, each for at most 40 milliseconds. Requests that get the slot read the database and return the card; the rest, ${PLANS.slots.filter(o => o.refuse !== undefined).length} of the ten, get the page’s fallback. The database never runs more than one of this server’s fills at once.`,
 };
 export const limit = makeScene({
   title: 'Fill work while the cache is down',

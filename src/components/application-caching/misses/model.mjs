@@ -47,12 +47,16 @@ export function xfetch({ rate, deltaMs, beta = 1, runs = 20000, seed = 7 }) {
 }
 
 // ---- The shop: popularity, hit ratio and an empty cache ------------------------------
+// The collection's shared traffic model (benefits/model.mjs, from Deciding what and where
+// to cache): 10,000 products whose popularity falls off as one over rank, the mug at 250
+// card requests a second, about 2,450 a second across the shop, 30-second copies, about
+// 90% hits, so about 245 fills a second with a warm cache.
 export const SHOP = {
-  products: 50000, lookupsPerSecond: 4000, ttl: 30, fillMs: 20,
-  // The database can run 24 card builds at full speed at once (1,200 a second at 20 ms,
-  // three times the 400 a second a warm cache sends it); more than that share it, each
-  // going slower. The fill limit allows 20 at once (1,000 a second), one per server.
-  capacity: 24, limit: 20, timeoutMs: 100, waitMs: 100,
+  products: 10000, lookupsPerSecond: 2450, ttl: 30, fillMs: 20,
+  // The database can run 24 card builds at full speed at once (1,200 a second at 20 ms);
+  // more than that share it, each going slower. The fill limit allows 20 at once (1,000 a
+  // second). A build's database read is cut off at 50 ms; a waiter gives up at 100 ms.
+  capacity: 24, limit: 20, timeoutMs: 50, waitMs: 100,
 };
 
 // Zipf popularity: product i (from 1) is asked for in proportion to 1 / i^s.
@@ -66,7 +70,7 @@ export function popularity(n, s) {
 export function steadyHitRatio(p, rate, ttl) {
   return p.reduce((h, pi) => { const m = pi * rate * ttl; return h + pi * m / (1 + m); }, 0);
 }
-export const ZIPF_S = 1.14; // chosen so that steadyHitRatio is about 0.90 for SHOP
+export const ZIPF_S = 1; // one over rank, as in the shared model
 
 // An empty cache, second by second. Discrete time in 1 ms steps. Every key shares one fill
 // (a lease), so a key has at most one fill in flight and its other callers wait up to

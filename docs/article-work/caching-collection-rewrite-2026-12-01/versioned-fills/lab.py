@@ -1,12 +1,13 @@
 """Run every order "Versioned cache fills" describes against disposable Redis servers.
 
-Starts its own redis-server processes (the primary on 127.0.0.1:56404, any replica on a
+Starts its own redis-server processes (the primary on 127.0.0.1:56421, any replica on a
 Unix socket only), in temporary directories it removes afterwards. Records every step
 and reply in the JSON file given with --json.
 
     python lab.py --json results/redis-lab.json
 """
 import argparse
+import sys
 import json
 import os
 import shutil
@@ -18,7 +19,7 @@ import redis
 
 import fill_token as ft
 
-PORT = 56404
+PORT = 56421
 KEY = "card:north:mug"
 REV = "rev:north:mug"
 CARD20 = json.dumps({"name": "Blue mug", "price": "£20"})
@@ -243,7 +244,7 @@ redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3]) return 1"""
     for guarded in (False, True):
         c = fresh(s); n = "snapshot restore, " + ("token and run_id" if guarded else "token only")
         if guarded:
-            f = ft.Fill(c, KEY); f.token = tok
+            f = ft.Fill(c, KEY, lifetime_ms=2000); f.token = tok   # long enough to outlive the restart
             step(n, "A", "reserve script (writes run_id)", f.reserve())
         else:
             step(n, "A", "reserve", c.set(KEY, "filling:" + tok, nx=True, px=2000))
@@ -320,6 +321,39 @@ redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3]) return 1"""
     step(n, "B", "notes the new run_id, reads revision 2", run2 != run)
     step(n, "B", "publish revision 2, checking run_id", c.eval(ft.PUBLISH_REVISION_ON_RUN, 2, KEY, REV, 2, CARD22, 30000, run2))
     R[n] = outcome(n, c)
+
+    # 18. A fill whose read fails: without a release its placeholder blocks the key for
+    # its whole lifetime; with one, the next miss reserves at once.
+    for released in (False, True):
+        c = fresh(s); n = "failed fill, " + ("released" if released else "not released")
+        f = ft.Fill(c, KEY)
+        step(n, "A", f"reserve script, PX {ft.FILLING_MS}", f.reserve())
+        step(n, "A", "reads the source: error", "database timeout")
+        if released:
+            step(n, "A", "release script", f.release())
+        step(n, "B", "GET 5 ms later", (time.sleep(0.005), c.get(KEY))[1])
+        b = ft.Fill(c, KEY)
+        step(n, "B", "reserve script", b.reserve())
+        R[n] = {"B reserved": b.reserved, "pttl_ms": c.pttl(KEY)}
+
+    # 19. A late release never removes someone else's claim.
+    c = fresh(s); n = "late release after a delete"
+    a = ft.Fill(c, KEY); b = ft.Fill(c, KEY)
+    step(n, "A", "reserve script", a.reserve())
+    step(n, "update", "commit £22; DEL", c.delete(KEY))
+    step(n, "B", "reserve script", b.reserve())
+    step(n, "A", "release script", a.release())
+    R[n] = {"B still holds the key": c.get(KEY).startswith("filling:" + b.token)}
+
+    # 20. A snapshot restore also brings back a card that a delete had removed.
+    c = fresh(s); n = "snapshot restore brings back a deleted card"
+    step(n, "A", "SET £20 card PX 30000", c.set(KEY, CARD20, px=30000))
+    step(n, "redis", "SAVE (snapshot)", c.save())
+    step(n, "update", "commit £22; DEL", c.delete(KEY))
+    s.proc.terminate(); s.proc.wait(5)
+    s.start(); c = s.client()
+    R[n] = outcome(n, c)
+    os.remove(os.path.join(s.dir, "dump.rdb"))
     return R
 
 
@@ -339,7 +373,7 @@ def failover_cases(R):
             tok = "a" * 40
             if name.startswith("token"):
                 if guarded:
-                    f = ft.Fill(p, KEY); f.token = tok
+                    f = ft.Fill(p, KEY, lifetime_ms=2000); f.token = tok
                     step(n, "A", "reserve script on the primary", f.reserve())
                 else:
                     step(n, "A", "reserve on the primary", p.set(KEY, "filling:" + tok, nx=True, px=2000))
@@ -384,7 +418,9 @@ def main():
     s = Server()
     try:
         env = dict(os.environ, REDIS_URL=f"redis://127.0.0.1:{PORT}/0")
-        out = subprocess.run(["python", os.path.join(os.path.dirname(__file__), "test_late_save.py")],
+        here = os.path.dirname(os.path.abspath(__file__))
+        out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                              "test_late_save.py"], cwd=here,
                              env=env, capture_output=True, text=True, check=True).stdout
         R["test_late_save.py"] = out.strip().splitlines()
     finally:

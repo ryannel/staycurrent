@@ -51,6 +51,8 @@ export const coalesce = laneScene({
 });
 
 // ---- Bounding the wait -----------------------------------------------------------------
+// One server: request 1 starts the fill, requests 2 and 3 join it. Each has its own 100 ms
+// limit; the build's database read is cut off at 50 ms.
 const deadline = (lane, at) => [{ ticks: lane, from: at, to: at, every: 1, colour: BAD }, { mark: lane, at, label: 'limit' }];
 export const deadlineScene = laneScene({
   title: 'Bounding the wait',
@@ -61,32 +63,32 @@ export const deadlineScene = laneScene({
   variants: {
     quick: {
       items: [
-        { dot: 'r1', at: 0, colour: ASK }, wait('r1', 2, 70), ...deadline('r1', 100), { event: 'r1', at: 70, label: 'card', colour: CARD },
-        { dot: 'r2', at: 20, colour: ASK }, wait('r2', 22, 70), ...deadline('r2', 120), { event: 'r2', at: 70, label: 'card', colour: CARD },
-        { dot: 'r3', at: 40, colour: ASK }, wait('r3', 42, 70), ...deadline('r3', 140), { event: 'r3', at: 70, label: 'card', colour: CARD },
-        { bar: 'db', from: 0.5, to: 70, colour: DB, label: 'build: 70 ms' },
-        { event: 'db', at: 70, label: 'saved', colour: CARD },
+        { dot: 'r1', at: 0, colour: ASK }, wait('r1', 2, 40), ...deadline('r1', 100), { event: 'r1', at: 40, label: 'card', colour: CARD },
+        { dot: 'r2', at: 15, colour: ASK }, wait('r2', 17, 40), ...deadline('r2', 115), { event: 'r2', at: 40, label: 'card', colour: CARD },
+        { dot: 'r3', at: 30, colour: ASK }, wait('r3', 32, 40), ...deadline('r3', 130), { event: 'r3', at: 40, label: 'card', colour: CARD },
+        { bar: 'db', from: 0.5, to: 40, colour: DB, label: 'build: 40 ms' },
+        { event: 'db', at: 40, label: 'saved', colour: CARD },
       ],
-      outcome: ['The fill lands at 70 ms, inside every limit', 'Card at 70 ms, inside every limit'],
+      outcome: ['The fill lands at 40 ms, inside every limit', 'Card at 40 ms, inside every limit'],
     },
     slow: {
       items: [
-        { dot: 'r1', at: 0, colour: ASK }, wait('r1', 2, 100), { event: 'r1', at: 100, label: 'fallback', colour: TOKEN },
-        { dot: 'r2', at: 20, colour: ASK }, wait('r2', 22, 100), { event: 'r2', at: 100, label: 'fallback', colour: TOKEN },
-        { dot: 'r3', at: 130, colour: ASK }, wait('r3', 132, 220), { mark: 'r3', at: 175, label: 'starts it again' },
-        { bar: 'db', from: 0.5, to: 100, colour: BAD, label: 'build, too slow', opacity: 0.8 },
-        { event: 'db', at: 100, label: 'cancelled', colour: BAD },
-        { bar: 'db', from: 130.5, to: 220, colour: BAD, opacity: 0.8 },
+        { dot: 'r1', at: 0, colour: ASK }, wait('r1', 2, 50), { event: 'r1', at: 50, label: 'fallback', colour: TOKEN },
+        { dot: 'r2', at: 20, colour: ASK }, wait('r2', 22, 50), { event: 'r2', at: 50, label: 'fallback', colour: TOKEN },
+        { dot: 'r3', at: 130, colour: ASK }, wait('r3', 132, 180), { mark: 'r3', at: 155, label: 'starts it again' },
+        { bar: 'db', from: 0.5, to: 50, colour: BAD, label: 'build, too slow', opacity: 0.8 },
+        { event: 'db', at: 50, label: 'cut off', colour: BAD },
+        { bar: 'db', from: 130.5, to: 180, colour: BAD, opacity: 0.8 },
       ],
-      outcome: ['Cancelled at 100 ms: nothing saved, and the next miss starts over', 'Cancelled: nothing saved'],
+      outcome: ['Cut off at 50 ms: nothing saved, and the next miss starts over', 'Cut off: nothing saved'],
     },
   },
   alts: {
-    quick: 'Three requests miss at 0, 20 and 40 ms and wait on one fill, each with a 100 ms limit of its own. The build takes 70 ms, so all three get the card inside their limits.',
-    slow: 'The database has slowed and the build needs more than its 100 ms time limit. It is cancelled at 100 ms and saves nothing; the two waiting requests get their fallback. A request arriving at 130 ms misses again and starts the same build over.',
+    quick: 'Three requests on one server miss at 0, 15 and 30 ms and wait on one fill, each with a 100 ms limit of its own. The build takes 40 ms, inside its 50 ms database limit, so all three get the card inside their limits.',
+    slow: 'The database has slowed and the build needs more than its 50 ms limit. Its read is cut off at 50 ms and it saves nothing; the two requests waiting on it get the failure at once and show their fallback. A request arriving at 130 ms misses again and starts the same build over.',
   },
-  textAlternative: 'Fill in time: three requests wait on one fill, each with its own 100 ms limit; the build takes 70 ms and all three get the card. Fill too slow: the build would take longer than its own 100 ms limit, so it is cancelled and nothing is saved; the waiting requests take their fallback, and the next request to arrive starts the same build again.',
-  caption: 'Each waiter has its own 100 ms limit, and the build has one too. A build that cannot finish in time is cancelled and saves nothing, so the next caller starts it over.',
+  textAlternative: 'Fill in time: three requests wait on one fill, each with its own 100 ms limit; the build takes 40 ms and all three get the card. Fill too slow: the build would take longer than its 50 ms database limit, so it is cut off and nothing is saved; the waiting requests get the failure straight away and show their fallback, and the next request to arrive starts the same build again.',
+  caption: 'Each waiter has its own 100 ms limit, and the build’s database read has one of 50 ms. A build cut off at its limit saves nothing; its waiters get their fallback at once, and the next caller starts it over.',
 });
 
 // ---- A lease across servers ------------------------------------------------------------
@@ -109,10 +111,10 @@ export const lease = laneScene({
     },
     lease: {
       items: [
-        { bar: 'redis', from: 0.4, to: 20.4, colour: TOKEN, label: 'loading:7f3a' },
+        { bar: 'redis', from: 0.4, to: 20.4, colour: TOKEN, label: 'filling:7f3a…' },
         { bar: 'redis', from: 20.4, to: 40, colour: CARD, label: '£20 card' },
         { dot: 's1', at: 0, colour: ASK }, { bar: 's1', from: 0.4, to: 20.4, colour: DB }, { mark: 's1', at: 10, label: 'took the lease: reads' },
-        { dot: 's2', at: 4, colour: ASK }, { ticks: 's2', from: 4.4, to: 19.4, every: 5 }, { event: 's2', at: 24.4, label: 'hit', colour: CARD }, { mark: 's2', at: 12, label: 'sees loading: waits' },
+        { dot: 's2', at: 4, colour: ASK }, { ticks: 's2', from: 4.4, to: 19.4, every: 5 }, { event: 's2', at: 24.4, label: 'hit', colour: CARD }, { mark: 's2', at: 12, label: 'sees filling: waits' },
         { dot: 's3', at: 8, colour: ASK }, { ticks: 's3', from: 8.4, to: 18.4, every: 5 }, { event: 's3', at: 23.4, label: 'hit', colour: CARD },
         { dot: 's4', at: 12, colour: ASK }, { ticks: 's4', from: 12.4, to: 17.4, every: 5 }, { event: 's4', at: 22.4, label: 'hit', colour: CARD },
       ],
@@ -121,7 +123,7 @@ export const lease = laneScene({
   },
   alts: {
     none: 'The mug’s card has expired. Four servers miss it 4 ms apart, and each reads the database for 20 ms and saves its own copy: four database reads.',
-    lease: 'Server 1 misses first and reserves the key with a placeholder, loading:7f3a, then reads the database. Servers 2, 3 and 4 miss, find the placeholder, and look again every 5 ms. When server 1 saves the card at about 20 ms, their next look is a hit: one database read.',
+    lease: 'Server 1 misses first and reserves the key with a placeholder, filling:7f3a…, then reads the database. Servers 2, 3 and 4 miss, find the placeholder, and look again every 5 ms. When server 1 saves the card at about 20 ms, their next look is a hit: one database read.',
   },
   textAlternative: 'No lease: four servers miss the mug’s card a few milliseconds apart, and each reads the database. Lease: the first server to miss stores a placeholder holding its token in the card’s key, only if the key is empty, and reads the database. The other servers find the placeholder, wait and look again every 5 ms, and hit once the card is saved. Four misses become one database read.',
   caption: 'Four servers miss the mug’s card. With a lease, the first reserves the key with a placeholder; the others see it, look again every few milliseconds, and hit once the card is saved.',
@@ -133,11 +135,11 @@ export const leaseexpiry = laneScene({
   lanes: [['redis', 'card:north:mug'], ['A', 'Server A'], ['B', 'Server B'], ['C', 'Server C']],
   span: 300, axis: [0, 100, 200, 300],
   defaultVariant: 'stall',
-  actions: [{ value: 'stall', label: 'Holder stalls' }, { value: 'crash', label: 'Holder dies' }],
+  actions: [{ value: 'stall', label: 'Holder stalls' }, { value: 'crash', label: 'Holder dies' }, { value: 'fails', label: 'Holder’s read fails' }],
   variants: {
     stall: {
       items: [
-        { bar: 'redis', from: 0, to: 200, colour: TOKEN, label: 'loading:A' },
+        { bar: 'redis', from: 0, to: 200, colour: TOKEN, label: 'filling:A' },
         { vline: 200, label: 'lease lapses', anchor: 'end' },
         { bar: 'redis', from: 210, to: 230, colour: TOKEN },
         { bar: 'redis', from: 230, to: 300, colour: CARD, label: 'B’s card' },
@@ -150,23 +152,36 @@ export const leaseexpiry = laneScene({
     },
     crash: {
       items: [
-        { bar: 'redis', from: 0, to: 200, colour: TOKEN, label: 'loading:A' },
+        { bar: 'redis', from: 0, to: 200, colour: TOKEN, label: 'filling:A' },
         { vline: 200, label: 'lease lapses', anchor: 'end' },
         { bar: 'redis', from: 210, to: 230, colour: TOKEN },
         { bar: 'redis', from: 230, to: 300, colour: CARD, label: 'C’s card' },
         { dot: 'A', at: 0, colour: ASK }, { event: 'A', at: 30, label: 'dies', colour: BAD },
-        { dot: 'B', at: 20, colour: ASK }, { ticks: 'B', from: 25, to: 115, every: 10 }, { event: 'B', at: 130, label: 'fallback', colour: TOKEN }, { mark: 'B', at: 70, label: 'waits' },
+        { dot: 'B', at: 20, colour: ASK }, { ticks: 'B', from: 25, to: 115, every: 10 }, { event: 'B', at: 120, label: 'fallback', colour: TOKEN }, { mark: 'B', at: 70, label: 'waits' },
         { dot: 'C', at: 210, colour: ASK }, { bar: 'C', from: 211, to: 230, colour: DB }, { event: 'C', at: 258, label: 'saved', colour: CARD }, { mark: 'C', at: 150, label: 'takes over after the lapse' },
       ],
       outcome: ['B falls back at its limit; C fills once the lease lapses', 'B falls back; C takes over'],
+    },
+    fails: {
+      items: [
+        { bar: 'redis', from: 0, to: 52, colour: TOKEN, label: 'filling:A' },
+        { bar: 'redis', from: 56, to: 78, colour: TOKEN },
+        { bar: 'redis', from: 78, to: 150, colour: CARD },
+        { bar: 'redis', from: 150, to: 300, colour: CARD, label: 'B’s card' },
+        { dot: 'A', at: 0, colour: ASK }, { bar: 'A', from: 1, to: 50, colour: BAD, opacity: 0.8 }, { event: 'A', at: 52, label: 'read fails: releases', colour: BAD },
+        { dot: 'B', at: 20, colour: ASK }, { ticks: 'B', from: 25, to: 55, every: 10 }, { bar: 'B', from: 57, to: 77, colour: DB }, { event: 'B', at: 80, label: 'saved', colour: CARD }, { mark: 'B', at: 150, label: 'finds the key empty, takes over' },
+        { dot: 'C', at: 210, colour: ASK }, { event: 'C', at: 232, label: 'hit', colour: CARD },
+      ],
+      outcome: ['A gives the lease back at once; B fills without waiting it out', 'A releases; B fills at once'],
     },
   },
   alts: {
     stall: 'Server A takes a 200 ms lease and starts reading, then stalls. The lease lapses at 200 ms. Server B misses, takes its own lease, reads and saves its card at 230 ms. When A finally tries to save at 250 ms, its token has gone and the save is refused. Server C then hits B’s card. Two reads, one saved card.',
     crash: 'Server A takes a 200 ms lease and dies. Server B misses, finds A’s placeholder and looks again every few milliseconds, then reaches its own 100 ms limit and takes its fallback. The lease lapses at 200 ms; server C misses, finds the key empty, takes a lease, reads and saves the card.',
+    fails: 'Server A takes the lease, but its database read fails at its 50 ms limit. A deletes its own placeholder at once. Server B, which has been waiting, finds the key empty on its next look, takes the lease itself, reads and saves the card at about 78 ms. Server C later hits it.',
   },
-  textAlternative: 'Holder stalls: the holder’s lease lapses while it is still working, a second server takes a lease and fills the card, and the first holder’s late save is refused because its token has gone. Two database reads, one saved card, no wrong price. Holder dies: the waiting server keeps finding the dead holder’s placeholder until its own 100 ms limit, then takes its fallback. Once the lease lapses, the next server to miss takes over and fills the card.',
-  caption: 'A lease is a right to fill that runs out by itself. If the holder stalls past it, a second fill starts; if the holder dies, waiters fall back until it lapses and someone else takes over.',
+  textAlternative: 'Holder stalls: the holder’s lease lapses while it is still working, a second server takes a lease and fills the card, and the first holder’s late save is refused because its token has gone. Two database reads, one saved card, no wrong price. Holder dies: the waiting server keeps finding the dead holder’s placeholder until its own 100 ms limit, then takes its fallback. Once the lease lapses, the next server to miss takes over and fills the card. Holder’s read fails: the holder gives the lease back at once, and a waiting server takes it over on its next look and fills the card.',
+  caption: 'A lease is a right to fill that runs out by itself. If the holder stalls past it, a second fill starts; if the holder dies, waiters fall back until it lapses; if its read fails, it gives the lease back and a waiter takes over.',
 });
 
 // ---- One token, or a separate lock -----------------------------------------------------
@@ -192,7 +207,7 @@ export const onetoken = laneScene({
     },
     token: {
       items: [
-        { bar: 'key', from: 8, to: 60, colour: TOKEN, label: 'loading:A' },
+        { bar: 'key', from: 8, to: 60, colour: TOKEN, label: 'filling:A' },
         { bar: 'key', from: 70, to: 80, colour: TOKEN },
         { bar: 'key', from: 80, to: 100, colour: CARD, label: '£22' },
         { mark: 'lock', at: 50, label: 'no separate lock' },

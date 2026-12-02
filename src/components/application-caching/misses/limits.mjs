@@ -8,12 +8,13 @@ const DB = '--db', TOKEN = '--c2', CARD = '--cache', BAD = '--miss';
 const outcome = (now, at, W, H, lines, small) => now >= at ? text(W / 2, H - 18, lines[small ? 1 : 0], { size: small ? 19 : 20, weight: 600 }) : '';
 
 // ---- Builds in flight against a burst of different misses -------------------------------
-// Four misses a millisecond, each for a different card, for 120 ms. The database runs 24
-// builds at full speed; more share it. A build needs 20 ms of work and is cancelled at 100 ms.
+// The shop's 2,450 requests a second, all missing different cards, for 120 ms. The database
+// runs 24 builds at full speed; more share it. A build needs 20 ms of work and its read is
+// cut off at 50 ms.
 const SPAN = 120;
 function burst(limit) {
   const flights = [], frames = [];
-  let done = 0, refused = 0, cancelled = 0;
+  let done = 0, refused = 0, cancelled = 0, carry = 0;
   for (let ms = 0; ms <= SPAN; ms++) {
     const n = flights.length, speed = n ? Math.min(1, SHOP.capacity / n) : 1;
     for (let i = flights.length - 1; i >= 0; i--) {
@@ -21,7 +22,8 @@ function burst(limit) {
       if (f.work >= SHOP.fillMs) { flights.splice(i, 1); done++; }
       else if (ms - f.start >= SHOP.timeoutMs) { flights.splice(i, 1); cancelled++; }
     }
-    for (let k = 0; k < 4; k++) {
+    carry += SHOP.lookupsPerSecond / 1000;
+    for (; carry >= 1; carry--) {
       if (flights.length >= limit) refused++;
       else flights.push({ start: ms, work: 0 });
     }
@@ -69,26 +71,26 @@ function drawAdmission(t, variant, small) {
     [`each build now takes ${each} ms`, f.slow > 1 ? BAD : '--muted'],
     [`saved: ${f.done}`, CARD],
     [`refused, reduced card: ${f.refused}`, TOKEN],
-    [`cancelled at 100 ms: ${f.cancelled}`, BAD],
+    [`cut off at ${SHOP.timeoutMs} ms: ${f.cancelled}`, BAD],
   ];
   rowsC.forEach(([label, colour], i) => {
     const xx = small ? cx : cx + (i % 2) * 330, yy = small ? cy + i * 34 : cy + Math.floor(i / 2) * 34;
     s += `<circle cx="${xx + 6}" cy="${yy - 6}" r="6" fill="var(${colour})"/>`;
     s += text(xx + 20, yy, label, { size: 17, anchor: 'start' });
   });
-  s += text(small ? 24 : 30, small ? 30 : 28, small ? `${ms} ms after the cache empties` : `${ms} ms after the cache empties · 4 different misses a millisecond`, { size: small ? 15 : 16, colour: '--muted', anchor: 'start' });
+  s += text(small ? 24 : 30, small ? 30 : 28, small ? `${ms} ms after the cache empties` : `${ms} ms after the cache empties · about 2.5 different misses a millisecond`, { size: small ? 15 : 16, colour: '--muted', anchor: 'start' });
   const end = bursts[variant] ?? bursts.none, last = end[SPAN];
   const lines = {
     none: [`No limit: ${last.n} builds crawl along, ${last.done} saved in 120 ms`, `No limit: ${last.done} saved, ${last.n} crawling`],
-    limit: [`Limit: ${last.done} saved, ${last.refused} reduced cards, none cancelled`, `Limit: ${last.done} saved, none cancelled`],
+    limit: [`Limit: ${last.done} saved, ${last.refused} reduced cards, none cut off`, `Limit: ${last.done} saved, none cut off`],
   };
   s += outcome(now, 8.4, W, H, lines[variant] ?? lines.none, small);
   return svg(s, small, W, H);
 }
 const lastNone = bursts.none[SPAN], lastLimit = bursts.limit[SPAN];
 const admissionAlts = {
-  none: `Misses for different cards arrive four a millisecond. With no limit every one starts a build. Past 24 at once the database shares itself among them and each build slows; after 120 ms, ${lastNone.n} builds are in flight, each taking about ${Math.round(SHOP.fillMs * lastNone.slow)} ms, only ${lastNone.done} have been saved and ${lastNone.cancelled} have been cancelled at their 100 ms limit.`,
-  limit: `The same misses with a limit of 20 builds at once. The database never slows; builds finish in 20 ms and are saved, ${lastLimit.done} in 120 ms, and the ${lastLimit.refused} misses that find all 20 places taken are refused at once and given a reduced card. None is cancelled.`,
+  none: `Misses for different cards arrive about two and a half a millisecond. With no limit every one starts a build. Past 24 at once the database shares itself among them and each build slows; after 120 ms, ${lastNone.n} builds are in flight, each taking about ${Math.round(SHOP.fillMs * lastNone.slow)} ms, only ${lastNone.done} have been saved and ${lastNone.cancelled} have been cut off at their ${SHOP.timeoutMs} ms limit.`,
+  limit: `The same misses with a limit of 20 builds at once. The database never slows; builds finish in 20 ms and are saved, ${lastLimit.done} in 120 ms, and the ${lastLimit.refused} misses that find all 20 places taken are refused at once and given a reduced card. None is cut off.`,
 };
 export const admission = makeScene({
   title: 'A limit on builds in flight',
@@ -99,11 +101,11 @@ export const admission = makeScene({
   alt: admissionAlts.none,
   altFor: v => admissionAlts[v] ?? admissionAlts.none,
   textAlternative: `${admissionAlts.none} ${admissionAlts.limit}`,
-  caption: 'The cache has just emptied and misses for different cards arrive four a millisecond. Each square is a build in flight; the database runs 24 at full speed. Computed from the shop model.',
+  caption: 'The cache has just emptied and misses for different cards arrive about two and a half a millisecond. Each square is a build in flight; the database runs 24 at full speed. Computed from the shop model.',
 });
 
 // ---- The shop model: an outage and a restart ----------------------------------------------
-const usual = 403; // fills a second with a warm cache (evidence/models-output.txt)
+const usual = 212; // fills a second with a warm cache (evidence/models-output.txt)
 const CAP = SHOP.capacity * 1000 / SHOP.fillMs / usual, LIM = SHOP.limit * 1000 / SHOP.fillMs / usual;
 function chart(rows, { event, limit }, t, small, lines) {
   const RD = 10, now = t * RD;
@@ -165,9 +167,9 @@ const restartLines = {
   limit: ['Token and limit: every build finishes, and the cache refills', 'With a limit: the cache refills'],
 };
 const restartAlts = {
-  each: `The cache restarts empty at time 0. If every miss reads the database, builds started jump to about eight times the warm cache’s load, far above what the database can run at full speed. Builds slow, time out and save little, and from then on about ${pc(share(recovery.each, 5, 20, 5))} of requests get nothing in time and the hit ratio stays near ${pc(share(recovery.each, 5, 20, 2))}.`,
-  lease: `With one fill per key through the token, builds started still run at nearly four times the usual load, above the database’s full speed. The hit ratio stalls near ${pc(share(recovery.lease, 5, 20, 2))} and nearly half the requests get nothing in time.`,
-  limit: `With the token and a limit of 20 builds at once, builds started stay under the limit, below full speed. In the first quarter second about three requests in four get full cards and the rest reduced cards; reduced cards fade within about two seconds, and the hit ratio passes 80% after about two and a half seconds and approaches 90% by ten.`,
+  each: `The cache restarts empty at time 0. If every miss reads the database, builds started jump to about nine times the warm cache’s load, far above what the database can run at full speed. Builds slow, are cut off at their limit and save little, and from then on about ${pc(share(recovery.each, 5, 20, 5))} of requests get nothing in time and the hit ratio stays near ${pc(share(recovery.each, 5, 20, 2))}.`,
+  lease: `With one fill per key through the token, builds started still run at about seven times the usual load, above the database’s full speed. The hit ratio stalls near ${pc(share(recovery.lease, 5, 20, 2))} and about ${pc(share(recovery.lease, 5, 20, 5))} of requests get nothing in time.`,
+  limit: `With the token and a limit of 20 builds at once, builds started stay under the limit, below full speed. In the first quarter second about three requests in four get full cards and the rest reduced cards; reduced cards fade within about two seconds, and the hit ratio passes 80% after about three and a half seconds and is back near 90% by ten.`,
 };
 export const restart = makeScene({
   title: 'An empty cache refills',
@@ -183,10 +185,10 @@ export const restart = makeScene({
 
 const outageLines = {
   down: ['No limit: every request waits and none gets its card', 'No limit: nobody gets a card'],
-  downlimit: ['With the limit: a quarter get full cards, the rest reduced ones', 'Limit: a quarter full, the rest reduced'],
+  downlimit: ['With the limit: two in five get full cards, the rest reduced ones', 'Limit: two in five full, the rest reduced'],
 };
 const outageAlts = {
-  down: 'The cache becomes unreachable at time 0. Every request needs a build, about ten times the warm cache’s load, with no token to share them. The database slows until every build times out, and from then on no request gets its card in time.',
+  down: 'The cache becomes unreachable at time 0. Every request needs a build, more than ten times the warm cache’s load, with no token to share them. The database slows until every build is cut off at its limit, and from then on no request gets its card in time.',
   downlimit: `The same outage with the fill limit. Builds started stay at the limit, below the database’s full speed, so every admitted build finishes. About ${pc(share(recovery.downlimit, 1, 20, 3))} of requests get full cards and the other ${pc(share(recovery.downlimit, 1, 20, 4))} get reduced cards at once.`,
 };
 export const outage = makeScene({

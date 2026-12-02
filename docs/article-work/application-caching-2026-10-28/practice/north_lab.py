@@ -5,7 +5,7 @@ The lab starts its own disposable Redis and PostgreSQL servers in a temporary
 directory, checks it is talking to them and nothing else, runs each case with
 assertions, and removes both servers and their files when it finishes.
 
-    python north_lab.py                     # every case, about ten seconds
+    python north_lab.py                     # every case, about fifteen seconds
     python north_lab.py --library-defaults  # also stall a client left at its defaults
                                             # (adds about a minute)
 
@@ -125,7 +125,7 @@ class PostgresServer:
 
     def start(self):
         subprocess.run([self.bindir / "initdb", "-D", self.data, "-U", "lab",
-                        "--auth=trust", "--no-sync"], check=True,
+                        "--auth=trust", "--no-sync", "-E", "UTF8", "--no-locale"], check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         options = (f"-p {self.port} -k {self.sockets} -c listen_addresses='' "
                    "-c fsync=off -c synchronous_commit=off")
@@ -138,7 +138,25 @@ class PostgresServer:
             self.version = conn.execute("show server_version").fetchone()[0]
         assert Path(data).resolve() == self.data.resolve(), "connected to another PostgreSQL"
 
+    def processes(self):
+        """This server's own processes: its postmaster and the postmaster's children."""
+        postmaster = int((self.data / "postmaster.pid").read_text().split()[0])
+        children = subprocess.run(["pgrep", "-P", str(postmaster)], capture_output=True,
+                                  text=True).stdout.split()
+        return [postmaster] + [int(pid) for pid in children]
+
+    def pause(self):
+        self.paused = self.processes()
+        for pid in self.paused:
+            os.kill(pid, signal.SIGSTOP)              # PostgreSQL stops answering
+
+    def resume(self):
+        for pid in getattr(self, "paused", []):
+            os.kill(pid, signal.SIGCONT)
+        self.paused = []
+
     def stop(self):
+        self.resume()
         subprocess.run([self.bindir / "pg_ctl", "-D", self.data, "-m", "immediate",
                         "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -207,7 +225,11 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     def fresh():
         plain.flushall()
         cards.counts.clear()
-        cards.errors_in_a_row, cards.skip_until = 0, 0.0
+        cards.errors_in_a_row, cards.skip_until, cards.probing = 0, 0.0, False
+
+    def placeholder(k):
+        held = plain.get(k)
+        return held is not None and held.startswith(b"filling:")
 
     # 1. Miss, guarded fill, hit, with every command Redis received.
     fresh()
@@ -230,6 +252,10 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     assert stored["context"] == ["north", "mug", "en-GB", "GBP", "public"]
     pttl = plain.pttl(key)
     assert 29000 < pttl <= 30000, pttl
+    if monitor:
+        reserve = next(line for line in trace if '"filling:' in line)
+        assert '"PX" "200"' in reserve, reserve                  # the 200 ms token
+        assert not any('"HELLO"' in line or '"SCRIPT"' in line for line in trace), trace
     report("miss, fill and hit", f"miss filled £20.00 in {first_ms:.1f} ms, then a hit in "
            f"{second_ms:.2f} ms; saved for {pttl / 1000:.1f} s", trace=trace,
            stored=plain.get(key).decode())
@@ -260,17 +286,18 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     report("cached absence", f"teapot not found, kept {absent_ttl / 1000:.1f} s; "
            "the second request did not reach the database")
 
-    # 5. An entry another release wrote is left in place.
+    # 5. A format the code does not know, under its own key (a format change made
+    #    without bumping the v1 in the key): refused, and left in place.
     fresh()
     newer = '{"format":2,"context":["north","mug","en-GB","GBP","public"],' \
             '"found":true,"card":{"name":"Blue mug","price_pence":2000}}'
     plain.set(key, newer, ex=30)
     got = cards.card(mug())
     assert got.card["price"] == "20.00"
-    assert plain.get(key).decode() == newer, "the newer release's entry was overwritten"
+    assert plain.get(key).decode() == newer, "the unknown entry was overwritten"
     assert cards.counts["unusable"] == 1 and cards.counts["saved"] == 0
-    report("unusable entry", "format 2 entry refused, card built from the database, "
-           "entry left in place")
+    report("unusable entry", "a format 2 value under the v1 key was refused, the card "
+           "built from the database, and the entry left in place")
 
     # 6. An entry whose context does not match its key is unusable too.
     fresh()
@@ -281,28 +308,36 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     assert cards.counts["unusable"] == 1
     report("context check", "an entry naming south's context under north's key was refused")
 
-    # 7. The late save, without a token and with one.
+    # 7. The late save: the overview's unguarded sketch, then the guarded read path,
+    #    with the price change run inside the fill, between the read and the save.
+    def change(amount):
+        return lambda: nc.change_price(db, cards, "north", "mug", "GBP", "public", amount)
+
+    def sketch(c):                                  # the overview's few lines
+        saved = plain.get(nc.card_key(c))
+        if saved is not None:
+            return json.loads(saved)["card"]
+        [answer] = nc.fetch_cards(db, [c], 0.05)
+        plain.set(nc.card_key(c), nc.stored(c, answer, time.time()), ex=30)
+        return answer.card
+
     fresh()
-    assert plain.get(key) is None                              # a miss
-    with psycopg.connect(pg.dsn) as conn:
-        old = conn.execute("select amount::text from prices where shop='north' and "
-                           "product='mug' and currency='GBP' and audience='public'").fetchone()[0]
-    nc.change_price(db, cards, "north", "mug", "GBP", "public", "22.00")  # commit, delete
-    plain.set(key, json.dumps({"price": old}), ex=30)           # the late save lands
-    without = json.loads(plain.get(key))["price"]
-    assert without == "20.00"
-    nc.change_price(db, cards, "north", "mug", "GBP", "public", "20.00")
+    with patched_fetch(after=change("22.00")):
+        sketched = sketch(mug())
+    without = json.loads(plain.get(key))["card"]["price"]
+    without_ttl = plain.ttl(key)
+    assert sketched["price"] == "20.00" and without == "20.00" and without_ttl > 25
+    change("20.00")()
     fresh()
-    with patched_fetch(after=lambda: nc.change_price(db, cards, "north", "mug", "GBP",
-                                                     "public", "22.00")):
+    with patched_fetch(after=change("22.00")):
         during = cards.card(mug())
     assert during.card["price"] == "20.00"           # what this request read, before the commit
     assert cards.counts["save refused: token gone"] == 1 and plain.get(key) is None
     after = cards.card(mug())
     assert after.card["price"] == "22.00"
-    report("late save", "without a token the late £20.00 was cached; with one the save was "
-           "refused and the next request filled £22.00")
-    nc.change_price(db, cards, "north", "mug", "GBP", "public", "20.00")
+    report("late save", f"the unguarded sketch cached the late £20.00 for {without_ttl} s; "
+           "the guarded read path's save was refused and the next request filled £22.00")
+    change("20.00")()
 
     # 8. A second request waits for the first request's fill instead of filling too.
     fresh()
@@ -318,7 +353,20 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     report("waiting for a fill", f"the second request found the token, waited "
            f"{waited_ms:.0f} ms and got the first request's card; 1 database fill")
 
-    # 9. A fill slower than its token's lifetime may not save.
+    # 9. A holder that dies: waiters give up at their deadline without reading the
+    #    database, and the first request after the token lapses fills.
+    fresh()
+    assert plain.eval(nc.RESERVE, 1, key, "d" * 40, 200) == 1   # reserved, then gone
+    gave_up, gave_up_ms = took(lambda: cards.card(mug()))
+    assert isinstance(gave_up, Unavailable), gave_up
+    assert cards.counts["wait gave up"] == 1 and cards.counts["fill"] == 0
+    assert gave_up_ms < nc.CARD_DEADLINE * 1000, gave_up_ms
+    time.sleep(0.2)
+    assert cards.card(mug()).card["price"] == "20.00" and cards.counts["saved"] == 1
+    report("dead holder", f"a waiter gave up after {gave_up_ms:.0f} ms with no database read; "
+           "after the 200 ms token lapsed, the next request filled the card")
+
+    # 10. A fill slower than its token's lifetime may not save.
     fresh()
     short = CardCache(client, db, token_lifetime=0.02)
     with patched_fetch(after=lambda: time.sleep(0.04)):
@@ -327,7 +375,7 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     assert short.counts["save refused: token gone"] == 1
     report("expired token", "a fill that outlived its 20 ms token was returned but not saved")
 
-    # 10. A full cache refuses writes; the request still gets its card.
+    # 11. A full cache refuses writes; the request still gets its card.
     fresh()
     plain.config_set("maxmemory-policy", "noeviction")
     plain.config_set("maxmemory", 1)
@@ -348,22 +396,26 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     report("full cache", "OOM on the reservation and on the save; both requests got the "
            "plate's card from the database")
 
-    # 11. The database times out: Unavailable, and nothing saved as "not found".
+    # 12. A failed fill: the database times out. Unavailable, nothing saved as "not
+    #     found", and the token given back at once, so the next request can fill.
     fresh()
+    spoon = mug(product="spoon")
     locker = psycopg.connect(pg.dsn)
     locker.execute("lock table prices in access exclusive mode")
-    spoon = mug(product="spoon")
     outcome, outcome_ms = took(lambda: cards.card(spoon))
+    held_after = plain.get(nc.card_key(spoon))
     locker.rollback()
     locker.close()
     assert isinstance(outcome, Unavailable), outcome
-    assert cards.counts["fill failed"] == 1
-    held = plain.get(nc.card_key(spoon))
-    assert held is None or held.startswith(b"filling:"), held     # never an absence
-    assert outcome_ms < 100, outcome_ms
-    report("database timeout", f"Unavailable after {outcome_ms:.0f} ms; no absence saved")
+    assert cards.counts["fill failed"] == 1 and cards.counts["released"] == 1
+    assert held_after is None, held_after                          # no placeholder left
+    assert outcome_ms < nc.CARD_DEADLINE * 1000, outcome_ms
+    retry, retry_ms = took(lambda: cards.card(spoon))
+    assert retry.card["price"] == "4.00" and cards.counts["saved"] == 1
+    report("failed fill", f"the database timed out: Unavailable after {outcome_ms:.0f} ms, "
+           f"no absence saved, the token released; the next request filled in {retry_ms:.1f} ms")
 
-    # 12. The fill limit: one fill at a time, at most two waiting, each for 10 ms.
+    # 13. A refused fill: the fill limit turns a miss away. The token goes back too.
     fresh()
     release, entered = threading.Event(), threading.Semaphore(0)
     with patched_fetch(before=lambda: (entered.release(), release.wait(2))):
@@ -371,6 +423,7 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
         holder.start()
         entered.acquire(timeout=2)                     # the bowl's fill holds the slot
         refused, refused_ms = took(lambda: cards.card(mug(product="vase")))
+        vase_after = plain.get(nc.card_key(mug(product="vase")))
         patient = CardCache(client, db, slot_wait=0.5)  # waiters that may wait longer,
         waiters = [threading.Thread(target=lambda p=p: took(lambda: patient.card(mug(product=p))))
                    for p in ("jug", "plate")]          # so the queue can be seen full
@@ -384,35 +437,88 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
         for t in waiters:
             t.join()
     assert isinstance(refused, Unavailable) and cards.counts["fill refused: no slot"] == 1
-    assert 9 <= refused_ms < 30, refused_ms
+    assert vase_after is None and cards.counts["released"] == 1   # refused: let go at once
+    assert nc.SLOT_WAIT * 1000 - 1 <= refused_ms < nc.SLOT_WAIT * 1000 + 20, refused_ms
     assert isinstance(full, Unavailable) and patient.counts["fill refused: queue full"] == 1
     assert full_ms < 5, full_ms
-    report("fill limit", f"with the slot busy, a fill waited {refused_ms:.0f} ms and was refused; "
-           f"with two already queued, the next was refused in {full_ms:.1f} ms")
+    report("refused fill", f"with the slot busy, a fill waited {refused_ms:.0f} ms, was refused "
+           f"and released its token; with two already queued, the next was refused in "
+           f"{full_ms:.1f} ms")
 
-    # 13. Redis stalls: each lookup gives up at its limit, then the cache is skipped.
+    # 14. A stalled database: PostgreSQL's processes are paused mid-read, so
+    #     statement_timeout cannot fire. The client's own limit ends the read.
     fresh()
-    nc_cool = nc.COOL_OFF
+    bowl = mug(product="bowl")
+    with patched_fetch(before=pg.pause):
+        stalled_db, stalled_db_ms = took(lambda: cards.card(bowl))
+    meanwhile, meanwhile_ms = took(lambda: cards.card(mug(product="jug")))
+    held_bowl = plain.get(nc.card_key(bowl))
+    pg.resume()
+    assert isinstance(stalled_db, Unavailable), stalled_db
+    assert stalled_db_ms < nc.CARD_DEADLINE * 1000, stalled_db_ms
+    assert held_bowl is None                                   # the token was released
+    # The slot was free for the next miss, which met the same stalled database and
+    # was cut off at its limit too, instead of being refused for want of a slot.
+    assert isinstance(meanwhile, Unavailable) and meanwhile_ms < nc.CARD_DEADLINE * 1000
+    assert cards.counts["fill failed"] == 2 and cards.counts["fill refused: no slot"] == 0
+    time.sleep(0.3)
+    assert cards.card(bowl).card["price"] == "24.00"           # the pool recovered
+    report("stalled database", f"PostgreSQL paused mid-read: Unavailable after "
+           f"{stalled_db_ms:.0f} ms, the token and the slot given back; the next miss was "
+           f"cut off after {meanwhile_ms:.0f} ms too; once resumed, the database answered")
+
+    # 15. Redis stalls: each lookup gives up at its limit, then the cache is skipped.
+    fresh()
     cards.card(mug())                                  # warm the mug's card
     r.pause()
     stalled = [took(lambda: cards.card(mug())) for _ in range(8)]
+    # After the cool-off, with Redis still frozen, only one call tries it again.
+    time.sleep(nc.COOL_OFF + 0.05)
+    tried_before = cards.counts["cache timeout"]
+    burst = []
+    workers = [threading.Thread(target=lambda: burst.append(took(lambda: cards.card(mug()))))
+               for _ in range(8)]
+    for t in workers:
+        t.start()
+    for t in workers:
+        t.join()
+    probes = cards.counts["cache timeout"] - tried_before
     r.resume()
     assert all(isinstance(a, Found) and a.card["price"] == "20.00" for a, _ in stalled)
     slowest = max(t for _, t in stalled)
     assert slowest < nc.CARD_DEADLINE * 1000, slowest
     assert cards.counts["cache timeout"] >= nc.ERRORS_IN_A_ROW
     assert cards.counts["cache skipped"] >= 1
+    assert probes == 1, probes
     timings = [round(t, 1) for _, t in stalled]
-    time.sleep(nc_cool + 0.05)
+    burst_ms = sorted(round(t, 1) for _, t in burst)
+    time.sleep(nc.COOL_OFF + 0.05)
     # After the stall: every product reads back its own card (no reply mix-ups).
     for p in PRODUCTS:
         back = cards.card(mug(product=p))
         assert back.card["name"] == PRODUCTS[p][0], (p, back)
     report("stalled Redis", f"lookups gave up at the limit, then the cache was skipped; "
-           f"request times {timings} ms; afterwards every product read its own card",
-           timings_ms=timings, counts=dict(cards.counts))
+           f"request times {timings} ms; after the cool-off, of 8 requests at once one "
+           f"tried Redis; afterwards every product read its own card",
+           timings_ms=timings, burst_ms=burst_ms, counts=dict(cards.counts))
 
-    # 14. Redis is down: refused at once; back when it returns.
+    # 16. No free pooled connection: counted apart, and not held against Redis.
+    fresh()
+    one = redis.Redis(connection_pool=redis.BlockingConnectionPool(
+        host="127.0.0.1", port=r.port, max_connections=1, timeout=nc.POOL_WAIT,
+        socket_timeout=nc.CACHE_REPLY, protocol=2))
+    narrow = CardCache(one, db)
+    taken = one.connection_pool.get_connection()      # a burst holds the only connection
+    busy = [narrow.card(mug()) for _ in range(6)]
+    one.connection_pool.release(taken)
+    assert all(isinstance(a, Found) for a in busy)
+    assert narrow.counts["cache pool busy"] == 6 and narrow.errors_in_a_row == 0
+    assert narrow.counts["cache skipped"] == 0
+    one.close()
+    report("pool busy", "6 lookups found no free connection: counted as cache pool busy, "
+           "cards from the database, and the cache never skipped")
+
+    # 17. Redis is down: refused at once; back when it returns.
     fresh()
     r.stop()
     down = [took(lambda: cards.card(mug())) for _ in range(3)]
@@ -426,22 +532,38 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
            "after the restart the cache refilled")
     plain = plain_after(r)
 
-    # 15. Many cards in one round trip.
+    # 18. Many cards in one round trip; and a batch whose fill is refused.
     fresh()
     cards.card(mug())
     cards.card(mug(product="spoon"))
     listed = [mug(product=p) for p in ("spoon", "plate", "mug", "bowl", "teapot")]
     before = cards.counts["fill"]
+    monitor = subprocess.Popen(["redis-cli", "-p", str(r.port), "monitor"],
+                               stdout=subprocess.PIPE, text=True) if shutil.which("redis-cli") else None
+    time.sleep(0.2)
     batch = cards.cards(listed)
+    time.sleep(0.2)
+    batch_trace = []
+    if monitor:
+        monitor.terminate()
+        batch_trace = [line.split("]", 1)[1].strip().split(" ")[0]
+                       for line in monitor.stdout.read().splitlines()
+                       if "]" in line and "monitor" not in line.lower()]
     assert [x.card["price"] if isinstance(x, Found) else None for x in batch] == \
         ["4.00", "12.00", "20.00", "24.00", None]
     assert cards.counts["fill"] - before == 1 and cards.counts["saved"] == 5
     again = cards.cards(listed)
     assert again == batch and cards.counts["fill"] - before == 1
+    fresh()
+    with patched_fetch(before=lambda: (_ for _ in ()).throw(psycopg.OperationalError("down"))):
+        partial = cards.cards(listed)
+    assert partial == [None] * 5 and cards.counts["released"] == 5
+    assert all(plain.get(nc.card_key(c)) is None for c in listed)
     report("many cards", "one MGET, one database query for the 3 missing, 3 saves in one "
-           "pipeline; the repeat was all hits")
+           "pipeline; the repeat was all hits; a refused batch released its 5 tokens and "
+           "left those cards to the page", commands=batch_trace)
 
-    # 16. The update deletes every card the mug has.
+    # 19. The update deletes every card the mug has, in every format still read.
     fresh()
     variants = [mug(locale=l, currency=c, audience=a) for l in ("en-GB", "fr-FR")
                 for c in ("GBP", "EUR") for a in ("public", "trade")]
@@ -452,8 +574,19 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     assert plain.dbsize() == 0
     assert cards.card(mug()).card["price"] == "22.00"
     nc.change_price(db, cards, "north", "mug", "GBP", "public", "20.00")
-    report("update", "commit, then one DEL removed all 8 of the mug's cards; "
-           "the next request filled £22.00")
+    fresh()
+    real = nc.FORMATS_IN_USE
+    nc.FORMATS_IN_USE = (1, 2)                     # a deploy from v1 to v2 is under way
+    try:
+        cards.card(mug())
+        plain.set(nc.card_key(mug(), version=2), "a v2 card", ex=30)
+        assert nc.change_price(db, cards, "north", "mug", "GBP", "public", "22.00")
+        assert plain.dbsize() == 0
+    finally:
+        nc.FORMATS_IN_USE = real
+        nc.change_price(db, cards, "north", "mug", "GBP", "public", "20.00")
+    report("update", "commit, then one DEL removed all 8 of the mug's cards, and during a "
+           "deploy both v1 and v2 keys; the next request filled £22.00")
 
     if args.library_defaults:
         fresh()

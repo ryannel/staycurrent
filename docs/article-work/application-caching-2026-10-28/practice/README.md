@@ -9,7 +9,13 @@ Two files go with the article *Caching with Redis*:
   what was counted.
 
 `versioned_lab.py`, in the same folder, belongs to *Versioned cache fills* and runs on
-its own.
+its own, with Python's standard library and `redis-server` only:
+`python3 versioned_lab.py`. It exercises the same fill token through restarts,
+failovers, eviction and a cluster.
+
+All three use the collection's one fill token: the card's own key holds
+`filling:<token>:<run_id>` for at most 200 ms while one request fills it, a fill that
+fails or is refused releases it at once, and the update's delete revokes it.
 
 ## Run it
 
@@ -33,57 +39,75 @@ Run it without Python's `-O` option, so the assertions stay active. Useful optio
 ```sh
 .venv/bin/python north_lab.py --library-defaults        # also time a default client (about a minute more)
 .venv/bin/python north_lab.py --json results.json       # save results and the Redis command trace
-.venv/bin/python north_lab.py --redis-port 56407 --pg-port 55407   # fixed ports instead of free ones
+.venv/bin/python north_lab.py --redis-port 56421 --pg-port 55421   # fixed ports instead of free ones
 ```
 
 ## What it does to your machine
 
 The lab creates a temporary directory, starts its own `redis-server` (bound to
-127.0.0.1, with persistence off) and its own PostgreSQL (Unix socket only, no TCP)
-inside it, and removes both servers and the directory when it finishes, including when
-a case fails. Before writing anything it checks that the Redis on its port is the
+127.0.0.1, with persistence off) and its own PostgreSQL (UTF-8, Unix socket only, no
+TCP) inside it, and removes both servers and the directory when it finishes, including
+when a case fails. Before writing anything it checks that the Redis on its port is the
 process it started and is empty, and that PostgreSQL's data directory is the one it
-created. It takes no address or password for any other server.
+created. It takes no address or password for any other server. To stall the database,
+it pauses only the processes of the PostgreSQL it started (the postmaster named in that
+server's own `postmaster.pid`, and its children), and resumes them.
 
 ## The cases
 
 Each line of output is one case, and its assertions describe the result it must have.
 
 1. **Miss, fill and hit.** The first request misses, reserves the key with a fill token
-   (the placeholder `filling:<token>:<run_id>` from *Versioned cache fills*),
-   reads PostgreSQL, saves the card for what is left of 30 seconds, and the second request
-   hits. With `redis-cli` available, the command trace is recorded.
+   (the placeholder `filling:<token>:<run_id>`, for 200 ms, from *Versioned cache
+   fills*), reads PostgreSQL, saves the card for what is left of 30 seconds, and the
+   second request hits. With `redis-cli` available, the command trace is recorded and
+   checked: each script goes as one `EVAL`, and nothing else is sent on connect.
 2. **One client.** Fifty requests share one pooled connection.
 3. **Keys.** South's mug, the trade card and the French card each come from their own key.
 4. **Cached absence.** The teapot is not found; the absence is kept for 10 seconds and
    the second request does not reach the database.
-5. **Unusable entry.** An entry in format 2 is refused, the card is built from the
-   database, and the entry is left in place.
+5. **Unusable entry.** A format 2 value under the `v1` key (a format changed without
+   changing the key) is refused, the card is built from the database, and the entry is
+   left in place.
 6. **Context check.** An entry naming south's context under north's key is refused.
-7. **Late save.** Without a token, a fill that read £20 before the price change saves
-   it after the delete. With the token, the save is refused and the next request
-   fills £22. The race is scheduled by running the price change inside the fill.
+7. **Late save.** The overview's unguarded sketch, with the price change run inside the
+   fill, caches the late £20 for 30 seconds. Through `north_cache.py`, the save is
+   refused and the next request fills £22.
 8. **Waiting for a fill.** A second request finds the first request's token, waits, and
    returns its card; the database is read once.
-9. **Expired token.** A fill slower than its token is returned but not saved.
-10. **Full cache.** With a tiny memory limit and `noeviction`, the reservation and then
+9. **Dead holder.** A token whose holder never fills: a waiting request gives up before
+   its deadline without reading the database, and the first request after the token
+   lapses fills the card.
+10. **Expired token.** A fill slower than its token is returned but not saved.
+11. **Full cache.** With a tiny memory limit and `noeviction`, the reservation and then
     the save are refused with OOM; both requests still get the card.
-11. **Database timeout.** With the prices table locked, the fill times out at its
-    limit, the request gets `Unavailable`, and nothing is saved as "not found".
-12. **Fill limit.** Each server runs one fill at a time, with at most two waiting for
-    up to 10 ms. With the slot busy, the next fill waits 10 ms and is refused; with two
-    already waiting, the one after is refused at once.
-13. **Stalled Redis.** The lab pauses the Redis process. Each lookup gives up at its
-    limit; after five failures in a row the cache is skipped. After Redis resumes, every
-    product reads back its own card, so no late reply reached the wrong request.
-14. **Redis down.** The lab stops Redis. Lookups fail at once and cards come from the
+12. **Failed fill.** With the prices table locked, the read times out at its limit, the
+    request gets `Unavailable`, nothing is saved as "not found", and the token is
+    released, so the next request fills at once.
+13. **Refused fill.** Each server runs one fill at a time, with at most two waiting for
+    up to 40 ms. With the slot busy, the next fill waits 40 ms, is refused and releases
+    its token; with two already waiting, the one after is refused at once.
+14. **Stalled database.** The lab pauses its PostgreSQL's processes mid-read, so
+    `statement_timeout` cannot fire. The client's own cut-off ends the read within the
+    deadline, the token and the slot are given back, and the next miss is cut off too
+    rather than refused; once resumed, the database answers again.
+15. **Stalled Redis.** The lab pauses the Redis process. Each lookup gives up at its
+    limit; after five failures in a row the cache is skipped. After the one-second
+    cool-off, with Redis still paused, only one of eight concurrent requests tries
+    Redis. After Redis resumes, every product reads back its own card, so no late reply
+    reached the wrong request.
+16. **Pool busy.** With a one-connection pool whose connection is held, lookups are
+    counted as `cache pool busy`, cards come from the database, and the cool-off is
+    never triggered.
+17. **Redis down.** The lab stops Redis. Lookups fail at once and cards come from the
     database; after a restart the cache refills.
-15. **Many cards.** One `MGET`, one database query for the missing cards, one pipeline
-    of saves; the repeat is all hits.
-16. **Update.** Commit, then one `DEL` removes all eight of the mug's cards; the next
-    request fills £22.
+18. **Many cards.** One `MGET`, one database query for the missing cards, one pipeline
+    of saves, and no other command; the repeat is all hits. A batch whose query fails
+    releases its tokens and returns `None` for the cards it could not get.
+19. **Update.** Commit, then one `DEL` removes all eight of the mug's cards, and during a
+    deploy (`FORMATS_IN_USE = (1, 2)`) the `v2` keys as well; the next request fills £22.
 
-With `--library-defaults`, a seventeenth case pauses Redis and times one `GET` from a
+With `--library-defaults`, a twentieth case pauses Redis and times one `GET` from a
 client left at redis-py's defaults.
 
 ## Expected output
@@ -91,24 +115,28 @@ client left at redis-py's defaults.
 Timings vary from run to run and machine to machine; the outcomes do not.
 
 ```text
-Redis 7.0.15 on 127.0.0.1:56407, PostgreSQL 16.15 (…), redis-py 8.2.0, psycopg 3.3.9, Python 3.13.18
-PASS miss, fill and hit: miss filled £20.00 in 6.2 ms, then a hit in 0.48 ms; saved for 29.8 s
+Redis 7.0.15 on 127.0.0.1:56421, PostgreSQL 16.15 (…), redis-py 8.2.0, psycopg 3.3.9, Python 3.13.18
+PASS miss, fill and hit: miss filled £20.00 in 4.5 ms, then a hit in 0.25 ms; saved for 29.8 s
 PASS one client: 50 requests shared 1 connection from the pool
 PASS keys: south £18.00, trade £16.00, French €23.00, each under its own key
 PASS cached absence: teapot not found, kept 10.0 s; the second request did not reach the database
-PASS unusable entry: format 2 entry refused, card built from the database, entry left in place
+PASS unusable entry: a format 2 value under the v1 key was refused, the card built from the database, and the entry left in place
 PASS context check: an entry naming south's context under north's key was refused
-PASS late save: without a token the late £20.00 was cached; with one the save was refused and the next request filled £22.00
+PASS late save: the unguarded sketch cached the late £20.00 for 30 s; the guarded read path's save was refused and the next request filled £22.00
 PASS waiting for a fill: the second request found the token, waited 32 ms and got the first request's card; 1 database fill
+PASS dead holder: a waiter gave up after 73 ms with no database read; after the 200 ms token lapsed, the next request filled the card
 PASS expired token: a fill that outlived its 20 ms token was returned but not saved
 PASS full cache: OOM on the reservation and on the save; both requests got the plate's card from the database
-PASS database timeout: Unavailable after 50 ms; no absence saved
-PASS fill limit: with the slot busy, a fill waited 10 ms and was refused; with two already queued, the next was refused in 0.4 ms
-PASS stalled Redis: lookups gave up at the limit, then the cache was skipped; request times [11.0, 11.1, 10.9, 11.0, 11.1, 0.6, 0.4, 0.8] ms; afterwards every product read its own card
-PASS Redis down: connection refused, cards served from the database in [0.9, 0.6, 0.8] ms; after the restart the cache refilled
-PASS many cards: one MGET, one database query for the 3 missing, 3 saves in one pipeline; the repeat was all hits
-PASS update: commit, then one DEL removed all 8 of the mug's cards; the next request filled £22.00
-All 16 cases passed.
+PASS failed fill: the database timed out: Unavailable after 45 ms, no absence saved, the token released; the next request filled in 1.2 ms
+PASS refused fill: with the slot busy, a fill waited 41 ms, was refused and released its token; with two already queued, the next was refused in 0.5 ms
+PASS stalled database: PostgreSQL paused mid-read: Unavailable after 57 ms, the token and the slot given back; the next miss was cut off after 51 ms too; once resumed, the database answered
+PASS stalled Redis: lookups gave up at the limit, then the cache was skipped; request times [11.2, 11.2, 11.3, 11.3, 11.0, 0.7, 0.6, 0.6] ms; after the cool-off, of 8 requests at once one tried Redis; afterwards every product read its own card
+PASS pool busy: 6 lookups found no free connection: counted as cache pool busy, cards from the database, and the cache never skipped
+PASS Redis down: connection refused, cards served from the database in [1.7, 9.2, 4.0] ms; after the restart the cache refilled
+PASS many cards: one MGET, one database query for the 3 missing, 3 saves in one pipeline; the repeat was all hits; a refused batch released its 5 tokens and left those cards to the page
+PASS update: commit, then one DEL removed all 8 of the mug's cards, and during a deploy both v1 and v2 keys; the next request filled £22.00
+PASS library defaults: a client left at redis-py's defaults waited 59.6 s for one GET from a stalled Redis
+All 20 cases passed.
 ```
 
 ## What it does not show
@@ -116,7 +144,8 @@ All 16 cases passed.
 The servers are local, so the lab's lookups take a fraction of a millisecond and its
 database reads well under one, rather than the article's 0.4 ms and 20 ms. It does not
 run a cluster, replication or failover; `versioned_lab.py` runs the fill token through
-a restart and a failover. Its timings are not a benchmark. The lab adapts the
+a restart and a failover. The stalled-database case pauses processes with signals, so
+it needs a Unix-like system. Its timings are not a benchmark. The lab adapts the
 module's process-wide state between cases (it clears the counters and the cool-off);
 in a server, make one `CardCache` per process and leave it alone.
 
