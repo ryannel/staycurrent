@@ -111,65 +111,57 @@ const vectors = `[
   "key": "search:v1:north:fr-FR:EUR:8c9bd805e57ac295be9ccbae044809712cf85452da0bee22bffe2806a68fbec5"}
 ]`;
 ---
-<p>North and south are two online shops, and both sell the same blue mug: £20 at north, £18 at south. Each product page shows a card, with the product’s name and price, and the cards are cached. When both shops’ cards went into one cache and the mug’s card was saved under the key <code>card:mug</code>, a south customer asked for that key and was given north’s card, at north’s price. Nothing reported an error, because to the cache it was a fast, successful hit.</p>
+<p>North and south are two online shops, and both sell the same blue mug: £20 at north, £18 at south. Each product page shows a card, with the product’s name and price, and the cards are cached. Suppose both shops’ cards go into one cache, and the mug’s card is saved under the key <code>card:mug</code>. A south customer asks for that key and is given north’s card, at north’s price. Nothing reports an error, because to the cache it was a fast, successful hit.</p>
 
-<p>The other mistake went the opposite way. When a customer’s ID was added to the key of a public card, every customer got a private copy that nobody else could reuse.</p>
+<p>The opposite mistake is quieter still. Add a customer’s ID to the key of a public card, and every customer gets a private copy that nobody else can reuse.</p>
 
-<p>Both are mistakes from the collection’s overview, and both come from the same decision. A key is a promise: any two requests that build this string may be given the same answer. This article is about keeping that promise exactly, so that requests share a copy whenever their answers are the same, and never when they differ.</p>
-
-<p>We will build north’s keys from what changes each answer. We start with the mug’s card and a list with options. Then come a free-text search, keys a framework builds for you, customers who see different prices, a deploy that changes what is stored, and products that do not exist. The article ends with tests for a key scheme, including keys built by a second program.</p>
+<p>Both come from one decision. A key is a promise: any two requests that build this string may be given the same answer. Keeping that promise exactly means that requests share a copy whenever their answers are the same, and never when they differ.</p>
 
 <h2 id="promise">What a cache key promises</h2>
 
-<p>A shared cache such as Redis or Memcached compares keys as strings of bytes, and nothing more. Redis does not know that <code>card:north:mug</code> is about a mug, or that <code>en-GB</code> names a language. Two requests whose keys match byte for byte get the same entry, and two whose keys differ by a single character never share. So every decision about sharing is made by the code that builds the key, before the cache sees it.</p>
+<p>A shared cache such as Redis or Memcached compares keys as strings of bytes, and nothing more. Redis does not know that <code>card:north:mug</code> is about a mug, or that <code>en-GB</code> names a language. Two requests whose keys match byte for byte share an entry, and two whose keys differ by one character never do. So every decision about sharing is made by the code that builds the key.</p>
 
-<p>A cache inside one program, such as Python’s <code>functools.lru_cache</code> or a Java map, compares keys as values instead. It uses the language’s own idea of equality, so a tuple of parts is already a safe key. The two failures below apply to both kinds. Only the section on encoding is about string keys.</p>
+<p>(A cache inside one program, such as Python’s <code>functools.lru_cache</code>, compares keys by the language’s own idea of equality, so a tuple of parts is already a safe key. The two failures below apply to both kinds.)</p>
 
-<p>That code can go wrong in two directions. If the key leaves out something that changes the answer, requests with different answers build the same key, and one of them receives the other’s answer. That was the south mug. It is a correctness bug, and it is silent, because the wrong answers arrive as hits and the hit ratio looks healthy.</p>
+<p>That code can go wrong in two directions. If the key leaves out something that changes the answer, requests with different answers build the same key, and one receives the other’s answer. That was the south mug. It is a correctness bug, and a silent one, because the wrong answers arrive as hits and the hit ratio looks healthy.</p>
 
-<p>If the key includes something that does not change the answer, requests with the same answer build different keys, and each fills its own copy. Every answer is still right, but the cache does more fills, holds more copies and hits less often. That was the per-customer key. It is a cost rather than a bug, and it is quiet too. Nothing looks broken; the hit ratio is just lower than it could be.</p>
+<p>If the key includes something that does not change the answer, requests with the same answer build different keys, and each fills its own copy. Every answer is still right, but the cache does more fills and hits less often. That was the per-customer key. It is a cost rather than a bug, and quiet too.</p>
 
-<p>So the overview’s rule has two halves, one for each failure: the key must name every input that changes the answer, and nothing that does not.</p>
+<p>So the rule has two halves. The key must name every input that changes the answer, and nothing that does not.</p>
 
-<p>The second half matters more than it first seems, because every part you add divides one answer’s traffic between more keys. Take north’s bowl, a quieter product than the mug. Someone views it every ten seconds or so, and each copy lives 30 seconds. Over a minute and a half, it is viewed eight times.</p>
+<p>The second half matters more than it seems, because every part you add divides one answer’s traffic between more keys. Take north’s bowl, a quieter product than the mug. Someone views it every ten seconds or so, and each copy lives 30 seconds, so in a minute and a half it is viewed eight times. With one key per shop, five of those views find a copy waiting.</p>
 
-<p>With one key per shop, the first view comes at 3 seconds. It misses and saves a copy that lives until 33, so the views at 14 and 24 hit it. The view at 38 misses and saves a copy that serves 47 and 61. The view at 70 misses and serves 84. Five of the eight views are hits.</p>
+<p>Now suppose north also writes its cards in French, and three of the eight views come from French readers. The French card needs the language in its key, because it has a French name. The English views still find each other’s copies. But the French views are more than 30 seconds apart, so each French copy expires before the next French reader arrives. Only two of the eight views hit.</p>
 
-<p>Now suppose north also writes its cards in French, and the views at 14, 47 and 84 seconds come from French readers. The card needs the language in its key, because the French card has a French name.</p>
-
-<p>The English views still find each other’s copies twice: the view at 24 seconds uses the copy from 3, and 61 uses the one from 38. The French views are 33 and 37 seconds apart, so each French copy expires before the next French reader arrives. Only two of the eight views hit.</p>
-
-<p>Put the customer in the key, and no view finds a copy at all, because no single customer comes back within 30 seconds.</p>
+<p>Put the customer in the key as well, and none do, because no single customer comes back within 30 seconds.</p>
 
 <KeyFigure kind="split" number={1} />
 
-<p>The language split was worth paying for, because a French reader needs a French card. The customer split bought nothing. A busy answer like the mug’s can afford several parts, because each version still gets plenty of traffic, but a quiet answer cannot. So it pays to find exactly what changes an answer, and no more.</p>
+<p>The language was worth paying for, because a French reader needs a French card. The customer bought nothing. A busy answer like the mug’s can afford several parts, because each version still gets plenty of traffic. A quiet answer cannot. So it pays to find exactly what changes an answer, and no more.</p>
 
 <h2 id="inputs">Finding the inputs: follow the build</h2>
 
-<p>The surest way to find what changes an answer is to read the code that builds it. A request carries far more than the build uses, and the key should follow the build, not the request.</p>
+<p>The surest way to find what changes an answer is to read the code that builds it. A request carries far more than the build uses, so the key should follow the build, not the request.</p>
 
-<p>Follow one request for the mug’s card, from a reader in France. It arrives with north’s address, the path <code>/products/mug</code> and a header listing the reader’s languages. It also brings a cookie saying the reader chose euros, the reader’s customer ID, a tracking parameter from a newsletter link and a request ID for the logs.</p>
+<p>Follow one request for the mug’s card, from a reader in France. It arrives with north’s address, the path <code>/products/mug</code> and a header listing the reader’s languages. It also brings a cookie saying the reader chose euros, a customer ID, a tracking parameter from a newsletter link and a request ID for the logs.</p>
 
-<p>The card holds more than a name and a price. <a href={hrefFor('cache-benefits')}>Deciding what and where to cache</a> traced its build. It reads the mug’s name, price, whether it is in stock, and its rating summary. Then it asks north’s delivery service when an order placed now would arrive. Look at what each of those reads is given, and four things from the request turn up.</p>
+<p>The card holds the mug’s name, price, whether it is in stock, a rating summary and the day an order would arrive. Look at what each of those reads is given, and four things from the request turn up.</p>
 
-<p>The shop, from the address, chooses whose products and prices to read. The product, from the path, chooses the row in each table. The <strong>locale</strong> is the language and region the card is written for. It chooses the words: “Blue mug, in stock, delivered Thursday” or “Mug bleu, en stock, livré jeudi”. The currency chooses the price, which north keeps in pounds and in euros: £20 or €23.</p>
+<p>The shop, from the address, chooses whose products and prices to read. The product, from the path, chooses the row. The <strong>locale</strong> is the language and region the card is written for, so it chooses the words. “Blue mug, in stock, delivered Thursday” and “Mug bleu, en stock, livré jeudi” are two cards. The currency chooses the price, which north keeps in pounds and in euros: £20 or €23.</p>
 
-<p>Whether it is in stock, the rating and the delivery day add no parts of their own. They depend on the product, which is already in the key, and on nothing about the reader. Everything north sells ships from one warehouse, and the delivery service is asked only for the next dispatch day, so every reader is promised the same day.</p>
+<p>Stock, rating and delivery day add no parts. They depend on the product, which is already in the key, and on nothing about the reader. Everything north sells ships from one warehouse, so every reader is promised the same day.</p>
 
-<p>A fifth part comes from the code rather than the request: the version of the card’s stored format. It looks odd in a list of inputs, but it changes what a cached card means to the code that reads it, and a later section shows why it belongs in the key.</p>
+<p>A fifth part comes from the code, not the request: the version of the card’s stored format, which a later section explains. Everything else makes no difference to the card, so it stays out. That means the customer ID, the tracking parameter, the request ID and the server that handles the request.</p>
 
-<p>Everything else passes through untouched. The customer ID, the tracking parameter, the request ID and the server that happens to handle the request make no difference to the card, so they stay out of the key.</p>
-
-<p>The order matters as well. The server builds the key first and asks the cache with it; only on a miss does the build run. So the key cannot be taken from the finished card. It has to come from the same values the build will read, which is why the figure gathers them first.</p>
+<p>The key cannot be taken from the finished card. The server builds the key first and asks the cache with it, and only on a miss does the build run. So the key has to come from the same values the build will read, which is why the figure gathers them first.</p>
 
 <KeyFigure kind="inputs" number={2} />
 
-<p>So the key for this reader is <code>card:v1:north:mug:fr-FR:EUR</code>, and for a reader in Britain it is <code>card:v1:north:mug:en-GB:GBP</code>. It still reads the way the overview’s key did, type first, then shop, then product, with the version near the front and the new parts after.</p>
+<p>The key for this reader is <code>card:v1:north:mug:fr-FR:EUR</code>, and for a reader in Britain it is <code>card:v1:north:mug:en-GB:GBP</code>.</p>
 
 <h3 id="hidden-inputs">Hidden inputs</h3>
 
-<p>The danger is an input the build reads without anyone noticing. A default currency picked from the reader’s country, a feature flag that shows a new design to some customers, a setting read deep inside a helper: each changes the answer without appearing in the key. Each is a collision waiting for the first request that differs.</p>
+<p>The danger is an input the build reads without anyone noticing. A default currency picked from the reader’s country, a feature flag that shows a new design to some customers, or a setting read deep inside a helper can each change the answer without appearing in the key. Each is a collision waiting for the first request that differs.</p>
 
 <p>The delivery day shows how easily one arrives. Suppose the delivery service started to give a date for the reader’s own postcode. The call looks the same in the build, but the card now depends on where the reader lives.</p>
 
@@ -177,55 +169,49 @@ const vectors = `[
 
 <p>Security researchers call these <strong>unkeyed inputs</strong>. James Kettle, studying shared web caches, put the consequence plainly: “any difference in the response triggered by an unkeyed input may be stored and served to other users.” The same holds for every cache an application keeps.</p>
 
-<p>The cure is to make the build take all its inputs as one value, and to build the key from that same value. In north’s code that value is a small record, the card’s context. The key function reads every field of it, and the build is given nothing else.</p>
+<p>The cure is to make the build take all its inputs as one value, and build the key from that same value. In north’s code that value is a small record, the card’s context. The key function reads every field of it, and the build is given nothing else.</p>
 
-<p>In the code below, <code>part</code> is north’s own small function, not a library’s. It checks each value against what that part may hold, and refuses anything else. <code>SLUG</code> is the pattern for shop and product names: lower-case letters, digits and hyphens. <code>LOCALES</code> and <code>CURRENCIES</code> are the short lists north supports. That refusal matters for encoding, which comes up below.</p>
+<p>In the code below, <code>part</code> is north’s own small function. It checks each value against what that part may hold, and refuses anything else. <code>SLUG</code> is the pattern for shop and product names: lower-case letters, digits and hyphens. <code>LOCALES</code> and <code>CURRENCIES</code> are the short lists north supports.</p>
 
 <Code code={cardContext} lang="python" theme="css-variables" />
 
-<p>Now the build cannot use an input the key does not name, unless someone reaches around the context: reads a global setting, the clock or the request itself. No test finds every such shortcut. A test varies only the things its author thought of, and a hidden input is the one nobody thought of.</p>
+<p>Now the build cannot use an input the key does not name, unless someone reaches around the context. A global setting, the clock and the request itself are all ways to do it. No test finds every shortcut, because a test varies only what its author thought of, and a hidden input is the one nobody thought of.</p>
 
-<p>What protects north is the shape of the code. The build is never handed the request, so reaching around the context means importing something new, and a reviewer can ask why. The tests later in this article catch the shortcuts someone suspects.</p>
-
-<p>When a new input appears, such as the bucket of that design experiment, it goes into the context, and the key function changes with it.</p>
+<p>What protects north is the shape of the code. The build is never handed the request, so reaching around the context means importing something new, and a reviewer can ask why. When a new input appears, such as the bucket of a design experiment, it goes into the context, and the key function changes with it.</p>
 
 <h3 id="resolved-values">Key on the value the build used</h3>
 
 <p>Notice what the context holds: the values the build used, not raw pieces of the request. For the locale, that difference is large.</p>
 
-<p>Browsers send the reader’s languages in a header called <code>Accept-Language</code>, and its contents vary enormously. One British reader sends <code>en-GB,en;q=0.9</code>, an American sends <code>en-US,en;q=0.8</code>, and another browser sends just <code>en</code>. A reader in France might send <code>fr-FR,fr;q=0.9,en;q=0.8</code>, and one in Quebec <code>fr-CA</code>. North writes its cards in only two locales, British English and French.</p>
+<p>Browsers send the reader’s languages in a header called <code>Accept-Language</code>, and its contents vary enormously. A British reader might send <code>en-GB,en;q=0.9</code>, an American <code>en-US,en;q=0.8</code>, and another browser just <code>en</code>. A reader in France might send <code>fr-FR,fr;q=0.9,en;q=0.8</code>, and one in Quebec <code>fr-CA</code>. North writes its cards in only two locales, British English and French.</p>
 
-<p>If the raw header went into the key, every distinct header would fill its own copy of one of those two cards. Real browsers send many different headers, so the mug’s card would be built many times over, and a quiet product would almost never hit.</p>
+<p>If the raw header went into the key, every distinct header would fill its own copy of one of those two cards, and a quiet product would almost never hit.</p>
 
-<p>So north resolves the header first. A small function reads the reader’s languages in order of preference. Each may carry a weight, <code>q</code>, between 0 and 1, and a language without one counts as 1. Higher weights come first. Equal weights keep the order they were written in. For each language in turn, the function tries an exact match with <code>en-GB</code> or <code>fr-FR</code>, then a match on the language alone. The first match wins, and if nothing matches, the card is in British English.</p>
+<p>So north resolves the header first. It takes the reader’s languages in order of preference, highest weight (<code>q</code>) first. For each it tries an exact match with <code>en-GB</code> or <code>fr-FR</code>, then a match on the language alone. The first match wins. If nothing matches, the card is in British English.</p>
 
-<p>So <code>en-GB,en;q=0.9</code> matches exactly. <code>en-US</code> and plain <code>en</code> match British English on the language, and <code>fr-CA</code> matches French the same way. A German reader’s <code>de-DE,fr;q=0.7</code> finds no German card, so their second choice, French, wins. Six headers come down to two locales, and only those two reach the key.</p>
+<p>Six headers come down to two locales. <code>en-US</code> and plain <code>en</code> match British English on the language, and <code>fr-CA</code> matches French the same way. A German reader’s <code>de-DE,fr;q=0.7</code> finds no German card, so their second choice, French, wins. Only the two locales reach the key.</p>
 
-<p>Real matchers differ in the details. RFC 4647 describes several schemes, and libraries disagree about whether a Quebec reader should fall back to a card written for France. Choose the matcher on what your readers should see. Whichever you choose, its output goes into the key, never its input.</p>
+<p>Real matchers differ in the details, such as whether a Quebec reader falls back to a card written for France. Choose by what your readers should see. Whichever you choose, its output goes into the key, never its input.</p>
 
 <KeyFigure kind="locale" number={3} />
 
-<p>The same goes for every part. Put in the value the build used, after defaults, resolution and tidying, and the number of keys follows the number of different answers, not the number of ways of asking. Small differences of spelling, such as <code>en-gb</code> against <code>en-GB</code>, vanish in the same step, because a resolved value is always one of a fixed set.</p>
-
-<p>HTTP caches face the same choice. A response’s <code>Vary</code> header names the request headers a shared HTTP cache must add to its key. A page sent with <code>Vary: Accept-Language</code> can be stored once for every distinct header, as in the first tab of Figure 3. If a CDN sits in front of north’s servers, it has to tell apart everything north’s own keys tell apart, or it brings back the collision the key avoided.</p>
+<p>HTTP caches face the same choice. A response’s <code>Vary</code> header names the request headers a shared HTTP cache must add to its key. A page sent with <code>Vary: Accept-Language</code> is stored once for every distinct header, as in the figure’s first tab. A CDN in front of north has to tell apart everything north’s own keys tell apart, or it brings back the collision the key avoided.</p>
 
 <h3 id="not-inputs">Changes are not inputs</h3>
 
-<p>One thing that changes the card is deliberately missing from the key: time. The mug’s card changes when its price, its rating or whether it is in stock changes, and its delivery day turns from Thursday to Friday when the day’s dispatch cut-off passes. </p>
+<p>One thing that changes the card is deliberately missing from the key: time. The mug’s card changes when its price, its rating or its stock changes, and its delivery day turns from Thursday to Friday when the day’s dispatch cut-off passes.</p>
 
-<p>But at any moment, every reader is owed the same card. Time does not choose between two cards that are both right; it replaces one with the next. When the source changes, an existing answer becomes old. That is freshness, not identity. <a href={hrefFor('freshness')}>Freshness and invalidation</a> handles it, by deleting copies when something changes, and at the cut-off by a card that carries the day on either side of it.</p>
-
-<p>Putting a revision number from the database into the key is one way to handle it, with costs of its own. <a href={hrefFor('freshness')}>Freshness and invalidation</a> weighs it against the alternatives.</p>
+<p>But at any moment, every reader is owed the same card. Time does not choose between two cards that are both right; it replaces one with the next. That is freshness, not identity, and it is handled by deleting copies when something changes. <a href={hrefFor('freshness')}>Freshness and invalidation</a> covers it.</p>
 
 <h3 id="environments">Who else writes to the store</h3>
 
-<p>Every input so far has come from the request or the code. One more comes from where the code runs: the database it reads. North’s staging servers run the same code against a test database, where the mug is priced at £1 so that testers can buy it cheaply.</p>
+<p>One more input comes from where the code runs: the database it reads. North’s staging servers run the same code against a test database, where the mug is priced at £1 so that testers can buy it cheaply.</p>
 
 <p>Point staging at the production Redis, by a mistake in a setting, and both build <code>card:v1:north:mug:en-GB:GBP</code>. Whichever misses first decides what the other reads. If staging fills first, customers are shown the £1 test price. Nothing fails, because the key is exactly right for the request; it just says nothing about who built the answer.</p>
 
 <KeyFigure kind="shared" number={4} />
 
-<p>North’s defence is to give every environment its own Redis, so a staging entry cannot be read by production at all. Where several programs or environments do share one store, each puts its own name at the front of every key, such as <code>staging:</code> or <code>prod:</code>. Django builds this in as a setting, <code>KEY_PREFIX</code>, for exactly this case. The same goes for a second application that also caches something it calls <code>card</code>: give each program its own prefix, and decide it before the first key is written.</p>
+<p>North’s defence is to give every environment its own Redis. Where several programs or environments do share one store, each puts its own name at the front of every key, such as <code>staging:</code> or <code>prod:</code>. Django builds this in as a setting, <code>KEY_PREFIX</code>. Decide the prefix before the first key is written.</p>
 
 <h2 id="query-keys">Keys for queries with options</h2>
 
@@ -240,9 +226,9 @@ const vectors = `[
 <li><code>?under=21&amp;sort=price&amp;utm_source=mail</code></li>
 </ul>
 
-<p>The first two differ only in order. The third spells the price differently and states the default page. The fourth carries a newsletter’s tracking parameter, which the list ignores. Key on the address as it arrives, and north builds the same list four times and keeps four copies of it.</p>
+<p>The first two differ only in order. The third spells the price differently and states the default page. The fourth carries a tracking parameter, which the list ignores. Key on the address as it arrives, and north builds the same list four times and keeps four copies.</p>
 
-<p>A common fix is to sort the parameters before building the key. What that does depends on which sort, but no sort finishes the job. Sorting merges the first two addresses and leaves the others apart, because sorting text knows nothing about defaults, number formats or parameters the code ignores. And it can go wrong in both directions.</p>
+<p>A common fix is to sort the parameters before building the key. That merges the first two addresses and leaves the others apart, because sorting text knows nothing about defaults, number formats or ignored parameters. And it can go wrong in the other direction too.</p>
 
 <p>North’s list can be sorted by more than one field. <code>sort=price&amp;sort=name</code> means cheapest first, and among equal prices, by name. <code>sort=name&amp;sort=price</code> means alphabetical, with price only breaking ties. Those are different lists.</p>
 
@@ -250,37 +236,35 @@ const vectors = `[
 
 <KeyFigure kind="query" number={5} />
 
-<p>The sort built into browsers and Node.js, <code>URLSearchParams.sort()</code>, compares names only and keeps parameters with the same name in the order they came. It keeps north’s two sort orders apart. But it fails the other way where order means nothing. If the list could be filtered by several tags, <code>tag=red&amp;tag=large</code> and <code>tag=large&amp;tag=red</code> would ask for one list under two keys. Either way, the sort is guessing at a meaning that only the list’s own code knows.</p>
+<p>The sort built into browsers and Node.js, <code>URLSearchParams.sort()</code>, compares names only and keeps parameters with the same name in the order they came. That keeps north’s two sort orders apart. But it fails the other way where order means nothing: <code>tag=red&amp;tag=large</code> and <code>tag=large&amp;tag=red</code> would ask for one list under two keys. A sort is guessing at a meaning that only the list’s own code knows.</p>
 
-<p>A canonical form has to follow the query’s meaning, and the code that knows the meaning is the code that runs the query. So north parses the address once, into the query the database will actually run. That means a price limit in whole pence, the sort fields in their order, and the page and size, with the defaults filled in. The database query is built from that parsed value, and so is the key.</p>
+<p>A canonical form has to follow the query’s meaning, and the code that knows the meaning is the code that runs the query. So north parses the address once, into the query the database will actually run. That is a price limit in whole pence, the sort fields in order, and the page and size, with defaults filled in. The database query and the key are both built from that parsed value.</p>
 
 <Code code={listCode} lang="python" theme="css-variables" />
 
-<p>All four of the home page’s addresses now make the same key: <code>list:v1:north:en-GB:GBP:under=2100:sort=price:page=1:size=24</code>. The two sort orders stay apart, as <code>sort=price,name</code> and <code>sort=name,price</code>, because the parser keeps the sort fields in the order they were given, exactly as the query uses them.</p>
+<p>All four of the home page’s addresses now make the same key: <code>list:v1:north:en-GB:GBP:under=2100:sort=price:page=1:size=24</code>. The two sort orders stay apart, as <code>sort=price,name</code> and <code>sort=name,price</code>, because the parser keeps the sort fields in the order given.</p>
 
-<p>Three details make this work. First, the price is read as an exact decimal and turned into whole pence, so <code>21</code>, <code>21.0</code> and <code>21.00</code> all become 2100. Floating-point arithmetic is a trap here: in Python, <code>int(0.29 * 100)</code> is 28, not 29.</p>
+<p>Three details make this work. The price is read as an exact decimal and turned into whole pence, so <code>21</code>, <code>21.0</code> and <code>21.00</code> all become 2100. Floating point is a trap here: in Python, <code>int(0.29 * 100)</code> is 28, not 29.</p>
 
-<p>Second, the parser drops parameters the list does not use. Because the database query is built from the same parsed value, a parameter the parser drops is one the query cannot have used. Third, defaults are written into the parsed value, so a missing page and <code>page=1</code> are the same thing by the time anyone builds a key.</p>
+<p>The parser drops parameters the list does not use, and since the query is built from the same value, a dropped parameter is one the query cannot have used. And defaults are written in, so a missing page and <code>page=1</code> are the same thing by the time anyone builds a key.</p>
 
 <p>There is a sensible limit to how far to take this. Fold the variations that real traffic produces, such as order, defaults and number formats, and leave rare equivalences as separate keys. An extra copy costs one more fill, but a wrong merge costs a wrong answer.</p>
 
-<p>The list also has a freshness problem of its own: when the mug’s price changes, its cached list may still offer the mug at £20. Finding every cached answer that a change affects is part of <a href={hrefFor('freshness')}>Freshness and invalidation</a>.</p>
-
 <h2 id="encoding">Encoding the parts so different inputs never meet</h2>
 
-<p>So far the parts have been joined with colons. That is safe for the card and the list, because every part comes from a restricted set of characters. A shop or product name is lower-case letters, digits and hyphens. A locale or currency comes from a short list, and the list’s other parts are numbers and field names. None of them can contain a colon, so a colon always marks a boundary, and the key function refuses any value that breaks those rules.</p>
+<p>So far the parts have been joined with colons. That is safe for the card and the list, because every part comes from a restricted set of characters. A shop or product name is lower-case letters, digits and hyphens. A locale or currency comes from a short list. None can contain a colon, so a colon always marks a boundary, and the key function refuses any value that breaks the rules.</p>
 
-<p>Free text breaks that. North’s search box takes a search term, and results can be narrowed to a tag that shoppers type in themselves. Every search key starts with the same readable prefix, <code>search:v1:north:en-GB:GBP</code>: the kind of answer, its format version, the shop, and the locale and currency of the results. Join the term and tag after it with colons, and a search for <code>blue:mug</code> tagged <code>gift</code> makes <code>search:v1:north:en-GB:GBP:blue:mug:gift</code>.</p>
+<p>Free text breaks that. North’s search box takes a search term, and results can be narrowed to a tag that shoppers type in themselves. Every search key starts with the same readable prefix, <code>search:v1:north:en-GB:GBP</code>. Join the term and tag after it with colons, and a search for <code>blue:mug</code> tagged <code>gift</code> makes <code>search:v1:north:en-GB:GBP:blue:mug:gift</code>.</p>
 
 <p>So does a search for <code>blue</code> tagged <code>mug:gift</code>. Two different searches make one key, and whichever is cached first is served to both.</p>
 
 <KeyFigure kind="encoding" number={6} />
 
-<p>An accidental collision like this is rare, but the inputs come from the public, and anyone can choose text that builds a key someone else will ask for. In a cache-aside cache, the request that misses decides what is stored. A deliberate collision therefore lets an outsider choose the answer the next reader receives. That is <strong>cache poisoning</strong>, and any key built from what the public types has to be safe against it.</p>
+<p>An accident like this is rare, but the inputs come from the public, and anyone can choose text that builds a key someone else will ask for. In a cache-aside cache, the request that misses decides what is stored. A deliberate collision therefore lets an outsider choose the answer the next reader receives. That is <strong>cache poisoning</strong>, and any key built from what the public types has to be safe against it.</p>
 
 <p>There are two dependable ways to make sure different parts can never make the same key.</p>
 
-<p>The first is to <strong>escape</strong> each part, so the separator cannot appear inside it. Percent-encoding turns a colon into <code>%3A</code> and a percent sign into <code>%25</code>. The two searches end in <code>blue%3Amug:gift</code> and <code>blue:mug%3Agift</code>. Because the escaping can always be undone, two different sets of parts always give two different keys.</p>
+<p>The first is to <strong>escape</strong> each part, so the separator cannot appear inside it. Percent-encoding turns a colon into <code>%3A</code> and a percent sign into <code>%25</code>, so the two searches end in <code>blue%3Amug:gift</code> and <code>blue:mug%3Agift</code>. Escaping can always be undone, so different parts always give different keys.</p>
 
 <p>The second is to write the parts as a <strong>structured value</strong>, such as a JSON array of strings and whole numbers in a fixed order. <code>["blue:mug","gift"]</code> and <code>["blue","mug:gift"]</code> are different text, because the quotes mark where each part begins and ends.</p>
 
@@ -288,63 +272,59 @@ const vectors = `[
 
 <p>Free text is also long, and caches have limits. Memcached refuses a key longer than 250 characters, or one containing spaces or control characters. Redis accepts keys up to 512 MB, but its documentation warns that very long keys cost memory and slow lookups, and suggests hashing a large value instead.</p>
 
-<p>So north keeps the search key’s readable prefix and replaces the free text after it with a <strong>digest</strong>, the SHA-256 hash of the encoded request. The key becomes <code>search:v1:north:en-GB:GBP:38f301ac…</code>, with 64 hexadecimal digits at the end, always the same length and safe for any cache. The prefix still tells an engineer what the entry holds, and lets them find every search for one shop.</p>
+<p>So north keeps the search key’s readable prefix and replaces the free text with a <strong>digest</strong>, the SHA-256 hash of the encoded request. The key becomes <code>search:v1:north:en-GB:GBP:38f301ac…</code>, with 64 hexadecimal digits at the end: always the same length, and safe for any cache. The prefix still tells an engineer what the entry holds.</p>
 
-<p>The rule for when to use a digest is whether the code controls a part’s length and characters. Parts from short fixed lists, such as shop, locale and currency, stay readable. Parts whose length or content the public decides, such as free text or a long list of filters, go into the digest.</p>
+<p>The rule is whether the code controls a part’s length and characters. Parts from short fixed lists, such as shop, locale and currency, stay readable. Parts the public decides, such as free text or a long list of filters, go into the digest.</p>
 
-<p>The term goes in as the search uses it, by the rule of the last section. North’s search ignores case and the spaces around a term. So the code lower-cases and trims the term and the tag before both the search and the key.</p>
+<p>The term goes in as the search uses it. North’s search ignores case and the spaces around a term, so the code lower-cases and trims the term and the tag first.</p>
 
-<p>It also writes each accented letter in one standard Unicode form, NFC. An <code>é</code> can arrive as one character, or as an <code>e</code> followed by a combining accent. Without that step, one search would give two digests.</p>
+<p>It also writes each accented letter in one standard Unicode form, NFC. An <code>é</code> can arrive as one character, or as an <code>e</code> followed by a combining accent, and without that step one search would give two digests.</p>
 
 <Code code={searchCode} lang="python" theme="css-variables" />
 
 <p>Two cautions come with a digest. Hash the unambiguous encoding, never the joined string, because the joined text of the two searches is identical and so is its hash. And use a hash with plenty of bits. With SHA-256’s 256, the chance of two requests sharing a digest is negligible; with 32, it is not. Java’s 32-bit <code>hashCode</code> gives <code>Aa</code> and <code>BB</code> the same value, 2112, and Spring 4.0 stopped building cache keys from hash codes alone because that “could cause unexpected key collisions”.</p>
 
-<p>A digest has one real cost: you can no longer read the request back from the key, so log the encoded request beside its digest. How much memory each key takes is weighed in <a href={hrefFor('cache-memory')}>Cache memory and eviction</a>.</p>
+<p>A digest has one cost: you can no longer read the request back from the key, so log the encoded request beside its digest.</p>
 
-<p id="hash-tags">Escaping and digests also keep a shopper’s braces out of the key. That matters if the cache is ever split across servers, because Redis Cluster chooses a key’s server from the text between its first <code>&#123;</code> and the next <code>&#125;</code>, when there is any. Operators use braces on purpose to keep related keys together; <a href={hrefFor('operating-caches')}>Operating a cache</a> covers clusters and that choice.</p>
+<p id="hash-tags">Escaping and digests also keep a shopper’s braces out of the key. That matters if the cache is ever split across servers, because Redis Cluster chooses a key’s server from the text between its first <code>&#123;</code> and the next <code>&#125;</code>. Operators use braces on purpose to keep related keys together; <a href={hrefFor('operating-caches')}>Operating a cache</a> covers that.</p>
 
 <h3 id="framework-keys">Keys your framework builds</h3>
 
-<p>Much caching code never builds a key by hand. A decorator or annotation caches a function’s result, and the framework builds the key. Those keys answer to the same two-part rule, and they break it in ways you can predict.</p>
+<p>Much caching code never builds a key by hand. A decorator or annotation caches a function’s result, and the framework builds the key. Those keys answer to the same two-part rule, and they break it in predictable ways.</p>
 
-<p>Spring’s <code>@Cacheable</code>, by default, builds the key from the method’s arguments and nothing else. One argument becomes the key itself; several become a <code>SimpleKey</code> holding them all. The method is not part of it. So two methods that cache into the same named cache and take the same argument build the same key. If north’s card and the mug’s reviews were both cached in a cache called <code>products</code> and looked up by the product, the reviews method could be handed the card.</p>
+<p>Spring’s <code>@Cacheable</code>, by default, builds the key from the method’s arguments and nothing else. The method is not part of it. So two methods that cache into the same named cache and take the same argument build the same key. If north’s card and the mug’s reviews were both cached in a cache called <code>products</code> and looked up by the product, the reviews method could be handed the card.</p>
 
 <KeyFigure kind="framework" number={7} />
 
-<p>The same default fails the other way too. Every argument goes into the key, including ones that do not change the answer. Spring’s own documentation uses a method that finds a book by its ISBN and takes two flags that only change how it is looked up: by default, each combination of flags gets its own copy.</p>
+<p>The same default fails the other way too. Every argument goes into the key, including ones that do not change the answer. Spring’s own documentation uses a method that finds a book by its ISBN and takes two flags that only change how it is looked up. By default, each combination of flags gets its own copy.</p>
 
-<p>Other frameworks have their own habits. Python’s <code>functools.lru_cache</code> keeps one cache per function, so two functions never meet, but its documentation warns that <code>f(a=1, b=2)</code> and <code>f(b=2, a=1)</code> may be cached separately. Django’s page cache keys a page on its full address, so the four addresses of north’s cheap-products list would be four copies, tracking parameter and all.</p>
+<p>Other frameworks have their own habits. Python’s <code>functools.lru_cache</code> warns that <code>f(a=1, b=2)</code> and <code>f(b=2, a=1)</code> may be cached separately. Django’s page cache keys a page on its full address, so north’s four cheap-products addresses would be four copies, tracking parameter and all.</p>
 
-<p>So treat a generated key like your own. Find out what it is made of, from the documentation or by logging one, and apply both halves of the rule to it. Where the default falls short, frameworks let you write the key yourself, as Spring’s <code>key</code> attribute and Django’s <code>KEY_FUNCTION</code> setting do.</p>
+<p>So treat a generated key like your own. Find out what it is made of, from the documentation or by logging one, and apply both halves of the rule. Where the default falls short, frameworks let you write the key yourself, as Spring’s <code>key</code> attribute and Django’s <code>KEY_FUNCTION</code> setting do.</p>
 
 <h2 id="access">Access: a key separates audiences, never grants permission</h2>
 
-<p>North has trade customers, businesses that buy in bulk and see trade prices. To them the mug costs £16. The card a trade customer sees is a different answer from the public card, so the audience is an input. It joins the card’s context as a fifth field, and the key gains a sixth part, after the format version. The mug now has <code>card:v1:north:mug:en-GB:GBP:public</code> and, beside it, <code>card:v1:north:mug:en-GB:GBP:trade</code>.</p>
+<p>North has trade customers, businesses that buy in bulk and see trade prices. To them the mug costs £16. Their card is a different answer from the public card, so the audience is an input. It joins the card’s context as a new field, and the key gains a new last part: <code>card:v1:north:mug:en-GB:GBP:public</code> and, beside it, <code>card:v1:north:mug:en-GB:GBP:trade</code>.</p>
 
-<p>The part names the audience, not the customer. Every trade customer sees the same trade card, so they can all share one copy. Key by the largest group whose members all get the same answer. If each business had its own negotiated price, the key would need the business, and each copy would be reused much less.</p>
+<p>The part names the audience, not the customer. Every trade customer sees the same card, so they can all share one copy. Key by the largest group whose members all get the same answer. If each business had its own negotiated price, the key would need the business, and each copy would be reused much less.</p>
 
 <p>Where the audience comes from matters even more. North works it out on the server from the signed-in account: <code>trade</code> for a verified trade account, <code>public</code> for everyone else.</p>
 
-<p>Suppose instead it came from the request, say from an <code>audience=trade</code> parameter that trade pages add to their links. The key would still work perfectly, and that is the problem. A member of the public who adds the parameter builds the trade key, finds the trade card and sees £16. The cache did exactly what the key asked.</p>
+<p>Suppose instead it came from an <code>audience=trade</code> parameter that trade pages add to their links. The key would still work perfectly, and that is the problem. A member of the public who adds the parameter builds the trade key, finds the trade card and sees £16. The cache did exactly what the key asked.</p>
 
 <KeyFigure kind="audience" number={8} />
 
-<p>So hold this line. A key separates audiences, so that each gets its own answer, but it never decides who belongs to an audience. That decision is a permission check. It happens in the application, before the key is built, using an identity the application has verified.</p>
+<p>So hold this line. A key separates audiences, but it never decides who belongs to one. That decision is a permission check. It happens in the application, before the key is built, using an identity the application has verified. The cache cannot help: an entry is there whoever asks, and a hit has checked nothing.</p>
 
-<p>The cache cannot help with it. An entry is there whoever asks, and a lookup that hits has checked nothing.</p>
-
-<p>The same goes for answers only some people may see at all. Before the jug goes on sale, north’s staff can preview its card. Each request must be checked for staff permission first. Code that simply looked for a staff copy and returned it when found would show the jug to anyone who guessed its address while a staff member’s copy was cached.</p>
+<p>The same goes for answers only some people may see at all. Before the jug goes on sale, north’s staff can preview its card. Each request must be checked for staff permission first. Code that simply returned a staff copy when it found one would show the jug to anyone who guessed its address.</p>
 
 <h3 id="personal-data">Personal data in a shared answer</h3>
 
 <p>The opposite mistake leaks private data. Suppose the card greets a signed-in customer, “Hello, Alice, 2 in your basket”, and is still saved under the public key. The next customer to open the mug’s page is greeted as Alice.</p>
 
-<p>Valve described this kind of failure after Christmas Day 2015. A caching configuration deployed during an attack “incorrectly cached web traffic for authenticated users”. For about an hour and a half, Steam Store pages generated for about 34,000 users may have been shown to other users, and some of those pages included billing addresses and purchase histories.</p>
+<p>Valve described this kind of failure after Christmas Day 2015. A caching configuration deployed during an attack “incorrectly cached web traffic for authenticated users”. For about an hour and a half, Steam Store pages generated for about 34,000 users may have been shown to other users, and some included billing addresses and purchase histories.</p>
 
-<p>The fix is to keep personal parts out of shared answers. North caches the public card under its public key and adds the greeting and basket for each request. Where a personal answer is worth caching, it gets a key with the customer’s ID. Like the audience, that ID comes from the verified session, never from the address.</p>
-
-<p>Permissions also change: a trade account can be closed. How cached answers hear of that is part of <a href={hrefFor('freshness')}>Freshness and invalidation</a>.</p>
+<p>The fix is to keep personal parts out of shared answers. North caches the public card under its public key and adds the greeting and basket for each request. Where a personal answer is worth caching, it gets a key with the customer’s ID, which, like the audience, comes from the verified session and never from the address.</p>
 
 <h2 id="format-versions">Format versions and rolling deploys</h2>
 
@@ -358,39 +338,37 @@ const vectors = `[
 
 <p>The check comes first. North’s cards carry their format inside the value, as <code>"format": 2</code>, and the code that reads an entry checks it. An entry in a format the reader does not know is unusable, so the reader builds the card from the database and returns it, as if it had missed.</p>
 
-<p>Then the reader has a choice, and the obvious one is wrong. Suppose each reader saves its own format over an entry it cannot use. Then a tug of war starts. An old server replaces the new card, the next new server replaces it back, and every request misses. So the reader leaves the entry where it is. That sounds lazy, but it lets the servers that can use the entry keep hitting.</p>
+<p>Then the reader has a choice, and the obvious one is wrong. If each reader saved its own format over an entry it cannot use, a tug of war would start. An old server replaces the new card, the next new server replaces it back, and every request misses. So the reader leaves the entry where it is, and the servers that can use it keep hitting.</p>
 
-<p>The version in the key goes further. The new code builds <code>card:v2:north:mug:…</code> and the old code <code>card:v1:north:mug:…</code>, so each version reads and fills only its own entries. Figure 9 plays six requests four ways: one key with no check, the two ways of refusing, and the version in the key. Halfway through, the copies expire.</p>
+<p>The version in the key goes further. The new code builds <code>card:v2:north:mug:…</code> and the old code <code>card:v1:north:mug:…</code>, so each version reads and fills only its own entries. The figure plays six requests four ways: one key with no check, the two ways of refusing, and the version in the key. Halfway through, the copies expire.</p>
 
 <KeyFigure kind="deploy" number={9} />
 
-<p>The version in the key costs something during the deploy. While both versions run, each copy of the mug’s card is built twice, once in each format, and both copies take memory. Once every server runs the new code, nothing reads the old entries, and they expire on their own within 30 seconds. Nothing needs deleting.</p>
+<p>The version in the key has a cost during the deploy. While both versions run, each copy of the mug’s card is built twice, once in each format, and both take memory. Once every server runs the new code, nothing reads the old entries, and they expire on their own within 30 seconds.</p>
 
-<p>North keeps the check as well because the version in the key depends on someone remembering to change it, and the check catches the time they forget. The check protects only readers that already contain it. A reader written before the field existed takes every entry to be in its own format. So the field and the check go in with the very first version, which is why even north’s first cards say <code>"format": 1</code>.</p>
+<p>North keeps the check as well, because the version in the key depends on someone remembering to change it, and the check catches the time they forget. It protects only readers that already contain it, so the field and the check go in with the very first version. That is why even north’s first cards say <code>"format": 1</code>.</p>
 
 <h3 id="when-to-version">When to change the version</h3>
 
 <p>Change it whenever an old reader would misread a new entry, or a new reader an old one. That includes a change of meaning without a change of shape, such as prices that start to include tax. A new field that old readers safely ignore needs no new version.</p>
 
-<p>Each kind of answer has its own version, and that version covers every shape stored inside the entry. If the cheap-products list stores only each product’s name, price and link, a new card format leaves the list alone. If it stores whole cards inside it, a new card format is a new list format too.</p>
+<p>Each kind of answer has its own version, covering every shape stored inside it. If the cheap-products list stores only each product’s name, price and link, a new card format leaves the list alone. If it stores whole cards, a new card format is a new list format too.</p>
 
 <h3 id="version-deletes">Deletes while two versions run</h3>
 
-<p>Any code that deletes cards after a change must delete every version still being read: both <code>v1</code> and <code>v2</code> during the deploy, and again after a rollback, when servers on the old version return. Otherwise an old server can serve the old price until its copy expires.</p>
+<p>Code that deletes cards after a change must delete every version still being read: both <code>v1</code> and <code>v2</code> during the deploy, and again after a rollback. Otherwise an old server can serve the old price until its copy expires.</p>
 
 <p>The deleting code may be a different program from the servers, so it cannot guess which versions are live. North keeps them in one setting, <code>LIVE_CARD_FORMATS</code>, that the servers and the price updater both read. It becomes <code>(1, 2)</code> before the first new server starts, and goes back to <code>(2,)</code> only once the last old one is gone.</p>
 
 <h3 id="version-cost">When a new version is expensive</h3>
 
-<p>A new version empties the cache for that kind of answer, as if the cache had restarted. For a card that lives 30 seconds, that is a brief rise in fills. For an expensive answer with heavy traffic, it is a cold start, and rolling it out gently is covered in <a href={hrefFor('operating-caches')}>Operating a cache</a>.</p>
+<p>A new version empties the cache for that kind of answer, as if the cache had restarted. For a card that lives 30 seconds, that is a brief rise in fills. For an expensive answer with heavy traffic, it is a cold start.</p>
 
 <p>Where even that is too much, there is a slower path. First deploy code that can read both formats but still writes the old one, then deploy code that writes the new one. It takes two deploys, but every server can read every entry throughout, and the cache never empties.</p>
 
 <h2 id="absence">Caching absence</h2>
 
-<p>Not every request finds a product. Old links still point to a teapot north stopped selling years ago, people mistype addresses, and crawlers walk through product names. For each of these, the server misses, asks the database and gets nothing back.</p>
-
-<p>With nothing to save, the next request for the teapot misses too, and so does every one after it. All of that traffic reaches the database.</p>
+<p>Not every request finds a product. Old links still point to a teapot north stopped selling years ago, people mistype addresses, and crawlers walk through product names. For each of these, the server misses, asks the database and gets nothing back. With nothing to save, the next request misses too, and so does every one after it.</p>
 
 <p>So north caches absence as well. When the database says the teapot does not exist, north saves a small entry under the teapot’s key that says so: <code>&#123;"format": 1, "found": false&#125;</code>. The next request finds it and returns “not found” without touching the database.</p>
 
@@ -398,11 +376,11 @@ const vectors = `[
 
 <p>A cached absence needs three kinds of care that a cached card does not. First, the reader must tell the two cases apart. No entry means “ask the database”. An entry saying “not found” means the answer is known, and it is no. Code that turns both into <code>None</code> throws the second away.</p>
 
-<p>Second, an absence ends in a way that a price change does not reveal. When north launches a product, the code that creates it must delete any not-found entries under its keys, just as a price change deletes the card. North also gives absence a shorter life than a card, 10 seconds against 30. If some path forgets the delete, a new product is hidden only briefly.</p>
+<p>Second, an absence ends in a way that a price change does not reveal. When north launches a product, the code that creates it must delete any not-found entries under its keys, just as a price change deletes the card.</p>
 
-<p>DNS works the same way. RFC 2308 gives a cached “no such name” its own time to live, set by the zone that gave the answer.</p>
+<p>North also gives absence a shorter life than a card, 10 seconds against 30, so that if some path forgets the delete, a new product is hidden only briefly.</p>
 
-<p>Third, caching absence only helps when the same missing thing is asked for again. A crawler that tries a million made-up names never asks twice, so each absence is saved, never read, and takes memory. Defences against that traffic, such as refusing names that cannot be valid and limiting fill work, belong to <a href={hrefFor('cache-misses')}>Handling cache misses</a>.</p>
+<p>Third, caching absence only helps when the same missing thing is asked for again. A crawler that tries a million made-up names never asks twice, so each absence is saved, never read, and takes memory. <a href={hrefFor('cache-misses')}>Handling cache misses</a> covers defences against that traffic.</p>
 
 <h3 id="timeouts">A timeout is not “not found”</h3>
 
@@ -414,66 +392,62 @@ const vectors = `[
 
 <p>If the database is struggling across the shop, the same happens to every product whose fill fails at that moment. Each failure is saved, and the cache keeps the outage going after the database recovers.</p>
 
-<p>So the build must give three different outcomes, and only two of them may be saved. Found means save the card. Absent means save the absence. Could not tell means save nothing and treat the request as failed.</p>
+<p>So the build must give three different outcomes, and only two may be saved. Found means save the card. Absent means save the absence. Could not tell means save nothing and treat the request as failed.</p>
 
 <p>Absent has a strict meaning: the database ran the query and returned no rows. A timeout, a refused connection, an error, or a card missing a piece that failed to load all mean “could not tell”.</p>
 
 <Code code={goodRead} lang="python" theme="css-variables" />
 
-<p>DNS draws the same line. RFC 2308 lets a resolver remember that a server failed, but for at most five minutes, only for that exact question, and as a failure, never as “no such name”. If you remember failures at all, remember them as failures.</p>
-
-<p>What the read path does with a failure, including a cache that times out, is written out in <a href={hrefFor('redis')}>Caching with Redis</a>.</p>
+<p>DNS draws the same line. RFC 2308 lets a resolver remember that a server failed, but only briefly, and as a failure, never as “no such name”. If you remember failures at all, remember them as failures.</p>
 
 <h2 id="testing">Testing a key scheme</h2>
 
 <p>A key scheme fails silently in both directions, so its tests have to look for each failure on purpose, rather than wait for a south customer to notice north’s price. North’s tests check four things.</p>
 
 <ol>
-<li><strong>Every input changes the key.</strong> For each field of the card’s context, change just that field and check that the key changes. This test fails the day someone adds a field to the context and forgets the key.</li>
-<li><strong>Nothing else changes it.</strong> Build keys from different ways of asking the same question, and check they come out equal. That means reordered parameters, defaults spelled out, tracking parameters, and different language headers that resolve to the same locale.</li>
+<li><strong>Every input changes the key.</strong> For each field of the card’s context, change just that field and check that the key changes. This fails the day someone adds a field to the context and forgets the key.</li>
+<li><strong>Nothing else changes it.</strong> Build keys from different ways of asking the same question, and check they come out equal: reordered parameters, defaults spelled out, tracking parameters, and language headers that resolve to the same locale.</li>
 <li><strong>Different inputs never meet.</strong> Feed the key functions awkward values: separators inside parts, empty strings, braces, quotes and accented letters. Different parts must give different keys, and values a part may not hold must be refused.</li>
 <li><strong>The build reads only its context.</strong> Build the same card twice from the same context while changing everything outside it, such as the customer, the server and the tracking parameter. The two cards must be identical.</li>
 </ol>
 
-<p>A fifth check runs in service rather than in the test suite, and it is a design choice with a cost. North stores the context inside each cached card. The reader compares it with the request’s, and refuses an entry that does not match.</p>
+<Code code={testCode} lang="python" theme="css-variables" />
+
+<p>A fifth check runs in service rather than in the test suite, and it has a cost. North stores the context inside each cached card. The reader compares it with the request’s, and refuses an entry that does not match.</p>
 
 <p>That costs a few dozen bytes in every entry and a comparison on every hit. In return, a collision the tests missed shows up as a refused entry instead of a wrong answer. North counts mismatches, and the count should stay at zero.</p>
-
-<Code code={testCode} lang="python" theme="css-variables" />
 
 <h3 id="other-programs">Keys built by another program</h3>
 
 <p>The card’s key is built in more than one place. The shop’s servers build it to read and fill. North’s price updater, a separate program written in JavaScript, builds it to delete the card after a price change. If the two programs disagree by a single byte, the delete removes nothing, and nothing reports a problem. Redis simply answers that it deleted 0 keys.</p>
 
-<p>Here is how that happens. When the card’s key gained its new parts, the servers moved to <code>card:v1:north:mug:en-GB:GBP:public</code>, but the updater still deleted <code>card:north:mug</code>. Its deletes found nothing. After every price change, customers saw the old price until the copy expired.</p>
+<p>Here is how that happens. When the card’s key gained its new parts, the servers moved to <code>card:v1:north:mug:en-GB:GBP:public</code>, but the updater still deleted <code>card:north:mug</code>. Its deletes found nothing, and after every price change, customers saw the old price until the copy expired.</p>
 
-<p>Against a disposable Redis, the updater’s old delete returned 0, while the eight cards it should have removed were all still there: one for each locale, currency and audience.</p>
-
-<p>Two things went wrong at once, and they need different fixes. The updater built an old shape of key, so its bytes matched nothing; a shared test of the key’s bytes catches that. And a change now has to delete eight keys rather than one; a function that lists them all solves that. Figure 11 plays the old delete, then the delete once both are fixed.</p>
+<p>Two things had gone wrong, and they need different fixes. The updater built an old shape of key, so its bytes matched nothing; a shared test of the key’s bytes catches that. And a change now has to delete eight keys rather than one; a function that lists them all solves that.</p>
 
 <KeyFigure kind="vectors" number={11} />
 
-<p>The list comes first. Adding parts multiplies the keys that a delete must find. The mug now has eight cards, and every change to the mug must name all eight: the price updater’s, and the deletes that follow a new review or the mug selling out or coming back. That is easy while every part comes from a short, known list: two locales, two currencies and two audiences.</p>
+<p>The list comes first. The mug now has eight cards, one for each locale, currency and audience, and every change to the mug must name all eight. That includes the price updater’s deletes, and those that follow a new review or the mug selling out or coming back.</p>
 
 <p>North builds the list in one function, from the same sets the key function checks against and the live format versions. It would be impossible if a part were free text, which is one more reason to resolve values before they reach the key.</p>
 
 <Code code={allKeysCode} lang="python" theme="css-variables" />
 
-<p>The bytes come second. Two programs in two languages encode values differently by default. Python’s <code>json.dumps</code> writes a space after each comma and escapes accented letters, so <code>"café"</code> comes out as <code>"caf&#92;u00e9"</code>: the <code>é</code> becomes six plain characters. JavaScript’s <code>JSON.stringify</code> writes neither. A whole number held as a float comes out as <code>2100.0</code> from Python and <code>2100</code> from JavaScript. Even percent-encoding differs: Python escapes the brackets in <code>mug (blue)</code>, and JavaScript leaves them alone.</p>
+<p>The bytes come second. Two programs in two languages encode values differently by default. Python’s <code>json.dumps</code> writes a space after each comma and escapes accented letters, so <code>"café"</code> comes out as <code>"caf&#92;u00e9"</code>. JavaScript’s <code>JSON.stringify</code> writes neither.</p>
 
-<p>Hash any of those, and the digests differ completely. So north pins the encoding down twice: in words, and in a test.</p>
+<p>A whole number held as a float comes out as <code>2100.0</code> from Python and <code>2100</code> from JavaScript. Even percent-encoding differs: Python escapes the brackets in <code>mug (blue)</code>, and JavaScript leaves them alone. Hash any of those, and the digests differ completely.</p>
 
-<p>In words: key parts are strings and whole numbers only, written as compact JSON without escaping accented letters. In a test: a file of <strong>test vectors</strong>, each a set of inputs with the exact key it must produce, is kept in the repository and run by both programs. Here are four of north’s eleven. The last is the French search typed with capitals, spaces and a combining accent; it must give the same key as the one above it.</p>
+<p>So north pins the encoding down twice. In words: key parts are strings and whole numbers only, written as compact JSON without escaping accented letters.</p>
+
+<p>In a test: a file of <strong>test vectors</strong>, each a set of inputs with the exact key it must produce, is kept in the repository and run by both programs. Here are four of north’s eleven. The last is the French search typed with capitals, spaces and a combining accent; it must give the same key as the one above it.</p>
 
 <Code code={vectors} lang="json" theme="css-variables" />
-
-<p>Written by the Python code and checked by the JavaScript updater, all eleven of north’s vectors matched, including one for the full list of eight card keys. When the Python side used <code>json.dumps</code> with its defaults instead, the French search’s digest no longer matched the updater’s.</p>
 
 <p>Sharing the key function itself, as one small library that both programs call, is better still where the languages allow it. Where they do not, a vector file is cheap, and it catches the failure that otherwise shows up only as old prices nobody can explain.</p>
 
 <h2 id="north-keys">North’s key scheme</h2>
 
-<p>Here is where north’s keys have ended up. Each was found the same way. Follow the code that builds the answer, keep the values it used and drop what it ignored. Then write the parts so that two different requests can never meet. None carries an environment prefix, because each of north’s environments has its own Redis.</p>
+<p>Here is where north’s keys have ended up. Each was found the same way: follow the code that builds the answer, keep the values it used and drop what it ignored, then write the parts so that two different requests can never meet. None carries an environment prefix, because each of north’s environments has its own Redis.</p>
 
 <div class="cache-table-scroll"><table>
 <thead><tr><th scope="col">Answer</th><th scope="col">Key</th><th scope="col">What decides it</th></tr></thead>
@@ -485,14 +459,14 @@ const vectors = `[
 </tbody>
 </table></div>
 
-<p>The keys decide which requests share a copy. They do not decide how long a copy stays right, which is the question <a href={hrefFor('freshness')}>Freshness and invalidation</a> takes up next. The code that reads entries under these keys, and refuses the ones it cannot use, is in <a href={hrefFor('redis')}>Caching with Redis</a>.</p>
+<p>The keys decide which requests share a copy. They do not decide how long a copy stays right, which is <a href={hrefFor('freshness')}>Freshness and invalidation</a>, or how the reader treats the entries it finds, which is <a href={hrefFor('redis')}>Caching with Redis</a>.</p>
 
-<p>One kind of key problem is left for <a href={hrefFor('operating-caches')}>Operating a cache</a>. A key can be correct and still be too popular. Every British request for the mug’s public card lands on one key, and so on one server, however many servers the cache has.</p>
+<p>One key problem remains. A key can be correct and still too popular: every British request for the mug’s public card lands on one key, and so on one server. <a href={hrefFor('operating-caches')}>Operating a cache</a> takes that up.</p>
 
 <section class="essay-sources" aria-labelledby="sources">
 <h2 id="sources">Sources and further reading</h2>
-<p id="numbers"><strong>About the numbers.</strong> North, south and their products are invented and shared across this collection. The mug’s £20 and £18, its 250 views a second, the 30-second card lifetime and the twenty servers come from the overview. So do the bowl’s eight views, whose hits follow from the rule that a view hits only while an earlier copy lives. The card’s in-stock flag, rating summary, delivery day and the mug’s 3,112 reviews come from Deciding what and where to cache. This article adds a euro price of €23, a trade price of £16, French cards, the teapot, the 10-second absence lifetime, the price updater, the staging test price of £1 and the list of live format versions, all as illustrations.</p>
-<p>Observed on 1 December 2026 and run again on 2 December 2026, with the scripts kept in this article’s working files: the key functions and their tests in Python 3.13.18; the eleven test vectors, written by Python and checked by Node.js 22.23.5; how <code>URLSearchParams.sort()</code> and a sort of whole pairs order repeated parameters; Python’s <code>int(0.29 * 100)</code>; the outputs of Python’s default <code>json.dumps</code> and JavaScript’s <code>JSON.stringify</code>, and the digests that follow from them; Java’s <code>hashCode</code> for <code>Aa</code> and <code>BB</code>, on OpenJDK 21; and, on a disposable Redis 7.0.15, a delete of the old key returning 0 while the eight new cards remained. The SHA-256 digests in the figures and the table were computed by the same scripts.</p>
+<p id="numbers"><strong>Notes on the numbers.</strong> North, south and their products are invented. The euro price of €23, the trade price of £16, the French cards, the teapot, the 10-second absence lifetime, the price updater, the staging test price of £1 and the list of live format versions are illustrations. The bowl’s hits follow from one rule: a view hits only while a copy saved by an earlier miss on the same key still lives.</p>
+<p>Observed on 1 December 2026 and run again on 2 December 2026, with the scripts kept in this article’s working files: the key functions and their tests in Python 3.13.18; the eleven test vectors, written by Python and checked by Node.js 22.23.5; how <code>URLSearchParams.sort()</code> and a sort of whole pairs order repeated parameters; Python’s <code>int(0.29 * 100)</code>; the outputs of Python’s default <code>json.dumps</code> and JavaScript’s <code>JSON.stringify</code>, and the digests that follow from them; Java’s <code>hashCode</code> for <code>Aa</code> and <code>BB</code>, on OpenJDK 21; and, on a disposable Redis 7.0.15, a delete of the old key returning 0 while the eight new cards remained. All eleven vectors matched; with Python’s default <code>json.dumps</code>, the French search’s digest no longer matched the updater’s. The SHA-256 digests in the figures and the table were computed by the same scripts.</p>
 <ul>
 <li>Redis, <a href="https://redis.io/docs/latest/develop/using-commands/keyspace/">Keys and values</a>: keys are binary safe, very long keys are a bad idea and can be hashed instead, a schema such as <code>object-type:id</code>, and the 512 MB limit.</li>
 <li>Memcached, <a href="https://github.com/memcached/memcached/blob/master/doc/protocol.txt">protocol.txt</a>: a key is at most 250 characters, with no control characters or whitespace.</li>

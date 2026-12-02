@@ -114,5 +114,5 @@ export const audience = makeScene({
   alt: alts.session,
   altFor: v => alts[v] ?? alts.session,
   textAlternative: `${alts.session} ${alts.address} ${alts.personal}`,
-  caption: 'The key gives each audience its own card, but only the server’s check of the signed-in account decides who is in which audience. The third tab is the mistake the next section describes. Keys are shortened to their last part.',
+  caption: 'The key gives each audience its own card, but only the server’s check of the signed-in account decides who is in which audience. Keys are shortened to their last part.',
 });
