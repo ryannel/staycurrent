@@ -42,7 +42,7 @@ function draw(t, variant, small) {
     marks.forEach((m, k) => {
       if (m.hit || sweep <= m.t) return;
       const row = lane.perView ? y + 14 + (k % 4) * 9 : y + 14;
-      s += bar(x(m.t), x(Math.min(sweep, m.t + LIFE)), row, '--cache', 6, 0.5);
+      s += bar(x(m.t), x(Math.min(sweep, m.t + LIFE)), row, '--cache', 5);
     });
     for (const m of marks) {
       if (sweep < m.t) continue;
@@ -57,7 +57,7 @@ function draw(t, variant, small) {
   // where they go when the language joins the key.
   if (variant === 'shop' || variant === undefined) {
     const y = laneY(0);
-    for (const t of VIEWS) if (FRENCH.has(t) && sweep >= t) s += text(x(t), y + 46, 'fr', { size: 15, colour: '--muted' });
+    for (const t of VIEWS) if (FRENCH.has(t) && sweep >= t) s += text(x(t), y + 46, 'fr', { size: small ? 17 : 15, colour: '--muted' });
   }
   const lastLane = laneY(v.lanes.length - 1);
   const ay = (small ? laneY(1) + 62 : laneY(1) + 58);
@@ -69,21 +69,27 @@ function draw(t, variant, small) {
   if (sweep > 0 && sweep < SPAN) s += path(`M${x(sweep)} ${laneY(0) - 20}V${ay}`, { colour: '--muted', width: 1, dash: '3 4' });
   // Legend.
   const ky = ay + (small ? 64 : 62);
-  s += disc(X0 + 6, ky - 5, '--miss', 6) + text(X0 + 20, ky + 1, 'miss: the database builds the card', { size: small ? 16 : 16, colour: '--muted', anchor: 'start' });
+  s += disc(X0 + 6, ky - 5, '--miss', 6) + text(X0 + 20, ky + 1, 'miss: the database builds the card', { size: small ? 17 : 16, colour: '--muted', anchor: 'start' });
   const k2 = small ? [X0, ky + 32] : [X0 + 330, ky];
-  s += path(`M${k2[0] + 6} ${k2[1] - 14}V${k2[1] + 2}`, { colour: '--cache', width: 2.6 }) + text(k2[0] + 20, k2[1] + 1, 'hit', { size: 16, colour: '--muted', anchor: 'start' });
-  s += bar(k2[0] + 66, k2[0] + 86, k2[1] - 5, '--cache', 6, 0.5) + text(k2[0] + 94, k2[1] + 1, 'a copy alive', { size: 16, colour: '--muted', anchor: 'start' });
+  s += path(`M${k2[0] + 6} ${k2[1] - 14}V${k2[1] + 2}`, { colour: '--cache', width: 2.6 }) + text(k2[0] + 20, k2[1] + 1, 'hit', { size: small ? 17 : 16, colour: '--muted', anchor: 'start' });
+  s += bar(k2[0] + 66, k2[0] + 86, k2[1] - 5, '--cache', 5) + text(k2[0] + 94, k2[1] + 1, 'a copy alive', { size: small ? 17 : 16, colour: '--muted', anchor: 'start' });
+  if (variant === 'shop') {
+    const k3 = small ? [X0, ky + 64] : [X0 + 540, ky];
+    s += text(k3[0], k3[1] + 1, 'fr', { size: small ? 17 : 16, colour: '--muted', anchor: 'start' }) + text(k3[0] + 24, k3[1] + 1, 'a French reader', { size: small ? 17 : 16, colour: '--muted', anchor: 'start' });
+  }
   // Tally once the sweep reaches the end.
   if (sweep >= SPAN) {
     const [big, sub] = v.tally;
     if (small) {
-      s += text(W / 2, ky + 74, `${big} · ${sub}`, { size: 19, weight: 600 });
+      s += text(W / 2, ky + 108, `${big} · ${sub}`, { size: 19, weight: 600 });
     } else {
-      s += text(X1 + 24, laneY(0) - 4, big, { size: 20, weight: 600, anchor: 'start' });
-      s += text(X1 + 24, laneY(0) + 22, sub, { size: 17, colour: '--muted', anchor: 'start' });
+      // The tally counts every lane, so it sits level with the middle of them.
+      const mid = (laneY(0) + lastLane) / 2;
+      s += text(X1 + 24, mid - 4, big, { size: 20, weight: 600, anchor: 'start' });
+      s += text(X1 + 24, mid + 22, sub, { size: 17, colour: '--muted', anchor: 'start' });
     }
   }
-  return svg(s, small, W, ky + (small ? 92 : 30));
+  return svg(s, small, W, ky + (small ? 126 : 30));
 }
 
 const alts = {
