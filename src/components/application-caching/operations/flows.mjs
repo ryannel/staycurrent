@@ -311,5 +311,5 @@ export const access = makeScene({
   actions: [{ value: 'obvious', label: 'The obvious rules' }, { value: 'north', label: 'North’s rules' }, { value: 'keys', label: 'Keys only' }],
   alt: accessAlts.obvious, altFor: v => accessAlts[v] ?? accessAlts.obvious,
   textAlternative: `The obvious rules: ${accessAlts.obvious} North’s rules: ${accessAlts.north} Keys only: ${accessAlts.keys}`,
-  caption: 'Commands checked by Redis against three sets of access rules on a test server: two requests for the mug’s card under the obvious rules and under north’s, then commands no card server should send, including a user limited by key pattern alone.',
+  caption: 'Commands checked by Redis against three sets of access rules: two requests for the mug’s card under the obvious rules and under north’s, then commands no card server should send, including a user limited by key pattern alone.',
 });

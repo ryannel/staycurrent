@@ -47,7 +47,7 @@ export const lostdelete = laneScene({
     replay: 'The same failover, but after it a job replays the deletes from the outbox rows of the last minute against the new primary. The replayed delete removes the £20 card, so the next read misses and builds £22.',
   },
   textAlternative: 'After the failover: the old primary saves £20 and copies it to the replica; the replica is promoted alone during a network split, still holding the right price; the price commits at £22 and the delete reaches only the old primary; the new primary still holds £20 and serves it. Replay the outbox: after the failover, recent deletes from the outbox are sent to the new primary, the £20 card is removed, and the next read builds £22.',
-  caption: 'The mug’s card through a failover in which the replica is promoted on the far side of a network split, as on the test machine.',
+  caption: 'The mug’s card through a failover in which the replica is promoted on the far side of a network split,.',
   height: { large: 96, small: 116 },
 });
 
@@ -97,7 +97,7 @@ export const restart = laneScene({
     aof: 'Redis logs every write to an append-only file. It holds the mug’s £20 card and is killed. The price changes to £22, and its delete fails because Redis is down. When Redis restarts, it replays the file and the £20 card is back, with 25 seconds left to live.',
   },
   textAlternative: 'No persistence: Redis is killed, the delete for the £22 price fails, Redis restarts empty, and the next read builds £22. Snapshot: 1,000 cards with 30-second lives are saved, Redis is killed and restarts 31 seconds later, and all 1,000 are loaded already expired. Append-only file: the £20 card is logged, Redis is killed, the delete for £22 fails, and replaying the file brings the £20 card back with 25 seconds left.',
-  caption: 'The mug’s card through a Redis restart with each kind of persistence, as observed on the test machine.',
+  caption: 'The mug’s card through a Redis restart with each kind of persistence.',
   height: { large: 96, small: 116 },
 });
 
