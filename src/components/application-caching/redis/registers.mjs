@@ -125,7 +125,7 @@ export const answers = makeScene({
   draw: drawAnswers,
   alt: answersAlt,
   textAlternative: answersAlt,
-  caption: 'Six answers to one GET for the mug’s key. The overview’s sketch saw only two of them: a card, or None.',
+  caption: 'Six answers to one GET for the mug’s key. A bare cache-aside sketch sees only two of them: a card, or None.',
 });
 
 // ---- A stalled cache, with and without a cool-off ----------------------------------
@@ -253,5 +253,5 @@ export const batch = makeScene({
   alt: batchAlts.each,
   altFor: v => batchAlts[v] ?? batchAlts.each,
   textAlternative: `One card at a time: ${batchAlts.each} One MGET: ${batchAlts.mget}`,
-  caption: 'North’s home page lists 24 products under £21, and three of their cards are missing. The lookups and fills, drawn on one clock with the collection’s round numbers.',
+  caption: 'North’s home page lists 24 products under £21, and three of their cards are missing. The lookups and fills, drawn on one clock.',
 });
