@@ -1,50 +1,12 @@
 ---
-import { Code } from 'astro:components';
 import OpsFigure from '../../components/application-caching/operations/OpsFigure.astro';
 const { hrefFor } = Astro.props;
-const rateCode = `def per_second(before, after):
-    """How fast each Redis counter moved between two INFO samples."""
-    if after["run_id"] != before["run_id"]:
-        return None              # a different process: its counters started again
-    seconds = after["sampled_at"] - before["sampled_at"]
-    rates = {}
-    for name in ("keyspace_hits", "keyspace_misses", "evicted_keys",
-                 "expired_keys", "total_connections_received"):
-        change = after[name] - before[name]
-        if change < 0:
-            return None          # someone ran CONFIG RESETSTAT
-        rates[name] = change / seconds
-    return rates`;
-const judgeCode = `BUDGET = 30.0   # the product page: never more than 30 seconds behind
-USUAL = 1.0     # ... and usually within about a second
-
-def judge(s, row):
-    """s: a card as it was served. row: the product on the primary, a minute later."""
-    if s.card_for != s.asked_for:
-        return "wrong answer"              # someone else's card
-    if row.revision == s.revision:
-        return "fresh"                     # nothing newer has committed
-    if row.changed_at > s.served_at:       # the latest change came after serving
-        if row.revision == s.revision + 1:
-            return "fresh"                 # ... and it was the only change
-        return "unknown"                   # an earlier change may have been missed
-    behind = s.served_at - row.changed_at  # at least this far behind
-    if behind > BUDGET:
-        return "broken promise"
-    return "late" if behind > USUAL else "fresh"`;
-const aclCode = `# Card servers: exactly what the read path sends. Its scripts run
-# GET, SET, DEL and INFO inside EVAL, and Redis checks those too.
-ACL SETUSER card-server on >… resetkeys ~card:* resetchannels
-    -@all +get +mget +eval +set +del +info
-# The price updater and the outbox relay only ever delete cards.
-ACL SETUSER price-updater on >… resetkeys ~card:* resetchannels -@all +del
-ACL SETUSER default off`;
 ---
 <p>North is an online shop. Every product page carries a small <strong>card</strong>: the product’s name and price, whether it is in stock, its rating and when it would arrive. A server takes about 20 milliseconds to build one from the database. At the busiest time of day customers ask for about 2,450 cards a second, a tenth of them for one blue mug. The database can build about 1,200 a second at full stretch.</p>
 
-<p>That arithmetic only works because of a cache. North keeps each finished card in a shared Redis for at most 30 seconds, under a key that names the product and the language, currency and audience it was built for. About 91% of requests find a card waiting, so the database builds about 210 cards a second instead of 2,450. The cache is part of the shop’s capacity, and on the day it goes the shop drops into a mode it was never sized for.</p>
+<p>That arithmetic only works because of a cache. North keeps each finished card in a shared Redis for at most 30 seconds, under a key that names the product and the language, currency and audience it was built for. The <strong>read path</strong>, the code that serves a card, looks in Redis first. About 91% of requests find a card waiting, so when it finds none and builds one, which is called a <strong>fill</strong>, the database builds about 210 cards a second instead of 2,450.</p>
 
-<p>A few pieces of north’s own machinery come up below. The <strong>read path</strong> is the code that looks a card up and, when it finds none, builds it, serves it and saves it, which is called a <strong>fill</strong>. A shop-wide <strong>fill limit</strong> allows at most 20 builds in flight at once, about 1,000 a second while the database is quick. A request over the limit gets a <strong>reduced card</strong>, just the name and price, which takes one quick read. When a hundred requests miss the same card together, only the first builds it: it writes a short-lived <strong>fill token</strong> saying “building” and the others wait. Finally, when a product changes, a price updater deletes its cards, and an <strong>outbox</strong> of pending deletes lets a relay retry any delete that failed.</p>
+<p>The cache is part of the shop’s capacity, so north protects the database against its loss. A shop-wide <strong>fill limit</strong> allows at most 20 builds in flight at once, about 1,000 a second while the database is quick, a little under what it can do so that checkout keeps some room. A request over the limit gets a <strong>reduced card</strong>, just the name and price, which takes one quick read.</p>
 
 <p>All of this works, and that is the difficulty. A healthy cache answers in half a millisecond, saves the database most of its work and asks for no attention, so nothing announces when it goes wrong. This article is about seeing what the cache is really doing, finding the cause when it misbehaves, and running it so that its failures are ones you have planned for.</p>
 
@@ -58,9 +20,7 @@ ACL SETUSER default off`;
 
 <p>So Redis goes on reporting about 91% while the application gets a usable card for fewer than half its lookups. The read path now wants about 1,330 builds a second, up from 210. The fill limit lets 1,000 through and refuses the rest, so about 330 customers a second get a reduced card. The database is safe, the customers are not, and the ratio says nothing about either.</p>
 
-<p>The ratio is not wrong; it counts something else. Redis defines a keyspace hit as a “successful lookup of keys in the main dictionary”, which is a statement about the key, not the answer. Redis found some bytes under that name and sent them back, and whether the application could use them is beyond its knowledge. In a test, a program stored a card in the old format and read it 1,000 times with code that expected the new one: <code>keyspace_hits</code> rose by exactly 1,000 and none was usable.</p>
-
-<p>The opposite failure is just as quiet. In a test, Redis was paused for 300 ms while a program sent ten lookups with a 10 ms time limit. All ten timed out, and neither counter moved.</p>
+<p>The ratio is not wrong; it counts something else. Redis defines a keyspace hit as a “successful lookup of keys in the main dictionary”, which is a statement about the key, not the answer. Redis found some bytes under that name and sent them back, and whether the application could use them is beyond its knowledge. In a test, a program stored a card in the old format and read it 1,000 times with code that expected the new one: <code>keyspace_hits</code> rose by exactly 1,000 and none was usable. The opposite failure is just as quiet. In a test, Redis was paused for 300 ms while a program sent ten lookups with a 10 ms time limit. All ten timed out, and neither counter moved.</p>
 
 <OpsFigure kind="outcomes" number={1} />
 
@@ -71,11 +31,9 @@ ACL SETUSER default off`;
 <li><strong>A cached absence</strong>: the cache’s saved answer that a product does not exist. That is a hit too, and just as useful.</li>
 <li><strong>An unusable entry</strong>, counted by reason: an unknown format, a card for the wrong shop, an entry too old to serve.</li>
 <li><strong>A miss</strong>: nothing under the key.</li>
-<li><strong>A fill under way</strong>: the key holds another request’s fill token. To Redis this is a hit like any other.</li>
+<li><strong>A fill under way</strong>: the key holds a short-lived <strong>fill token</strong>, written by the first of many requests that missed the same card together to say “building” while the others wait. To Redis this is a hit like any other.</li>
 <li><strong>A cache error</strong>, counted by kind: a timeout, a refused connection, an error reply, a pool with no free connection. These stay apart from misses.</li>
 </ul>
-
-<p>The read path also counts whether a request waited for another’s fill or gave up and took the reduced card, whether its fill was refused by the limit, and whether a finished build was saved or refused. They sit near zero on a normal day, and an operator reaches for them during a refill.</p>
 
 <p>The <strong>usable-hit ratio</strong> is usable hits plus cached absences, divided by all lookups. It is the hit ratio that means something, and Redis flatters it further during a refill by counting every fill token as a hit.</p>
 
@@ -83,42 +41,29 @@ ACL SETUSER default off`;
 
 <p class="cache-formula">builds a second = card requests a second × (1 − usable-hit ratio)</p>
 
-<p>So north’s first chart is card builds a second, drawn against the 1,000 the fill limit allows, with refused fills on the same chart. Beside it go requests a second, the usable-hit ratio and the time customers wait for a card, with hits and misses timed separately because an average hides both. Everything else on the dashboard is there to explain those four when they move.</p>
+<p>So north’s first chart is card builds a second, drawn against the 1,000 the fill limit allows, with refused fills on the same chart. Beside it go requests a second, the usable-hit ratio and the time customers wait for a card. Everything else on the dashboard is there to explain those when they move.</p>
 
-<p>North alerts when the usable-hit ratio falls below 80%. That is about 490 builds a second at peak, halfway between the usual 210 and the limit’s 1,000: far enough from normal that ordinary swings stay quiet, and far enough from the limit that someone can look before any customer is refused. The number is north’s own choice; work yours out from your own database’s ceiling in the same way.</p>
+<p>North alerts when the usable-hit ratio falls below 80%, which is about 490 builds a second at peak: halfway between the usual 210 and the limit’s 1,000, far enough from normal that ordinary swings stay quiet and far enough from the limit that someone can look before any customer is refused. Work yours out from your own database’s ceiling in the same way.</p>
 
 <h2 id="redis-counters">Reading Redis’s own counters</h2>
 
-<p>Redis’s counters still earn their place. They are the only view of what is happening inside the store: what it is evicting, what it is refusing and who is connecting. They have a catch that bites during incidents, which is when you need them.</p>
+<p>Redis’s counters still earn their place, as the only view of what is happening inside the store. They have one catch that bites during incidents. Almost every number in <code>INFO</code> is a running total since the process started. <code>keyspace_hits</code> is not hits a second; it is every hit since the server came up. To get a rate, take two samples and divide the difference by the time between them.</p>
 
-<p>Almost every number in <code>INFO</code> is a running total since the process started. <code>keyspace_hits</code> is not hits a second; it is every hit since the server came up. To get a rate, take two samples and divide the difference by the time between them.</p>
-
-<p>Restart Redis and every counter starts again from zero, and the process gets a new <code>run_id</code>, a 40-character name that is different for each run. Subtract the sample before the restart from the one after and the hit rate for that interval is a large negative number. If the monitoring clamps negatives to zero, the chart shows a quiet gap just when the cache was busiest. A failover does the same thing more quietly, because the address you sample now reaches a different process, and an operator can reset the counters by hand with <code>CONFIG RESETSTAT</code>, which leaves the <code>run_id</code> alone.</p>
+<p>Restart Redis and every counter starts again from zero, and the process gets a new <code>run_id</code>, a name that is different for each run. Subtract the sample before the restart from the one after and the hit rate for that interval is a large negative number. If the monitoring clamps negatives to zero, the chart shows a quiet gap just when the cache was busiest. A failover does the same thing more quietly, because the address you sample now reaches a different process, and an operator can reset the counters by hand with <code>CONFIG RESETSTAT</code>, which leaves the <code>run_id</code> alone.</p>
 
 <OpsFigure kind="counters" number={2} />
 
 <p>So keep the <code>run_id</code> with every sample, and refuse to subtract across a change. A negative difference never means traffic fell; it means a counter started again.</p>
 
-<Code code={rateCode} lang="python" theme="css-variables" />
+<p>With that in place, a few counters tell you things the application cannot. <code>evicted_keys</code> counts entries removed to make room, so its rate says how hard memory is pressing. <code>errorstat_OOM</code> counts writes refused for want of memory: in a test under the <code>noeviction</code> policy with a 4 MB limit, 2,968 saves were refused and the counter said exactly 2,968, while every read of an existing card still succeeded. A cache in that state looks healthy to anything that only reads it, while it slowly stops learning. And because Redis runs commands on one thread, the main thread’s CPU, not the machine’s total, is the one that runs out first.</p>
 
-<p>With that in place, a handful of Redis counters tell you things the application cannot.</p>
-
-<ul>
-<li><strong><code>evicted_keys</code></strong> counts entries removed to make room. Its rate says how hard memory is pressing.</li>
-<li><strong><code>errorstat_OOM</code></strong> counts writes refused for want of memory. In a test under the <code>noeviction</code> policy with a 4 MB limit, 2,968 saves were refused and the counter said exactly 2,968, while every read of an existing card still succeeded. A cache in this state looks healthy to anything that only reads it, while it slowly stops learning.</li>
-<li><strong><code>total_connections_received</code></strong> counts every connection ever accepted. It should barely move; if it climbs by thousands a second, something is connecting and disconnecting, and the next section shows what that costs.</li>
-<li><strong>Main-thread CPU</strong>, from <code>used_cpu_user_main_thread</code> and <code>used_cpu_sys_main_thread</code>. Redis runs commands on one thread, so this, not the machine’s total CPU, is the one that runs out first.</li>
-</ul>
-
-<p>Memory needs care, because a cache at its memory limit is not in trouble: once full, an evicting cache stays full, so an alert on “memory above 90%” would ring all day. A rising eviction rate while the usable-hit ratio falls and builds rise means entries are being thrown out before their next request, and the cache is too small. Any <code>errorstat_OOM</code> deserves a page to a person. And watch the process’s resident size as well as <code>used_memory</code>, because the operating system kills a process that runs the machine out of memory. <a href={hrefFor('cache-memory')}>Cache memory and eviction</a> covers choosing the limit and the policy.</p>
+<p>A cache at its memory limit is not in trouble: once full, an evicting cache stays full, so an alert on “memory above 90%” would ring all day. Worry when evictions rise while the usable-hit ratio falls, because entries are being thrown out before their next request. <a href={hrefFor('cache-memory')}>Cache memory and eviction</a> covers choosing the limit and the policy.</p>
 
 <h2 id="slow-requests">Following a slow request to its cause</h2>
 
 <p>Sooner or later the chart of lookup times grows a spike. One evening north’s card lookups, normally well under half a millisecond, start taking 20 or 30 ms for some requests. Where is the time going?</p>
 
-<p>A lookup is a longer journey than it looks: a connection from the pool, the network, Redis’s queue, the command itself, the reply, and the server turning bytes into a card. A delay in any of those looks the same from outside: a slow <code>GET</code>.</p>
-
-<p>The obvious first move is to ask Redis. Its <strong>slow log</strong> records commands that took longer than a threshold, 10 ms by default. But its documentation is precise about what “took” means: the execution time “does not include I/O operations like talking with the client, sending the reply and so forth”. The slow log sees only the step where Redis runs the command.</p>
+<p>A lookup is a longer journey than it looks: a connection from the pool, the network, Redis’s queue, the command itself, the reply, and the server turning bytes into a card. A delay in any of those looks like a slow <code>GET</code>. The obvious first move is to ask Redis. Its <strong>slow log</strong> records commands that took longer than a threshold, 10 ms by default, but only the step where Redis runs the command: the execution time “does not include I/O operations like talking with the client, sending the reply and so forth”.</p>
 
 <h3 id="one-thread">One slow command holds up everything behind it</h3>
 
@@ -130,23 +75,21 @@ ACL SETUSER default off`;
 
 <OpsFigure kind="queue" number={3} />
 
-<p>The same search with <code>SCAN</code> walks the keys a thousand at a time and lets other commands run in between. It took longer in total, 62 ms, but no single step was slow enough to reach the slow log, and the probe’s lookups during it never waited more than 2.1 ms.</p>
-
-<p>That is why <code>KEYS</code> has no place in a program that talks to a busy cache, and why operators’ tools should use <code>SCAN</code> too. Deleting a very large value blocks in the same way; <code>UNLINK</code> frees it on another thread instead.</p>
+<p>The same search with <code>SCAN</code> walks the keys a thousand at a time and lets other commands run in between. It took longer in total, 62 ms, but no single step was slow enough to reach the slow log, and the probe’s lookups during it never waited more than 2.1 ms. That is why <code>KEYS</code> has no place in a program that talks to a busy cache, and why operators’ tools should use <code>SCAN</code> too. Deleting a very large value blocks in the same way; <code>UNLINK</code> frees it on another thread instead.</p>
 
 <h3 id="quiet-slow-log">When the slow log is quiet</h3>
 
-<p>If the slow log shows nothing, Redis is not executing anything slowly, and the wait is somewhere else.</p>
+<p>If the slow log shows nothing, Redis is not executing anything slowly, and the wait is somewhere else, usually in one of three places.</p>
 
 <ul>
-<li><strong>The client.</strong> A pool with too few connections makes requests queue inside the server before anything is sent. A client that opens a new connection for each lookup pays for it every time: a <code>GET</code> on a reused connection took a median of 0.02 ms in a test, and one that opened its own took 0.24 ms, more than ten times as long, before any network or encryption. Redis sees this only as a climbing <code>total_connections_received</code>.</li>
-<li><strong>The size of the answer.</strong> Sending a large value takes time the slow log does not count. A 20 MB value took about 10 ms to execute, by the slow log, but the client waited between 55 and 69 ms to receive it. A card is under a kilobyte, so this is rarely north’s problem; <code>redis-cli --bigkeys</code> finds the values that are.</li>
-<li><strong>The machine or the network.</strong> A host that is swapping, or a network link in trouble, delays everything while Redis’s own counters look normal. <code>redis-cli --latency</code> measures round trips from wherever it runs, and <code>--intrinsic-latency</code>, run on the Redis host, measures how long the machine stalls with no Redis involved at all.</li>
+<li><strong>The client.</strong> A pool with too few connections makes requests queue before anything is sent. A client that opens a new connection for each lookup pays for it every time: a <code>GET</code> on a reused connection took a median of 0.02 ms in a test, and one that opened its own took 0.24 ms, more than ten times as long. Redis sees this only as a climbing <code>total_connections_received</code>.</li>
+<li><strong>The size of the answer.</strong> Sending a large value takes time the slow log does not count. A 20 MB value took about 10 ms to execute, by the slow log, but the client waited between 55 and 69 ms to receive it. A card is under a kilobyte, so this is rarely north’s problem.</li>
+<li><strong>The machine or the network.</strong> A host that is swapping, or a link in trouble, delays everything while Redis’s own counters look normal. <code>redis-cli --latency</code>, run from the application’s server, measures round trips.</li>
 </ul>
 
-<p>To tell them apart, split the application’s own measurement: recording the time spent waiting for a pool connection, and the time spent connecting, on the span around each cache lookup separates the client’s share from everything after the command was sent. If neither is large and the reply was small, ask whether <code>redis-cli --latency</code> from the same server is slow too (the network or the host), and if not, look at what Redis did between commands. Its <strong>latency monitor</strong>, once <code>latency-monitor-threshold</code> is set, records such events, among them the fork that saves a snapshot; the persistence section below removes that one.</p>
-
 <OpsFigure kind="waits" number={4} />
+
+<p>To tell them apart, have the application record the time spent waiting for a pool connection and the time spent connecting, on the span around each cache lookup. That separates the client’s share from everything after the command was sent.</p>
 
 <p>Whatever the cause, resist the first instinct, which is to raise the lookup’s time limit until the errors stop. That limit is what keeps a slow cache from taking the whole request down with it. Raising it hides the cause and makes every unlucky request wait longer. Find the cause and remove it.</p>
 
@@ -159,11 +102,11 @@ ACL SETUSER default off`;
 <OpsFigure kind="causes" number={5} />
 
 <ul>
-<li><strong>A shorter lifetime.</strong> Someone cut the card’s lifetime from 30 seconds to 5, perhaps to make price changes show sooner. The hit ratio falls from 91% to about 78% and builds rise to about 550 a second. The fingerprints: requests unchanged, expirations up, the keyspace’s average remaining lifetime down, no evictions, fewer cards in the cache. The fix is a conversation about how stale a card may be, and <a href={hrefFor('freshness')}>there are better ways to make a change show sooner</a> than a shorter lifetime.</li>
-<li><strong>Eviction.</strong> With room for only 3,000 cards, evicting the least recently used, the hit ratio falls to about 82% and builds rise to about 440 a second. The fingerprints: <code>evicted_keys</code> rising, memory at its limit, lifetimes unchanged.</li>
-<li><strong>A key change.</strong> A release adds an experiment group with ten values to the key, so each card becomes ten copies, each asked for a tenth as often. The hit ratio falls to about 73% and builds rise to about 670 a second. The fingerprints: the number of keys jumps at the moment of a deploy, with no change in traffic.</li>
-<li><strong>New traffic.</strong> Here the hit ratio is a poor guide, because more traffic to the same products <em>raises</em> it. Twice the traffic to the same mix lifts the ratio to about 95%, and builds rise only from 210 to about 260; a crawler working through the whole catalogue adds builds almost one for one. The fingerprints: requests up, and perhaps the mix of products changed.</li>
-<li><strong>A restart.</strong> The cache lost everything. The fingerprints: a new <code>run_id</code>, an uptime near zero, the number of keys starting again from nothing, and a burst of builds that fades over a few seconds.</li>
+<li><strong>A shorter lifetime.</strong> Someone cut the card’s lifetime from 30 seconds to 5. The hit ratio falls to about 78% and builds rise to about 550 a second. Requests are unchanged, expirations are up, and nothing is evicted. The fix is a conversation about how stale a card may be, and <a href={hrefFor('freshness')}>there are better ways to make a change show sooner</a> than a shorter lifetime.</li>
+<li><strong>Eviction.</strong> With room for only 3,000 cards, the hit ratio falls to about 82% and builds rise to about 440 a second. <code>evicted_keys</code> is rising and memory is at its limit.</li>
+<li><strong>A key change.</strong> A release adds an experiment group with ten values to the key, so each card becomes ten copies, each asked for a tenth as often. The hit ratio falls to about 73% and builds rise to about 670 a second. The number of keys jumps at the moment of a deploy, with no change in traffic.</li>
+<li><strong>New traffic.</strong> Here the hit ratio is a poor guide, because more traffic to the same products <em>raises</em> it. Twice the traffic lifts the ratio to about 95%, and builds rise only from 210 to about 260; a crawler working through the whole catalogue adds builds almost one for one.</li>
+<li><strong>A restart.</strong> The cache lost everything: a new <code>run_id</code>, an uptime near zero, and a burst of builds that fades over a few seconds.</li>
 </ul>
 
 <p>Two habits make the matching quick. Mark every deploy and configuration change on the same timeline as the charts, because a key change or a lifetime change starts exactly at a release. And keep the usable-hit ratio broken down by kind of answer, so that “cards fell” and “search fell” are different lines. When you have made a change, check the result on the same charts. Some changes look like fixes and are not: lowering the fill limit cuts the database’s work too, but only by turning cards into reduced cards.</p>
@@ -176,11 +119,9 @@ ACL SETUSER default off`;
 
 <h3 id="sampler">A sampler for north’s cards</h3>
 
-<p>North’s version is a small <strong>sampler</strong>. It copies one served card in a thousand, about two a second at peak, onto a queue. With each card goes what the reader asked for, when the card was built and when it was served, and the card’s revision, the product’s change counter, which goes up by one with every change. A minute later a checker reads that product from the primary database and decides what the reader really got.</p>
+<p>North’s version is a small <strong>sampler</strong>. It copies one served card in a thousand, about two a second at peak, onto a queue, with what the reader asked for, when the card was built and served, and its revision, the product’s change counter, which goes up by one with every change. A minute later a checker reads that product from the primary database and decides what the reader really got. The minute matters: a card that disagrees with the database may only have been overtaken a moment after serving, and the wait lets the price updater’s deletes, and the <strong>outbox</strong> of pending deletes that a relay retries when one fails, finish their work. A mismatch the checker reports is one the system was not about to fix anyway.</p>
 
-<p>The minute’s wait matters. A card that disagrees with the database is not necessarily wrong: the price may have changed a moment after the card was served. The wait also lets the deletes and the outbox finish their work, so a mismatch the checker reports is one the system was not about to fix anyway.</p>
-
-<p>The checker knows the card as served and the product’s latest revision on the primary, with the time of that change. It first rules out a card for something other than what was asked for, which is a <strong>wrong answer</strong>. Then it compares revisions.</p>
+<p>The checker first rules out a card for something other than what was asked for, which is a <strong>wrong answer</strong>. Then it compares revisions.</p>
 
 <ul>
 <li>If the card’s revision is still the latest, or the latest change came after serving and was the only one, the card was <strong>fresh</strong>.</li>
@@ -188,68 +129,53 @@ ACL SETUSER default off`;
 <li>If the latest change came before serving, the card was behind by at least the time between that change and serving. Over a second is <strong>late</strong>, which is inside the promise but shows how often the usual case is missed. Over 30 seconds is a <strong>broken promise</strong>.</li>
 </ul>
 
-<Code code={judgeCode} lang="python" theme="css-variables" />
-
-<p>The checker is cautious by design, because it sees only the latest change. “Unknown” is counted rather than guessed, and if the price changed twice before serving it measures from the later change, so its count of broken promises is a floor, never an exaggeration. If “unknown” becomes common for busy products, check sooner than a minute, or keep each product’s recent changes rather than only the latest.</p>
-
 <OpsFigure kind="sampler" number={6} />
 
-<p>The wrong-answer check earns its place, though not as the first line of defence. In March 2023 a bug in redis-py made ChatGPT show some users data belonging to others, and among OpenAI’s fixes were “redundant checks to ensure the data returned by our Redis cache matches the requesting user”. North’s read path already makes that check, since every card carries the shop, product, locale, currency and audience it was built for; the sampler’s “wrong answer” fires only if that check is missing or broken.</p>
+<p>The checker is cautious by design: “unknown” is counted rather than guessed, so its count of broken promises is a floor, never an exaggeration. If “unknown” becomes common for busy products, check sooner than a minute.</p>
 
-<p>Two more measurements complete the picture. North alerts when the oldest outbox row the relay has not yet done passes five seconds, because every rescued delete waits behind it. And it alerts when the samples checked each minute fall to zero, because a sampler that has stopped reports no broken promises, which looks exactly like a cache keeping all of them.</p>
+<p>The wrong-answer check earns its place, though not as the first line of defence. In March 2023 a bug in redis-py made ChatGPT show some users data belonging to others, and among OpenAI’s fixes were “redundant checks to ensure the data returned by our Redis cache matches the requesting user”. North’s read path already makes that check, since every card carries the shop, product, locale, currency and audience it was built for; the sampler fires only if that check is missing or broken.</p>
+
+<p>Two more alarms complete the picture. North alerts when the oldest outbox row the relay has not yet done passes five seconds, because every rescued delete waits behind it. And it alerts when the samples checked each minute fall to zero, because a sampler that has stopped reports no broken promises, which looks exactly like a cache keeping all of them.</p>
 
 <h2 id="deployment">Choosing a deployment by the failure you can recover from</h2>
 
 <p>So far the cache has been one Redis. To decide how to run it, ask of each way a cache can fail how long it takes until customers get their cards again.</p>
 
-<p>While Redis is unreachable, north’s servers count each failed lookup as a cache error, not a miss, and every card request wants a build. The fill limit holds the database to about 1,000 builds a second, and the other 1,450 or so requests each second get the reduced card. The database survives, and checkout with it, but for as long as the outage lasts three customers in five do not get a full card. For north the cost of an outage is mostly its length. (The limit sits a little below the database’s 1,200 so that checkout still has room.)</p>
+<p>While Redis is unreachable, north’s servers count each failed lookup as a cache error, not a miss, and every card request wants a build. The fill limit holds the database to about 1,000 builds a second, and the other 1,450 or so requests each second get the reduced card. The database survives, and checkout with it, but for as long as the outage lasts three customers in five do not get a full card. For north the cost of an outage is mostly its length.</p>
 
 <h3 id="single-instance">One replaceable instance</h3>
 
-<p>The simplest deployment is one Redis process, watched by a supervisor that restarts it if it dies. It holds nothing that matters for longer than 30 seconds, so there is nothing to protect but its warmth.</p>
-
-<ul>
-<li><strong>If the process crashes</strong>, the supervisor restarts it on the same machine, typically within a few seconds. While Redis is gone 1,450 requests a second are refused, so a three-second restart refuses about 4,400. Then it comes back empty and refills under the fill limit, which costs about 270 more reduced cards, nearly all in its first second.</li>
-<li><strong>If the machine dies</strong>, there is nothing to restart. Until a new machine runs Redis and the servers have its address, the cache is unreachable. That usually takes minutes, and every minute refuses about 87,000 requests.</li>
-</ul>
+<p>The simplest deployment is one Redis process, watched by a supervisor that restarts it if it dies. It holds nothing that matters for longer than 30 seconds, so there is nothing to protect but its warmth. If the process crashes, the supervisor restarts it within a few seconds; a three-second restart refuses about 4,400 requests, and the empty cache then refills under the fill limit at the cost of about 270 more reduced cards. If the machine dies, there is nothing to restart. Until a new machine runs Redis and the servers have its address, which usually takes minutes, every minute refuses about 87,000 requests.</p>
 
 <h3 id="replica">A primary with a replica</h3>
 
 <p>The alternative keeps a second Redis, a <strong>replica</strong>, which receives a copy of every write. When the primary fails, the replica is promoted to take its place, already holding the cards. Something has to notice the failure and do the promotion: in Redis, <strong>Sentinel</strong>, a set of small watcher processes, or a managed service doing the same job.</p>
 
-<p>Sentinel decides that a primary has failed when it has not answered for <code>down-after-milliseconds</code>. In a test, a freshly configured Sentinel had that at 30,000: thirty seconds. With three Sentinels watching a primary and one replica, the primary was killed, and a probe reading the mug’s card every 100 ms got its first answer from the promoted replica 32.4 seconds later. The card was there, warm.</p>
+<p>Sentinel decides that a primary has failed when it has not answered for <code>down-after-milliseconds</code>. In a test, a freshly configured Sentinel had that at 30,000: thirty seconds. With three Sentinels (Redis’s guide asks for at least three, on machines that fail independently) watching a primary and one replica, the primary was killed, and a probe reading the mug’s card every 100 ms got its first answer from the promoted replica 32.4 seconds later. The card was there, warm. For north that is thirty-two seconds of unreachable cache and about 47,000 refused requests, where a process restart would have refused about 4,400. With its default settings the replica made recovery from a crash <em>slower</em>. What it bought was warm cards, and for a cache that refills in seconds, warm cards are worth very little.</p>
 
-<p>For north that means thirty-two seconds of unreachable cache and about 47,000 refused requests, where a process restart would have refused about 4,400 and a further 270 during the refill. With its default settings the replica made recovery from a crash <em>slower</em>. What it bought was warm cards, and for a cache that refills in seconds, warm cards are worth very little.</p>
-
-<p>Lower the detection time and the picture changes. With <code>down-after-milliseconds</code> at 5,000, one of the example values in Redis’s Sentinel guide (which recommends none of them), the same test read the mug’s card from the promoted replica 8.4 seconds after the kill. About 12,000 requests were refused. That is slower than a quick restart but far faster than replacing a machine, which is the failure a replica is really for.</p>
+<p>Lower the detection time and the picture changes. With <code>down-after-milliseconds</code> at 5,000, one of the example values in Redis’s Sentinel guide (which recommends none of them), the same test read the mug’s card from the promoted replica 8.4 seconds after the kill, with about 12,000 requests refused. That is slower than a quick restart but far faster than replacing a machine, which is the failure a replica is really for. The cost is that a primary that merely pauses for five seconds is declared dead and replaced. With a replica holding the same cards that loses no data, so for a cache it is an easy trade, where it might not be for a database.</p>
 
 <OpsFigure kind="deploy" number={7} />
-
-<p>A short detection time has a cost: a primary that merely pauses for five seconds is declared dead and replaced. For a cache whose replica holds the same cards that loses no data, though every client loses its connection and the counters start again under a new <code>run_id</code>. That is cheap enough to make a short detection time an easy choice for a cache, where it might not be for a database.</p>
-
-<p>Sentinel is a vote, so Redis’s guide asks for at least three of them, “placed into computers or virtual machines that are believed to fail in an independent way”. Clients must ask the Sentinels where the primary is and ask again whenever they reconnect; reconnecting within the request’s time limit is yours to test, even when a managed service does the watching.</p>
 
 <h3 id="lost-deletes">What a failover forgets</h3>
 
 <p>Redis copies writes to its replica <strong>asynchronously</strong>: the primary answers the client first and sends the write on afterwards. So a write the primary has acknowledged can be missing from the replica at the moment of a failover, even when the client waited for a replica with <code>WAIT</code>. For a cache the write that matters most is a delete.</p>
 
-<p>In a test, the mug’s £20 card was saved and copied to the replica. Then, as Sentinel would on the far side of a network split, the replica was promoted on its own. The price changed to £22 and the delete reached the old primary, which answered that it had deleted one key. The application then found the new primary and read the mug’s card from it: £20, with 30 seconds to live. The card was not saved late; it was never deleted on this server. Left alone it shows £20 for up to 30 seconds, which is the worst case of north’s promise and nothing worse.</p>
+<p>In a test, the mug’s £20 card was saved and copied to the replica. Then, as Sentinel would on the far side of a network split, the replica was promoted on its own. The price changed to £22 and the delete reached the old primary, which answered that it had deleted one key. The application then found the new primary and read the mug’s card from it: £20, with 30 seconds to live. Left alone it shows £20 for up to 30 seconds, which is the worst case of north’s promise and nothing worse.</p>
 
-<p>North can do better cheaply, because its outbox records every delete it has asked for. After every failover a small job replays the last minute’s deletes against the new primary. A minute is enough because no card lives longer than 30 seconds, so an older delete has nothing left to remove. In the test, replaying the mug’s row deleted the card, and the next read missed and could build £22.</p>
+<p>North can do better cheaply, because its outbox records every delete it has asked for. After every failover a small job replays the last minute’s deletes against the new primary. A minute is enough because no card lives longer than 30 seconds. In the test, replaying the mug’s row deleted the card, and the next read missed and could build £22.</p>
 
 <OpsFigure kind="lostdelete" number={8} />
 
-<p>Redis also offers <code>min-replicas-to-write</code>, which makes a primary refuse writes when too few replicas have answered it recently. It is best effort, and with one replica its price is high: in a test, with the replica paused for a few seconds, the primary refused the price updater’s delete of the mug’s cards and the read path’s fill token. A setting meant to protect deletes in a rare split loses them during every replica maintenance, so for north, whose lost deletes the outbox replay repairs, it stays off.</p>
+<p>Redis also offers <code>min-replicas-to-write</code>, which makes a primary refuse writes when too few replicas have answered it recently. With one replica its price is high: in a test, with the replica paused for a few seconds, the primary refused the price updater’s delete of the mug’s cards and the read path’s fill token. A setting meant to protect deletes in a rare split loses them during every replica maintenance, so for north, whose lost deletes the outbox replay repairs, it stays off.</p>
 
 <h3 id="persistence">Persistence: what a restart keeps warm</h3>
 
-<p>Redis can save its data to disk, as a periodic <strong>snapshot</strong> (an RDB file) or as an <strong>append-only file</strong> that logs every write, and load it when it starts. For a database that is essential. For a cache of 30-second cards it mostly achieves nothing, and in one case it does harm.</p>
+<p>Redis can save its data to disk, as a periodic <strong>snapshot</strong> or as an <strong>append-only file</strong> that logs every write, and load it when it starts. For a database that is essential. For a cache of 30-second cards it mostly achieves nothing, and in one case it does harm.</p>
 
-<p>First, check what you are running, because Redis does not start as a pure cache. With no configuration file it saves a snapshot every minute after 10,000 changes, among other rules. At north’s 210 saves a second that rule fires every minute, and each snapshot forks the process.</p>
+<p>Redis does not start as a pure cache: with no configuration file it saves a snapshot every minute after 10,000 changes, among other rules, which at north’s 210 saves a second fires every minute and forks the process. And a snapshot gives little back. Redis stores each key’s expiry as a moment in time, so keys whose moment passes while Redis is down are dead on arrival. In a test, a snapshot of 1,000 cards with 30-second lives was loaded 31 seconds later, and Redis reported 1,000 keys loaded and 1,000 expired.</p>
 
-<p>Second, a snapshot gives little back. Redis stores each key’s expiry as a moment in time, not as time remaining, so keys whose moment passes while Redis is down are dead on arrival. In a test, a snapshot of 1,000 cards with 30-second lives was loaded 31 seconds later, and Redis reported 1,000 keys loaded and 1,000 expired.</p>
-
-<p>Third, and worse, the append-only file restores exactly the wrong cards. In a test with the file written every second, the mug’s £20 card was saved and Redis was killed. The price changed to £22, and its delete failed, because Redis was down. When Redis restarted from its file the mug’s card was back: £20, with 25 seconds left. The restart had carefully preserved the one card that should have gone.</p>
+<p>Worse, the append-only file restores exactly the wrong cards. In a test with the file written every second, the mug’s £20 card was saved and Redis was killed. The price changed to £22, and its delete failed, because Redis was down. When Redis restarted from its file the mug’s card was back: £20, with 25 seconds left. The restart had carefully preserved the one card that should have gone.</p>
 
 <OpsFigure kind="restart" number={9} />
 
@@ -257,111 +183,77 @@ ACL SETUSER default off`;
 
 <p>That brings one trap, which Redis’s replication guide describes and a test confirmed. A primary without persistence that is restarted automatically comes back empty, and its replica, still faithfully following it, empties itself to match: in the test, 5,000 cards on the replica were gone six seconds after the primary restarted. So a primary that has a replica must not be restarted automatically (a lone instance can be). Its supervisor should leave it down, so that Sentinel promotes the replica first and then makes the returning old primary a replica of the new one.</p>
 
-<h3 id="regions">A second region</h3>
-
-<p>If north grows a second region, each region keeps its own Redis, filled from its own database, because a lookup across an ocean is slower than building the card. A region that takes over the other’s traffic is warm only for the cards the two share: if customers there ask in other languages or currencies, their share is a cold start, as it is for a standby that served nobody. Count lookups by locale and currency in each region to see which you have, and when the home region returns, fill nothing until its database replica has caught up.</p>
+<p>A second region changes less than it might. Each region keeps its own Redis, filled from its own database, because a lookup across an ocean is slower than building the card. A region that takes over the other’s traffic is warm only for the cards the two share, so count lookups by locale and currency in each region to see which you have.</p>
 
 <h2 id="access">Limiting who can reach the cache</h2>
 
 <p>A cache holds copies of answers, so it is tempting to think it needs less protection than the database. But anyone who can write to it can show every customer any price, and anyone who can run one command can empty it at peak and send the whole load to the database.</p>
 
-<p>Redis’s security guide is frank about its starting point: Redis “is designed to be accessed by trusted clients inside trusted environments”. A fresh Redis has one user, <code>default</code>, with no password, allowed every key and every command. North listens only on a private network, uses TLS on every connection, gives each program its own Redis user with only the commands and key patterns it needs, and switches <code>default</code> off.</p>
+<p>Redis “is designed to be accessed by trusted clients inside trusted environments”, as its security guide puts it. A fresh Redis has one user, <code>default</code>, with no password, allowed every key and every command. North listens only on a private network, uses TLS, gives each program its own Redis user with only the commands and key patterns it needs, and switches <code>default</code> off.</p>
 
-<p>The hard part is “only the commands it needs”, because a program sends more commands than its code appears to. North’s card servers look as if they only get and save cards. But the read path places and releases each fill token through small Lua scripts, sent with <code>EVAL</code>, and inside them the scripts run <code>INFO</code> to learn the server’s <code>run_id</code>, <code>SET … NX</code> to place the token, <code>GET</code> to check it is still there, and <code>DEL</code> to give it back. Redis checks every command a script runs against the user who sent the script, so all of those have to be granted too.</p>
+<p>The hard part is “only the commands it needs”, because a program sends more commands than its code appears to. North’s card servers look as if they only get and save cards. But the read path places and releases each fill token through small Lua scripts, sent with <code>EVAL</code>, and inside them the scripts run <code>INFO</code> (to learn the server’s <code>run_id</code>, which the token records), <code>SET … NX</code>, <code>GET</code> and <code>DEL</code>. Redis checks every command a script runs against the user who sent the script, so all of those have to be granted too.</p>
 
 <p>Leave one out and nothing breaks loudly, which is the dangerous part. In a test, the card servers were first given the obvious rules, <code>GET</code>, <code>MGET</code>, <code>SET</code> and <code>DEL</code>, without <code>EVAL</code>. Twenty requests for the mug each got their card, built from the database, because the read path treats a failed reservation as a cache error and builds the card anyway. Redis refused every reservation with a permission error, and after all twenty it held no keys at all. At north’s scale that is an outage caused by one line of configuration, and only the cache-error counter and Redis’s <code>ACL LOG</code> report it.</p>
 
 <OpsFigure kind="access" number={10} />
 
-<p>So derive each user’s rules from what its code actually sends, and prove them by running that code. These are the card servers’ rules, and the price updater’s:</p>
-
-<Code code={aclCode} lang="text" theme="css-variables" />
-
-<p>In a test, with north’s full rule set the read path ran unchanged as the card servers’ user: a miss, a fill, a save, a hit and a batch of five cards, with <code>ACL LOG</code>, which records every refusal, staying empty. The card servers were still refused <code>KEYS</code>, <code>CONFIG SET</code>, <code>FLUSHALL</code> and a read of a session key, even from inside a script.</p>
-
-<p>Two more details catch people.</p>
-
-<ul>
-<li><strong>A key pattern limits only commands that name keys.</strong> A user allowed <code>~card:*</code> and every command can still run <code>FLUSHALL</code>, which names no key and empties everything; <code>ACL DRYRUN</code> said “OK” to exactly that. Limit commands as well as keys.</li>
-<li><strong>Replication does not copy the rules.</strong> A replica promoted without them, or a node restarted with them set only by hand, comes back with no users, or with <code>default</code> switched on. Put them in every node’s configuration file, where a restart finds them, along with the logins the replica and the Sentinels use (<code>masteruser</code> and <code>masterauth</code>; <code>sentinel auth-user</code> and <code>auth-pass</code>). With all of that in place, Sentinel promoted the replica 5.4 seconds after the primary was killed in a test, and the read path filled and hit on the new primary at once.</li>
-
-</ul>
-
-<p>None of these permissions decide which customer may see which answer: a trade card shown to the public is a <a href={hrefFor('cache-keys')}>key design</a> problem.</p>
+<p>So derive each user’s rules from what its code actually sends, and prove them by running that code. In a test, with rules that allowed the card servers those commands on <code>card:*</code> keys only and the price updater just <code>DEL</code> there, the read path ran unchanged, with <code>ACL LOG</code> staying empty, while <code>FLUSHALL</code> and a read of a session key were refused even from inside a script. Remember that a key pattern limits only commands that name keys, so a user allowed <code>~card:*</code> and every command can still run <code>FLUSHALL</code>. And replication does not copy the rules, so put them in every node’s configuration file, where a restart finds them. None of these permissions decide which customer may see which answer: a trade card shown to the public is a <a href={hrefFor('cache-keys')}>key design</a> problem.</p>
 
 <h2 id="scaling">Scaling a cache, and the hot key sharding cannot spread</h2>
 
-<p>When does one Redis stop being enough? It runs out of one of three things: memory, the single thread that runs commands, or the network to it. North is nowhere near any of them. In a test, 80,000 cards, every variant of every product, took 82 MB. One Redis served over 100,000 <code>GET</code>s a second of an 843-byte card, and even then its main thread was not fully busy, because the benchmark sharing its machine was the limit. North’s 2,450 lookups a second are a light load. Check that before reaching for anything bigger; the first answers are usually a larger machine and, if memory is the limit, a better eviction policy.</p>
+<p>When does one Redis stop being enough? It runs out of one of three things: memory, the single thread that runs commands, or the network to it. North is nowhere near any of them. In a test, 80,000 cards, every variant of every product, took 82 MB, and one Redis served over 100,000 <code>GET</code>s a second of an 843-byte card, against north’s 2,450. Check that before reaching for anything bigger; the first answers are usually a larger machine and, if memory is the limit, a better eviction policy.</p>
 
-<p>Past that point the data is split across several primaries, which is called <strong>sharding</strong>. Redis Cluster gives every key one of 16,384 <strong>hash slots</strong>, computed from the key’s bytes, and each primary a share of them. A command that names several keys must name keys in one slot, and the mug’s card and the bowl’s fall in different ones: on a test cluster an <code>MGET</code> of both was refused with “Keys in request don’t hash to the same slot”, and redis-py’s cluster client refuses such a batch too unless asked to split it with <code>mget_nonatomic</code>. So moving to Cluster changes the batched read and the client for the whole read path. A <strong>hash tag</strong>, a part of the key in braces, can group related keys into one slot, but tag every card with <code>&#123;north&#125;</code> and the whole shop lands on one primary, which is the opposite of sharding.</p>
-
-
+<p>Past that point the data is split across several primaries, which is called <strong>sharding</strong>. Redis Cluster gives every key one of 16,384 <strong>hash slots</strong>, computed from the key’s bytes, and each primary a share of them. A command that names several keys must name keys in one slot, and the mug’s card and the bowl’s fall in different ones: on a test cluster an <code>MGET</code> of both was refused, and redis-py’s cluster client refuses such a batch too unless asked to split it with <code>mget_nonatomic</code>. So moving to Cluster changes the batched read for the whole read path. A <strong>hash tag</strong>, a part of the key in braces, groups keys into one slot, but tag every card alike and the whole shop lands on one primary, which is the opposite of sharding.</p>
 
 <h3 id="hot-key">The hot key</h3>
 
-<p>A key can be perfectly designed and still be too popular. Every British request for the mug’s public card is a lookup of one key, so it lands in one slot, on one primary, however many primaries there are. At 250 lookups a second the mug is no trouble. But suppose north runs a sale and the mug’s traffic rises a hundredfold, to 25,000 a second. With three primaries, the one holding the mug’s slot receives about 25,600 lookups a second and the other two about 800 each. Add three more primaries and the mug’s key still has one slot: its primary still receives about 25,400 a second while the new primaries share the quiet keys. Sharding cannot spread a hot key, because it is one key.</p>
+<p>A key can be perfectly designed and still be too popular. Every British request for the mug’s public card is a lookup of one key, so it lands in one slot, on one primary, however many primaries there are. At 250 lookups a second the mug is no trouble. But suppose north runs a sale and the mug’s traffic rises a hundredfold, to 25,000 a second. With three primaries, the one holding the mug’s slot receives about 25,600 lookups a second and the other two about 800 each. Add three more primaries and the mug’s key still has one slot: its primary still receives about 25,400 a second. Sharding cannot spread a hot key, because it is one key.</p>
 
 <OpsFigure kind="hotkey" number={11} />
 
-<p>Is 25,600 a second a problem? Not for a card: it is about a quarter of what one Redis served in the test. A hot key becomes a crisis only when it saturates the primary that holds it, so watch that primary’s main-thread CPU, its <code>instantaneous_ops_per_sec</code> and the lookup times your servers see from that node alone. A much bigger multiple, or a much bigger value such as the home page’s 20 KB list of 24 cards, can get there; <code>redis-cli --hotkeys</code> lists the hot keys, but only under a least-frequently-used eviction policy, so counting lookups per key in the application is the portable way.</p>
-
-<p>When it does matter, there are three ways to cool it, and each moves a problem somewhere else.</p>
+<p>Is 25,600 a second a problem? Not for a card: it is about a quarter of what one Redis served in the test. A hot key becomes a crisis only when it saturates the primary that holds it, so watch that primary’s main-thread CPU. When it does, there are three ways to cool it, and each moves a problem somewhere else.</p>
 
 <ul>
-<li><strong>A local copy in each server.</strong> Each of north’s twenty servers keeps the mug’s card in its own memory for five seconds, so the shared cache sees at most four lookups of the mug a second instead of 25,000. This is <a href={hrefFor('cache-benefits')}>a second cache layer with its own costs</a>, and its copies need to hear about changes too. It is north’s prepared answer for a sale, switched on if the mug’s primary’s thread passes half busy.</li>
-<li><strong>Several copies of the key.</strong> Save the card under eight keys that fall in different slots, and have each reader pick one at random. The load spreads eight ways, but every price change must now delete all eight, and every fill must save all eight or accept that some are missing.</li>
+<li><strong>A local copy in each server.</strong> Each of north’s twenty servers keeps the mug’s card in its own memory for five seconds, so the shared cache sees at most four lookups of the mug a second instead of 25,000. This is <a href={hrefFor('cache-benefits')}>a second cache layer with its own costs</a>, and its copies need to hear about changes too. It is north’s prepared answer for a sale.</li>
+<li><strong>Several copies of the key.</strong> Save the card under eight keys that fall in different slots and have each reader pick one at random. The load spreads eight ways, but every price change must now delete all eight.</li>
 <li><strong>Reading from replicas.</strong> They lag behind their primary, so a read from a replica can see a card the primary has already deleted.</li>
 </ul>
 
-
-
 <h2 id="rollout">Rolling out a format or key change</h2>
 
-<p>When the card’s format changes, north puts a new version in the key (<code>card:v2:…</code> instead of <code>card:v1:…</code>), so old and new servers never read each other’s entries, and every card still carries its format so that a reader refuses an entry it cannot use. While both versions run, the price updater deletes both. The cost is that a new version starts empty, as if the cache had restarted. Operating the change is about paying that cost slowly, and about finding out early if the new version is wrong.</p>
+<p>When the card’s format changes, north puts a new version in the key (<code>card:v2:…</code> instead of <code>card:v1:…</code>), so old and new servers never read each other’s entries. While both versions run, the price updater deletes both. The cost is that a new version starts empty, as if the cache had restarted. Operating the change is about paying that cost slowly, and about finding out early if the new version is wrong.</p>
 
-<p>The reason to go slowly is the release that turns out to be wrong. Suppose the new code writes a format it cannot read back. Every lookup it makes finds an unusable entry and needs a build. Sent to all twenty servers at once, that is every lookup: builds sit at the fill limit and 1,450 customers a second get the reduced card until someone rolls it back. If north takes a minute to notice, that costs about 87,000 reduced cards, and the rollback itself starts cold, because the old version’s cards expired while nobody read them.</p>
-
-<p>Sent to one server first, the same mistake costs that server’s 5% of the traffic. Builds rise to about 340 a second, nobody is refused, and the charts show the problem before the next step. The half-deployed release that opened this article would have been caught the same way.</p>
+<p>The reason to go slowly is the release that turns out to be wrong. Suppose the new code writes a format it cannot read back. Every lookup it makes finds an unusable entry and needs a build. Sent to all twenty servers at once, that is every lookup: builds sit at the fill limit and 1,450 customers a second get the reduced card until someone rolls it back. If north takes a minute to notice, that costs about 87,000 reduced cards, and the rollback itself starts cold. Sent to one server first, the same mistake costs that server’s 5% of the traffic. Builds rise to about 340 a second, nobody is refused, and the charts show the problem before the next step. The half-deployed release that opened this article would have been caught the same way.</p>
 
 <OpsFigure kind="rollout" number={12} />
 
 <p>For a release that works, steps are not a saving. All at once, an empty <code>v2</code> cache makes the read path want a little over 1,000 builds in the first second, and the limit refuses about a dozen requests; in steps, builds never pass about 380 a second. But a split fleet costs more, about 330 builds a second rather than 210, because each version’s cards are asked for by only half the traffic. Fine for minutes, costly for days: finish the rollout or roll it back.</p>
 
-<p>Step on evidence, not on a timer. Before each step north checks that builds are back below 500, that the new version’s usable-hit ratio is climbing with no unusable entries, that the sampler’s verdicts on <code>v2</code> cards look like those on <code>v1</code>, and that the old version is still being deleted on every price change, which keeps a rollback safe. Once the rollout is complete and 30 seconds have passed, the updater can stop deleting <code>v1</code>.</p>
-
-<p>A new key version is not the only way through. The Amazon Builders’ Library advises making sure that new software can always read what the previous version wrote, because throwing entries away on a version mismatch causes mass refills. For north’s 20 ms, 30-second cards, a new version in steps is simpler. Steps matter in recovery too: in Slack’s account of an outage in February 2022, the first time the team raised the limit on the traffic refilling its emptied cache the step was too large and the database overloaded again; they “were forced to reduce the client boot rate limit once more, and then to increase by smaller increments”.</p>
+<p>Step on evidence, not on a timer: before each step, builds are back below 500, the new version’s usable-hit ratio is climbing with no unusable entries, and the sampler’s verdicts on <code>v2</code> cards look like those on <code>v1</code>. The Amazon Builders’ Library offers another way, making new software always able to read what the previous version wrote, but for north’s 20 ms, 30-second cards, steps are simpler. They matter in recovery too: in Slack’s account of an outage in February 2022, the first time the team raised the limit on the traffic refilling its emptied cache the step was too large and the database overloaded again; they “were forced to reduce the client boot rate limit once more, and then to increase by smaller increments”.</p>
 
 <h2 id="cache-disabled-test">The standing test with the cache disabled</h2>
 
-<p>The Amazon Builders’ Library gives one more piece of advice: test the service with caching disabled, so that you know what it does without the cache. North does this as a standing test, on a schedule, because the answer changes whenever the database, the traffic or the cache changes. In a test environment the size of production, it replays the busiest hour, switches the cache off in the read path for a few minutes, so that lookups and saves are skipped while deletes still run, and switches it back on. Throughout it records card builds a second, the database’s own latency, checkout’s latency, the number of refused fills and what customers received. The result tells you which of three kinds of service you have.</p>
+<p>The Amazon Builders’ Library gives one more piece of advice: test the service with caching disabled, so that you know what it does without the cache. North does this as a standing test, every quarter, because the answer changes whenever the database, the traffic or the cache changes. In a test environment the size of production, it replays the busiest hour and switches the cache off in the read path for a few minutes, so that lookups and saves are skipped while deletes still run. The result tells you which of three kinds of service you have.</p>
 
 <ul>
-<li><strong>A database sized for no cache.</strong> It builds all 2,450 cards a second. Cards take about as long as before the cache existed, about 56 ms at the 99th percentile in north’s baseline, and nothing else changes. The cache is purely a speed-up.</li>
-<li><strong>A database that cannot carry the peak alone, with a limit on fill work.</strong> This is north. Requests want 2,450 builds a second, the database can do 1,200, and the limit holds builds to 1,000. Checkout stays fast, and the other 1,450 requests, about three in five, get the reduced card until the cache returns. That is an acceptable answer if it is the one you designed. The test shows that the limit really holds, that refused requests are refused quickly, and that the reduced card is what you meant.</li>
-<li><strong>A database that cannot carry the peak alone, without a working limit.</strong> Requests ask for 2,450 builds a second, past the 1,200 the database can do. The database slows, and fills time out before they can be saved, so the builds that finish in time to be used fall far below 1,200 though the database is busier than ever. When the cache is switched back on, nothing is saved and it cannot refill. This overload sustains itself. Finding it in a test is the whole point; finding it at peak is an outage.</li>
+<li><strong>A database sized for no cache.</strong> It builds all 2,450 cards a second, cards take about as long as before the cache existed, and nothing else changes. The cache is purely a speed-up.</li>
+<li><strong>A database that cannot carry the peak alone, with a limit on fill work.</strong> This is north. Requests want 2,450 builds a second, the database can do 1,200, and the limit holds builds to 1,000, fewer if the database slows. Checkout stays fast, and the other 1,450 requests, about three in five, get the reduced card until the cache returns. That is an acceptable answer if it is the one you designed, and the test shows that the limit really holds and that the reduced card is what you meant.</li>
+<li><strong>A database that cannot carry the peak alone, without a working limit.</strong> The database slows, and fills time out before they can be saved, so the builds that finish in time to be used fall far below 1,200 though the database is busier than ever. When the cache is switched back on, nothing is saved and it cannot refill. This overload sustains itself. Finding it in a test is the whole point; finding it at peak is an outage.</li>
 </ul>
 
 <OpsFigure kind="disabled" number={13} />
 
-<p>Run the full test in the test environment, because switching off the whole cache in production is the very outage you are rehearsing. A smaller version can run in production: switch the cache off for one server, 5% of the traffic, which adds about 110 builds a second and proves the switch and the counters work. Repeat the full test whenever the database is resized, the traffic grows or the fill limit is tuned, and on a calendar anyway, because nobody announces the change that quietly made the database too small. North runs it every quarter.</p>
+<p>Run the full test in the test environment, because switching off the whole cache in production is the very outage you are rehearsing. In production, switch it off for one server, 5% of the traffic, which adds about 110 builds a second and proves the switch works. Repeat the full test whenever the database is resized, the traffic grows or the fill limit is tuned.</p>
 
 <h2 id="runbook">Bringing a cold cache back</h2>
 
-<p>Sooner or later the cache will be empty at a bad moment: a restart, a failover to a cold standby, a flush someone did not mean, or a format change rolled out all at once. When the fill limit is working and the database is healthy, it refills by itself. In a model of north’s peak, about half of all lookups hit within the first second, because the most popular cards are filled almost at once. About 270 requests get a reduced card, most of them in the first quarter-second, and the usable-hit ratio passes 80% after three and a half seconds and 90% after about nine. Then, 30 seconds after the restart, it dips again, because the cards saved in that first rush expire together and are rebuilt in a second, smaller wave. The model gives every card exactly 30 seconds; north’s lifetimes carry a little random shortening, which spreads that wave without removing it. It is worth expecting on the chart rather than mistaking for a new problem.</p>
+<p>Sooner or later the cache will be empty at a bad moment: a restart, a failover to a cold standby, a flush someone did not mean, or a format change rolled out all at once. When the fill limit is working and the database is healthy, it refills by itself. In a model of north’s peak, about half of all lookups hit within the first second, because the most popular cards are filled almost at once. About 270 requests get a reduced card, most of them in the first quarter-second, and the usable-hit ratio passes 80% after three and a half seconds and 90% after about nine. Then, 30 seconds after the restart, it dips again, because the cards saved in that first rush expire together and are rebuilt in a second, smaller wave. North’s lifetimes carry a little random shortening, which spreads that wave without removing it. It is worth expecting on the chart rather than mistaking for a new problem.</p>
 
 <OpsFigure kind="refill" number={14} />
 
-<p>The runbook, the procedure written down beforehand so that nobody has to invent it at peak, is for when the limit or the database is not healthy.</p>
+<p>When the limit or the database is not healthy, the steps go in a fixed order, written down beforehand so that nobody invents them at peak. Hold the line first: check that builds sit at or below 1,000, and do not raise the limit to “help the cache fill faster”. Then find out why the cache is empty: a new <code>run_id</code> means a restart, a change of role means a failover (replay the outbox’s recent deletes), and a burst of permission errors in <code>ACL LOG</code> means the cache is not empty at all, but refusing to fill. Check readiness through a real card request, not <code>PING</code>. Then let demand refill it, which takes seconds for north. If it does not, fills are timing out before they can be saved: lower the limit until they complete and raise it again in small steps, as Slack learned to.</p>
 
-<ol>
-<li><strong>Hold the line.</strong> Check that the fill limit is in force: builds sit at or below 1,000, refused fills are being counted, and checkout is fast. Do not raise the limit to “help the cache fill faster”, and do not restart the application servers.</li>
-<li><strong>Find out why the cache is empty.</strong> A new <code>run_id</code> and an uptime near zero mean a restart; a change of role means a failover, after which the outbox’s recent deletes should be replayed; a new key version means a deploy. A burst of permission errors in <code>ACL LOG</code> means the cache is not empty at all, but refusing to fill.</li>
-<li><strong>Check readiness through the read path.</strong> A cache that answers <code>PING</code> may not be ready. Send a real card request through a server and check that it comes back as a usable hit, or as a miss that fills and saves.</li>
-<li><strong>Let demand refill it, and watch.</strong> For north the refill takes seconds, and warming the popular cards first would save less than it costs. A cache of answers that are slower to build can take minutes, and there warming the most requested keys first is worth its script.</li>
-<li><strong>If it does not refill, reduce the load.</strong> Refused fills that do not fall, or a database whose latency keeps rising, mean fills are timing out before they can be saved. Lower the limit until fills complete, and raise it again in small steps, as Slack learned to. Afterwards, write down how long requests were refused and what the cache-disabled test had predicted.</li>
-</ol>
-
-<p>A runbook that has never been run is a hope. North rehearses this one whenever it runs the cache-disabled test, switching the cache back on with an empty Redis and following the steps. None of this is exotic, and most of it is a few lines of configuration or a chart. What makes it work is deciding what the cache promises, and then going and checking.</p>
+<p>A runbook that has never been run is a hope, so north rehearses this one with the cache-disabled test. None of this is exotic, and most of it is a few lines of configuration or a chart. What makes it work is deciding what the cache promises, and then going and checking.</p>
 
 <section class="essay-sources" aria-labelledby="sources">
 <h2 id="sources">Sources and further reading</h2>
