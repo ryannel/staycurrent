@@ -57,7 +57,7 @@ function draw(t, variant, small) {
 
 const alts = {
   raw: 'Six Accept-Language headers: en-GB,en;q=0.9; en-US,en;q=0.8; en; fr-FR,fr;q=0.9,en;q=0.8; fr-CA; and de-DE,fr;q=0.7. With the raw header in the key, each makes its own key, so the card is built six times, although north writes only two different cards.',
-  resolved: 'The same six headers, resolved first to a locale north supports. The first three resolve to en-GB; the French, Quebec and German readers resolve to fr-FR. Only the two locales reach the key, so there are two keys and two builds.',
+  resolved: 'The same six headers, resolved first to a locale north supports. en-GB matches exactly; en-US and plain en match British English by language; fr-FR matches exactly; fr-CA matches French by language; the German reader’s first choice, de-DE, is not supported, so the second choice, fr, gives fr-FR. Only the two locales reach the key, so there are two keys and two builds.',
 };
 
 export const locale = makeScene({

@@ -8,4 +8,5 @@ import { audience } from './audience.mjs';
 import { deploy } from './deploy.mjs';
 import { absence } from './absence.mjs';
 import { vectors } from './vectors.mjs';
-export const scenes = { split, inputs, locale, query, encoding, audience, deploy, absence, vectors };
+import { shared, framework } from './writers.mjs';
+export const scenes = { split, inputs, shared, locale, query, encoding, framework, audience, deploy, absence, vectors };
