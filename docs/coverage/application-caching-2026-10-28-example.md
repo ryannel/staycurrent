@@ -24,6 +24,11 @@ things in every article. Anything not listed here is the writer's to choose.
   0.4 ms; copies live 30 seconds, which gives about 90% hits across the shop. The model is
   `src/components/application-caching/benefits/model.mjs`, from Deciding what and where to
   cache; articles that need other workload figures derive them from it.
+- **The database's capacity:** about 1,200 card builds a second at full stretch, so a
+  warm cache's roughly 245 builds a second leave plenty of room and an empty cache's
+  2,450 do not. Handling cache misses limits fill work to 1,000 builds a second. A
+  database scaled down to match a working cache, as Operating a cache describes, is
+  shown explicitly as a smaller figure.
 - **Checkout:** reads the price from the database when someone buys, never from the
   cache.
 - **The cache:** Redis, shared by the shop's twenty servers.

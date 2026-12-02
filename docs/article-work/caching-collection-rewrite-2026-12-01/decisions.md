@@ -1,0 +1,31 @@
+# Collection decisions for the repair round
+
+Every repairer applies these, as well as the findings in their article's own reviews.
+
+## Shared facts
+
+- **Traffic and capacity:** the shared example's model (`docs/coverage/application-caching-2026-10-28-example.md`,
+  from `src/components/application-caching/benefits/model.mjs`): 10,000 products,
+  popularity one over rank, the mug at 250 card requests a second, about 2,450 a second
+  at peak, a 20 ms build, a 0.4 ms lookup or save, 30-second copies, about 90% hits, a
+  database that manages about 1,200 card builds a second and a fill limit of 1,000.
+  Articles written with other models (Cache memory, Handling cache misses) move onto it.
+- **The card:** as Deciding what and where to cache defines it, including stock and the
+  delivery date. Where a card changes, every cached variant of it goes, by the rule Cache
+  keys teaches (format, locale, currency, audience); code that deletes only
+  `card:north:mug` is wrong.
+- **The fill token:** one key and one design. Versioned cache fills defines it; Handling
+  cache misses uses the same key as its lease; Caching with Redis builds the read path on
+  it. These three are repaired together by one repairer, who settles how long the token
+  lives, how a failed or refused fill releases it, what waiting requests do and when
+  they give up, and a deadline on the database read, and makes all three articles and
+  the practice downloads agree.
+
+## Findings not accepted
+
+- Versioned cache fills, practitioner: the comparison with Handling cache misses' lease
+  was made against the old article; the repair of the three settles it instead.
+- Deciding what and where to cache, practitioner: "leaves out the CDN and HTTP layer".
+  The overview names it at the collection's boundary; no child covers it.
+- Freshness and invalidation and Operating a cache are not split; length is not a concern.
+- Low findings are the repairer's judgement.
