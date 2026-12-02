@@ -1,74 +1,91 @@
 // Cache memory and eviction: the shop's request model and the policy replays.
 //
-// Model (shared with Deciding what and where to cache's reuse model): 50,000 cards,
-// Zipf-like popularity with exponent 1 (the card ranked k is asked for in proportion to
-// 1/k), 20,000 card requests a second across the shop, independent (Poisson) arrivals,
-// every copy saved for 30 seconds, every build 20 ms. The mug ranks 7th (about 250 a
-// second). Nothing here is a measurement of a running service.
+// Repair round, 2 December 2026. The model is the collection's shared one, imported from
+// src/components/application-caching/benefits/model.mjs (Deciding what and where to
+// cache): 10,000 products, popularity one over rank, the mug (rank 1) at 250 card
+// requests a second, about 2,450 a second in all, independent (Poisson) arrivals, every
+// copy saved for 30 seconds, every build 20 ms. Nothing here is a measurement of a
+// running service.
+//
+// Every budget below is ROOM IN MEMORY, counted in entries the cache can hold at once,
+// not "the k most popular cards may be cached". Each curve point is a replay of a cache
+// with that many places, so a quiet card's expired copy frees its place for another.
 //
 // Usage: node sim.mjs [out.json]   (prints a report; writes the numbers the figures use)
 import { writeFileSync } from 'node:fs';
+import * as shared from '../../../../../src/components/application-caching/benefits/model.mjs';
 
-const N = 50000, R = 20000, TTL = 30, BUILD_MS = 20;
+const TTL = 30, BUILD_MS = shared.BUILD, SECONDS = 330, WARM = 30;
 let LIFE = TTL; // the lifetime the policy classes give each saved copy
-const H = Array.from({ length: N }, (_, i) => 1 / (i + 1)).reduce((a, b) => a + b, 0);
-const rate = k => R / (k * H); // requests a second for the card ranked k (1-based)
 
-// ---- Analytic: lifetime alone (room for everything), and the best fixed choice -----
-// With Poisson requests at rate λ and a copy saved for T seconds on each miss, a card is
-// resident λT/(1+λT) of the time, hits that share of its requests and is built λ/(1+λT)
-// times a second.
-function analytic(budget = N) {
-  let hits = 0, builds = 0, resident = 0;
-  for (let k = 1; k <= N; k++) {
-    const l = rate(k);
-    if (k <= budget) { const f = l * TTL / (1 + l * TTL); hits += l * f; builds += l / (1 + l * TTL); resident += f; }
-    else builds += l;
-  }
-  return { budget, hitRatio: hits / R, builds, resident };
+// A catalogue of n products under the shared rule: the product ranked k is asked for
+// 250/k times a second. n = 10,000 is the shared model itself (checked below).
+function catalogue(n) {
+  const rate = k => shared.TOP / k;
+  let total = 0; for (let k = 1; k <= n; k++) total += rate(k);
+  const cdf = new Float64Array(n); let c = 0; for (let k = 1; k <= n; k++) { c += rate(k) / total; cdf[k - 1] = c; }
+  const pick = u => { let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (cdf[m] < u) lo = m + 1; else hi = m; } return lo + 1; };
+  // Room for every card: a card asked for λ times a second has a copy λT/(1+λT) of the
+  // time, hits that share of its requests and is built λ/(1+λT) times a second.
+  const unlimited = (T = TTL) => { let h = 0, b = 0, res = 0; for (let k = 1; k <= n; k++) { const l = rate(k), f = l * T / (1 + l * T); h += l * f; b += l / (1 + l * T); res += f; } return { hitRatio: h / total, builds: b, resident: res }; };
+  const headShare = top => { let s = 0; for (let k = 1; k <= top; k++) s += rate(k); return s / total; };
+  return { n, rate, total, pick, unlimited, headShare };
 }
+const north = catalogue(shared.PRODUCTS);
+if (Math.abs(north.total - shared.totalRate) > 1e-6 || Math.abs(north.unlimited().hitRatio - shared.hitRatio(30)) > 1e-9) throw new Error('model differs from the shared one');
 
-// ---- Deterministic random numbers -------------------------------------------------
-function rng(seed) { let s = seed >>> 0; return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-const cdf = new Float64Array(N); { let c = 0; for (let k = 1; k <= N; k++) { c += 1 / (k * H); cdf[k - 1] = c; } }
-function pick(u) { let lo = 0, hi = N - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (cdf[m] < u) lo = m + 1; else hi = m; } return lo + 1; }
-
-// A request stream: [time (s), rank, user?]. Optional scan: every card once, at `scanRate`
-// a second from `scanAt`, in a shuffled order, marked as not a customer request.
-// Optional shift: from `shiftAt`, the ranks are rotated so that a different set of
-// 5,000 products takes the top places (a promotion or a new season).
-function stream({ seconds, seed = 1, scanAt = null, scanRate = 5000, shiftAt = null }) {
-  const r = rng(seed), out = [];
+// A request stream: [time (s), rank, customer?]. Optional export: every card once, at
+// `scanRate` a second from `scanAt`, in a shuffled order, marked as not a customer.
+function stream(cat, { seed = 11, scanAt = null, scanRate = 1000 } = {}) {
+  const r = shared.rng(seed), out = [];
   let t = 0;
-  while (t < seconds) {
-    t += -Math.log(1 - r()) / R;
-    let k = pick(r());
-    if (shiftAt !== null && t >= shiftAt) k = ((k - 1 + 20000) % N) + 1; // a different top set
-    out.push([t, k, true]);
-  }
+  for (;;) { t += -Math.log(1 - r()) / cat.total; if (t >= SECONDS) break; out.push([t, cat.pick(r()), true]); }
   if (scanAt !== null) {
-    const order = Array.from({ length: N }, (_, i) => i + 1);
-    for (let i = N - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+    const order = Array.from({ length: cat.n }, (_, i) => i + 1);
+    for (let i = cat.n - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
     order.forEach((k, i) => out.push([scanAt + i / scanRate, k, false]));
     out.sort((a, b) => a[0] - b[0]);
   }
+  // Next request time for the same card, for the offline optimum.
+  const next = new Float64Array(out.length).fill(Infinity), last = new Map();
+  for (let i = out.length - 1; i >= 0; i--) { const k = out[i][1]; if (last.has(k)) next[i] = last.get(k); last.set(k, out[i][0]); }
+  out.next = next;
   return out;
 }
 
-// ---- Policies, all with an entry-count budget, cache-aside fills and a 30 s TTL -----
-// Expired copies are removed by a sweep every 0.1 s and are misses if found earlier.
+// ---- Policies, all with an entry-count budget, cache-aside fills and a lifetime -------
+// Expired copies are removed by a sweep every 0.1 s (an idealised active expiry) and are
+// misses if found earlier. get(k, t, i) and put(k, t, i) receive the request index i.
 class Exact { // exact least recently used
   constructor(cap) { this.cap = cap; this.m = new Map(); }
-  get(k, t) { const e = this.m.get(k); if (e === undefined) return false; if (e <= t) { this.m.delete(k); return false; } this.m.delete(k); this.m.set(k, e); return true; }
+  get(k, t) { const e = this.m.get(k); if (e === undefined) return false; this.m.delete(k); if (e <= t) return false; this.m.set(k, e); return true; }
   put(k, t) { if (this.m.size >= this.cap) this.m.delete(this.m.keys().next().value); this.m.set(k, t + LIFE); }
   sweep(t) { for (const [k, e] of this.m) if (e <= t) this.m.delete(k); }
   get size() { return this.m.size; }
 }
-class Ideal { // keep only the `cap` most popular cards (a yardstick; it knows the ranks)
-  constructor(cap, top = k => k <= cap) { this.top = top; this.m = new Map(); }
-  get(k, t) { const e = this.m.get(k); if (e === undefined || e <= t) { this.m.delete(k); return false; } return true; }
-  put(k, t) { if (this.top(k)) this.m.set(k, t + LIFE); }
-  sweep(t) { for (const [k, e] of this.m) if (e <= t) this.m.delete(k); }
+// Belady's offline optimum, with lifetimes: evict the entry whose next useful request is
+// furthest away (a copy that will expire before its next request is useless now), and
+// do not admit a newcomer whose own next useful request is further than every resident's.
+class Belady {
+  constructor(cap, next) { this.cap = cap; this.next = next; this.m = new Map(); this.heap = []; this.ver = 0; }
+  useful(e) { return e.next < e.exp ? e.next : Infinity; }
+  push(k, e) { e.v = ++this.ver; const h = this.heap; h.push([this.useful(e), k, e.v]); let i = h.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (h[p][0] >= h[i][0]) break; [h[p], h[i]] = [h[i], h[p]]; i = p; } }
+  pop() { const h = this.heap, top = h[0], last = h.pop(); if (h.length) { h[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < h.length && h[l][0] > h[m][0]) m = l; if (r < h.length && h[r][0] > h[m][0]) m = r; if (m === i) break; [h[m], h[i]] = [h[i], h[m]]; i = m; } } return top; }
+  peek() { while (this.heap.length) { const [u, k, v] = this.heap[0]; const e = this.m.get(k); if (e && e.v === v) return [u, k]; this.pop(); } return null; }
+  get(k, t, i) { const e = this.m.get(k); if (!e) return false; if (e.exp <= t) { this.m.delete(k); return false; } e.next = this.next[i]; this.push(k, e); return true; }
+  put(k, t, i) {
+    const e = { exp: t + LIFE, next: this.next[i] };
+    if (this.m.size >= this.cap) {
+      const top = this.peek();
+      if (top && top[0] <= this.useful(e)) return; // the newcomer is the least useful: do not keep it
+      this.m.delete(top[1]);
+    }
+    this.m.set(k, e); this.push(k, e);
+  }
+  sweep(t) {
+    for (const [k, e] of this.m) if (e.exp <= t) this.m.delete(k);
+    if (this.heap.length > 4 * this.cap + 1000) { this.heap = this.heap.filter(([, k, v]) => this.m.get(k)?.v === v).sort((a, b) => b[0] - a[0]); }
+  }
   get size() { return this.m.size; }
 }
 // Redis-like sampled eviction: on each eviction, sample `samples` random keys into a
@@ -76,7 +93,7 @@ class Ideal { // keep only the `cap` most popular cards (a yardstick; it knows t
 // one-second clock; LFU scores a logarithmic counter (start 5, factor 10, decay of one
 // per idle minute), as in Redis 7.0's evict.c.
 class Sampled {
-  constructor(cap, { lfu = false, samples = 5, seed = 7 } = {}) { this.cap = cap; this.lfu = lfu; this.samples = samples; this.r = rng(seed); this.keys = []; this.at = new Map(); this.meta = new Map(); this.pool = []; }
+  constructor(cap, { lfu = false, samples = 5, seed = 7 } = {}) { this.cap = cap; this.lfu = lfu; this.samples = samples; this.r = shared.rng(seed); this.keys = []; this.at = new Map(); this.meta = new Map(); this.pool = []; }
   touch(k, t) {
     const m = this.meta.get(k);
     if (this.lfu) {
@@ -136,117 +153,117 @@ class WTinyLFU {
 }
 
 // Replay a stream; count customer hits and all builds per one-second bucket.
-function replay(policy, reqs, { warm = 30, until = Infinity } = {}) {
+function replay(policy, reqs) {
   let nextSweep = 0;
   const buckets = [];
   let uh = 0, ur = 0, builds = 0, scanBuilds = 0, n = 0, sizeSum = 0;
-  for (const [t, k, user] of reqs) {
-    if (t > until) break;
+  for (let i = 0; i < reqs.length; i++) {
+    const [t, k, user] = reqs[i];
     while (t >= nextSweep) { policy.sweep(nextSweep); nextSweep += 0.1; }
-    const hit = policy.get(k, t);
-    if (!hit) policy.put(k, t);
-    if (t < warm) continue;
-    const b = Math.floor(t - warm);
+    const hit = policy.get(k, t, i);
+    if (!hit) policy.put(k, t, i);
+    if (t < WARM) continue;
+    const b = Math.floor(t - WARM);
     buckets[b] ??= { ur: 0, uh: 0, builds: 0 };
     if (user) { ur++; buckets[b].ur++; if (hit) { uh++; buckets[b].uh++; } }
     if (!hit) { builds++; buckets[b].builds++; if (!user) scanBuilds++; }
-    if (++n % 1000 === 0) sizeSum += policy.size;
+    if (++n % 500 === 0) sizeSum += policy.size;
   }
-  const secs = buckets.length;
-  return { hitRatio: uh / ur, buildsPerSecond: builds / secs, scanBuilds, meanResident: sizeSum / (n / 1000), buckets };
+  const secs = SECONDS - WARM;
+  return { hitRatio: uh / ur, buildsPerSecond: builds / secs, scanBuilds, meanResident: sizeSum / (n / 500), buckets };
 }
 
 const fmt = (x, d = 1) => (x * 100).toFixed(d) + '%';
-const out = { model: { N, R, TTL, BUILD_MS, mugRate: rate(7) } };
 const log = (...a) => console.log(...a);
+const out = { model: { products: north.n, total: north.total, ttl: TTL, buildMs: BUILD_MS } };
 
-log(`Model: ${N} cards, ${R} requests/s, Zipf 1, TTL ${TTL}s; mug (rank 7) ${rate(7).toFixed(1)}/s`);
-log(`Share of requests for the top 1,000: ${fmt(Array.from({ length: 1000 }, (_, i) => rate(i + 1)).reduce((a, b) => a + b) / R)}; top 5,000: ${fmt(Array.from({ length: 5000 }, (_, i) => rate(i + 1)).reduce((a, b) => a + b) / R)}; top 20,000: ${fmt(Array.from({ length: 20000 }, (_, i) => rate(i + 1)).reduce((a, b) => a + b) / R)}`);
-for (const k of [7, 1000, 5000, 20000, 35000, 50000]) log(`  rank ${k}: ${rate(k).toFixed(3)}/s, one every ${(1 / rate(k)).toFixed(1)} s; resident ${fmt(rate(k) * TTL / (1 + rate(k) * TTL))}`);
+log(`Model (shared): ${north.n} products, ${north.total.toFixed(1)} card requests/s, mug (rank 1) ${north.rate(1)}/s, TTL ${TTL} s`);
+log(`Share of requests for the top 100: ${fmt(north.headShare(100))}; top 1,000: ${fmt(north.headShare(1000))}`);
+for (const k of [1, 100, 1000, 7500, 10000]) { const l = north.rate(k); log(`  rank ${k}: ${l.toFixed(3)}/s, one every ${(1 / l).toFixed(2)} s; has a copy ${fmt(l * TTL / (1 + l * TTL))} of the time`); }
 
-// 1. Lifetime alone, and the best fixed choice at each budget (analytic).
-const full = analytic();
-out.full = full;
-log(`\n1. Room for every card: hit ratio ${fmt(full.hitRatio)}, builds ${full.builds.toFixed(0)}/s, mean resident ${full.resident.toFixed(0)} cards`);
-const budgets = [1000, 2500, 5000, 7500, 10000, 15000, 20000, 25000, 30000, 35000, 40000, 50000];
-out.curve = budgets.map(b => analytic(b));
-for (const c of out.curve) log(`  best fixed ${String(c.budget).padStart(5)}: ${fmt(c.hitRatio)} hits, ${c.builds.toFixed(0)} builds/s, ${c.resident.toFixed(0)} resident on average`);
-// Lifetime alone at other TTLs (memory lever).
-out.ttl = [10, 15, 30, 60].map(T => { let h = 0, b = 0, res = 0; for (let k = 1; k <= N; k++) { const l = rate(k), f = l * T / (1 + l * T); h += l * f; b += l / (1 + l * T); res += f; } return { ttl: T, hitRatio: h / R, builds: b, resident: res }; });
-for (const x of out.ttl) log(`  TTL ${x.ttl}s, room for all: ${fmt(x.hitRatio)}, ${x.builds.toFixed(0)} builds/s, ${x.resident.toFixed(0)} resident`);
-// What each extra block of 5,000 cards saves (the marginal value of memory).
-out.marginal = [];
-for (let i = 1; i < out.curve.length; i++) { const a = out.curve[i - 1], b = out.curve[i]; out.marginal.push({ from: a.budget, to: b.budget, buildsSaved: a.builds - b.builds }); }
+// 1. Room for every card (analytic), and at other lifetimes.
+out.full = north.unlimited();
+log(`\n1. Room for every card: hit ratio ${fmt(out.full.hitRatio)}, builds ${out.full.builds.toFixed(0)}/s, copies alive on average ${out.full.resident.toFixed(0)}`);
+out.ttl = [5, 10, 30, 60].map(T => ({ ttl: T, ...north.unlimited(T) }));
+for (const x of out.ttl) log(`  TTL ${x.ttl}s, room for all: ${fmt(x.hitRatio)}, ${x.builds.toFixed(0)} builds/s, ${x.resident.toFixed(0)} copies alive`);
 
-// 2. Exact LRU against the best fixed choice (simulated), normal traffic, 90 s measured.
-const SECONDS = 120;
-const normal = stream({ seconds: SECONDS, seed: 11 });
-log(`\n2. Simulated, ${normal.length} requests (${SECONDS}s, first 30 s warm-up)`);
-out.lru = [];
-for (const b of [5000, 10000, 20000, 35000, 50000]) {
-  const r = replay(new Exact(b), normal);
-  out.lru.push({ budget: b, hitRatio: r.hitRatio, builds: r.buildsPerSecond, resident: r.meanResident });
-  log(`  exact LRU ${String(b).padStart(5)}: ${fmt(r.hitRatio)} hits, ${r.buildsPerSecond.toFixed(0)} builds/s, ${r.meanResident.toFixed(0)} resident`);
+// 2. The miss-ratio curve: exact LRU and the offline optimum at each amount of room.
+const normal = stream(north, { seed: 11 });
+log(`\n2. Room in entries, simulated: ${normal.length} requests over ${SECONDS} s, first ${WARM} s warm-up`);
+const BUDGETS = [250, 500, 750, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 5000, 6000, 7000, 8000, 10000];
+out.curve = [];
+for (const b of BUDGETS) {
+  const l = replay(new Exact(b), normal), o = replay(new Belady(b, normal.next), normal);
+  out.curve.push({ room: b, lru: { hitRatio: l.hitRatio, builds: l.buildsPerSecond, resident: l.meanResident }, best: { hitRatio: o.hitRatio, builds: o.buildsPerSecond } });
+  log(`  room ${String(b).padStart(5)}: LRU ${fmt(l.hitRatio)} hits, ${l.buildsPerSecond.toFixed(0)} builds/s (${l.meanResident.toFixed(0)} held) | optimum ${fmt(o.hitRatio)}, ${o.buildsPerSecond.toFixed(0)} builds/s`);
 }
+// For comparison only: "keep the top k cards" uses fewer places than k, because a quiet
+// card's copy is often expired. Its resident count shows why k is not room.
+out.topK = [1000, 3000, 6000, 10000].map(k => { let h = 0, res = 0; for (let r = 1; r <= k; r++) { const l = north.rate(r), f = l * TTL / (1 + l * TTL); h += l * f; res += f; } return { k, hitRatio: h / north.total, resident: res }; });
+for (const x of out.topK) log(`  (reference) keep only the top ${x.k}: ${fmt(x.hitRatio)} hits, using ${x.resident.toFixed(0)} places on average`);
 
-// 3. Policies at one tight budget, normal traffic and with a nightly export.
-const POLICY_BUDGET = 20000;
-const policies = {
-  ideal: () => new Ideal(POLICY_BUDGET),
-  lru: () => new Exact(POLICY_BUDGET),
-  redisLru: () => new Sampled(POLICY_BUDGET),
-  redisLfu: () => new Sampled(POLICY_BUDGET, { lfu: true }),
-  wtinylfu: () => new WTinyLFU(POLICY_BUDGET),
-};
-const scanStream = stream({ seconds: SECONDS, seed: 11, scanAt: 60 });
-out.policies = {};
-log(`\n3. Policies at ${POLICY_BUDGET} cards (normal hour | with an export reading all ${N} cards at 5,000/s from t=60 s)`);
-for (const [name, make] of Object.entries(policies)) {
-  const a = replay(make(), normal), b = replay(make(), scanStream);
-  // Customer misses during the export and the 10 s after it (t = 60..80, buckets 30..50).
-  const win = b.buckets.slice(30, 50); const wr = win.reduce((s, x) => s + x.ur, 0), wh = win.reduce((s, x) => s + x.uh, 0);
-  const peakMiss = Math.max(...b.buckets.slice(28, 52).map(x => 1 - x.uh / x.ur));
-  const extraCustomerBuilds = b.buckets.slice(30, 55).reduce((s, x, i) => s + (x.ur - x.uh) - ((a.buckets[30 + i].ur - a.buckets[30 + i].uh)), 0);
-  out.policies[name] = { normal: { hitRatio: a.hitRatio, builds: a.buildsPerSecond }, scan: { hitRatio: b.hitRatio, windowHitRatio: wh / wr, peakMiss, scanBuilds: b.scanBuilds, extraCustomerBuilds, missSeries: b.buckets.slice(20, 70).map(x => 1 - x.uh / x.ur) }, normalMissSeries: a.buckets.slice(20, 70).map(x => 1 - x.uh / x.ur) };
-  log(`  ${name.padEnd(9)} normal ${fmt(a.hitRatio)} hits, ${a.buildsPerSecond.toFixed(0)} builds/s | export: customer hits ${fmt(wh / wr)} over the 20 s from its start, peak customer miss ${fmt(peakMiss)}, extra customer builds ${extraCustomerBuilds.toFixed(0)}, export builds ${b.scanBuilds}`);
+// 3. Policies at a tight budget, normal traffic and with an export.
+const SHORT_ROOM = 3000;
+const scanStream = stream(north, { seed: 11, scanAt: 60 });
+const policySet = cap => ({
+  lru: () => new Exact(cap),
+  redisLru: () => new Sampled(cap),
+  redisLfu: () => new Sampled(cap, { lfu: true }),
+  wtinylfu: () => new WTinyLFU(cap),
+  best: s => new Belady(cap, s.next),
+});
+function comparePolicies(cap, label) {
+  const res = {};
+  log(`\n${label}`);
+  for (const [name, make] of Object.entries(policySet(cap))) {
+    const a = replay(make(normal), normal), b = replay(make(scanStream), scanStream);
+    // Customer requests during the export (60..70 s) and the 10 s after it: buckets 30..50.
+    const win = b.buckets.slice(30, 50); const wr = win.reduce((s, x) => s + x.ur, 0), wh = win.reduce((s, x) => s + x.uh, 0);
+    const peakMiss = Math.max(...b.buckets.slice(28, 52).map(x => 1 - x.uh / x.ur));
+    const exportBuilds = b.scanBuilds;
+    const customerBuildsDuring = b.buckets.slice(30, 40).reduce((s, x) => s + (x.ur - x.uh), 0);
+    const extraCustomerBuilds = b.buckets.slice(30, 60).reduce((s, x, i) => s + (x.ur - x.uh) - (a.buckets[30 + i].ur - a.buckets[30 + i].uh), 0);
+    res[name] = { normal: { hitRatio: a.hitRatio, builds: a.buildsPerSecond }, scan: { windowHitRatio: wh / wr, peakMiss, exportBuilds, customerBuildsDuring, extraCustomerBuilds, missSeries: b.buckets.slice(20, 70).map(x => 1 - x.uh / x.ur) } };
+    log(`  ${name.padEnd(9)} normal ${fmt(a.hitRatio)} hits, ${a.buildsPerSecond.toFixed(0)} builds/s | export: customer hits ${fmt(wh / wr)} over 20 s from its start, peak customer miss ${fmt(peakMiss)}, export builds ${exportBuilds}, customer builds in its 10 s ${customerBuildsDuring}, extra customer builds ${extraCustomerBuilds}`);
+  }
+  return res;
 }
+out.policies = comparePolicies(SHORT_ROOM, `3. Policies with room for ${SHORT_ROOM} cards, 30-second copies (an export reads all ${north.n} cards at 1,000/s from t=60 s)`);
 
-// 4. A shift: from t=60 a different set of products takes the top places.
-const shift = stream({ seconds: SECONDS, seed: 13, shiftAt: 60 });
-out.shift = {};
-log(`\n4. Popularity shift at t=60 s (budget ${POLICY_BUDGET}): customer miss ratio by 5 s from t=50`);
-for (const [name, make] of Object.entries({ lru: policies.lru, redisLru: policies.redisLru, redisLfu: policies.redisLfu, wtinylfu: policies.wtinylfu })) {
-  const r = replay(make(), shift);
-  const series = []; for (let s = 20; s < 90; s += 5) { const w = r.buckets.slice(s, s + 5); series.push(1 - w.reduce((a, x) => a + x.uh, 0) / w.reduce((a, x) => a + x.ur, 0)); }
-  out.shift[name] = series;
-  log(`  ${name.padEnd(9)} ${series.map(x => fmt(x, 0)).join(' ')}`);
-}
-
-// 5. Work per byte: the mug, a card near the edge of a 20,000-card budget, the feed.
-const charged = 1174; // bytes a card adds with its expiry, measured in lab-output.txt (section C)
-const hitsPerSecond = (k, T = TTL) => { const l = rate(k); return l * l * T / (1 + l * T); };
-const feed = { bytes: 1835080, // MEMORY USAGE of the 1,799,000-byte feed (lab-output.txt, section D)
-  perMinute: 1, ttl: 300, buildMs: 3000 };
-const feedHits = (feed.perMinute / 60) * ((feed.perMinute / 60) * feed.ttl / (1 + (feed.perMinute / 60) * feed.ttl));
-out.perByte = {
-  mug: { msPerSecond: hitsPerSecond(7) * BUILD_MS, bytes: charged },
-  edge: { rank: 20000, msPerSecond: hitsPerSecond(20000) * BUILD_MS, bytes: charged },
-  feed: { msPerSecond: feedHits * feed.buildMs, bytes: feed.bytes, cardsOfRoom: Math.round(feed.bytes / charged) },
-};
-out.perByte.displaced = { msPerSecond: Array.from({ length: out.perByte.feed.cardsOfRoom }, (_, i) => hitsPerSecond(20000 - i) * BUILD_MS).reduce((a, b) => a + b) };
-log(`\n5. Work saved per second: mug ${out.perByte.mug.msPerSecond.toFixed(0)} ms in ${charged} B; card ranked 20,000 ${out.perByte.edge.msPerSecond.toFixed(2)} ms; feed ${out.perByte.feed.msPerSecond.toFixed(1)} ms in ${out.perByte.feed.bytes} B (room for ${out.perByte.feed.cardsOfRoom} cards, which would save ${out.perByte.displaced.msPerSecond.toFixed(0)} ms/s)`);
-
-// 6. Long-lived copies: the same traffic, but each copy kept for an hour (deleted on
-// change instead), so memory, not lifetime, does the forgetting. 10,000 cards.
+// 4. Long-lived copies: kept for an hour (deleted on change instead), room for 2,000.
 LIFE = 3600;
-out.longLived = {};
-log(`\n6. Copies kept for an hour, 10,000 cards (normal | with the export at t=60 s)`);
-for (const [name, make] of Object.entries({ lru: () => new Exact(10000), redisLru: () => new Sampled(10000), redisLfu: () => new Sampled(10000, { lfu: true }), wtinylfu: () => new WTinyLFU(10000), ideal: () => new Ideal(10000) })) {
-  const a = replay(make(), normal), b = replay(make(), scanStream);
-  const win = b.buckets.slice(30, 50); const wr = win.reduce((s, x) => s + x.ur, 0), wh = win.reduce((s, x) => s + x.uh, 0);
-  out.longLived[name] = { normal: { hitRatio: a.hitRatio, builds: a.buildsPerSecond }, scan: { windowHitRatio: wh / wr, peakMiss: Math.max(...b.buckets.slice(28, 52).map(x => 1 - x.uh / x.ur)), missSeries: b.buckets.slice(20, 70).map(x => 1 - x.uh / x.ur) } };
-  log(`  ${name.padEnd(9)} normal ${fmt(a.hitRatio)} hits, ${a.buildsPerSecond.toFixed(0)} builds/s | export: customer hits ${fmt(wh / wr)} over 20 s, peak miss ${fmt(out.longLived[name].scan.peakMiss)}`);
-}
+const LONG_ROOM = 2000;
+out.longLived = comparePolicies(LONG_ROOM, `4. Copies kept for an hour, room for ${LONG_ROOM} cards`);
 LIFE = TTL;
+
+// 5. Work per byte: the mug, the cards at the edge of a 3,000-place budget, and the feed.
+const CHARGED = 1060;      // bytes a card adds with its expiry (lab-output.txt, section C)
+const FEED = 1835080;      // MEMORY USAGE of the feed (lab-output.txt, section D)
+const feedRoom = Math.round(FEED / CHARGED);
+const atBudget = replay(new Exact(SHORT_ROOM), normal), squeezed = replay(new Exact(SHORT_ROOM - feedRoom), normal);
+const perMinute = 1 / 60, feedHits = perMinute * (perMinute * 300 / (1 + perMinute * 300));
+const at = r => out.curve.find(c => c.room === r).lru.builds;
+out.perByte = {
+  mug: { msPerSecond: north.rate(1) * (north.rate(1) * TTL / (1 + north.rate(1) * TTL)) * BUILD_MS, bytes: CHARGED },
+  edge: { msPerSecond: (at(2500) - at(3500)) / 1000 * BUILD_MS, bytes: CHARGED }, // one more place near 3,000
+  feed: { msPerSecond: feedHits * 3000, bytes: FEED, cardsOfRoom: feedRoom },
+  displaced: { msPerSecond: (squeezed.buildsPerSecond - atBudget.buildsPerSecond) * BUILD_MS, buildsPerSecond: squeezed.buildsPerSecond - atBudget.buildsPerSecond },
+};
+log(`\n5. Work saved per second: mug ${out.perByte.mug.msPerSecond.toFixed(0)} ms in ${CHARGED} B; one more place near 3,000 saves ${out.perByte.edge.msPerSecond.toFixed(2)} ms/s; ` +
+  `feed ${out.perByte.feed.msPerSecond.toFixed(1)} ms/s in ${FEED} B (room of ${feedRoom} cards). With room for ${SHORT_ROOM} cards, giving ${feedRoom} places to the feed adds ` +
+  `${out.perByte.displaced.buildsPerSecond.toFixed(0)} builds/s (${out.perByte.displaced.msPerSecond.toFixed(0)} ms/s of database work)`);
+
+// 6. Growth: the catalogue opens to other sellers and grows to 100,000 products under the
+// same rule (the new products are quiet). Budget: the room maxmemory 32mb gave in the lab
+// with 200 connections open (lab-output.txt, section C3).
+const big = catalogue(100000), ROOM_32 = 23889;
+const bigStream = stream(big, { seed: 13 });
+out.growth = { products: big.n, total: big.total, room: ROOM_32, full: big.unlimited(), today: north.unlimited(), curve: [] };
+log(`\n6. Growth to ${big.n} products: ${big.total.toFixed(0)} requests/s; room for all: ${fmt(out.growth.full.hitRatio)}, ${out.growth.full.builds.toFixed(0)} builds/s, ${out.growth.full.resident.toFixed(0)} copies alive`);
+for (const b of [250, 500, 1000, 2500, 5000, 10000, 15000, 20000, ROOM_32, 30000]) {
+  const l = replay(new Exact(b), bigStream);
+  out.growth.curve.push({ room: b, hitRatio: l.hitRatio, builds: l.buildsPerSecond, resident: l.meanResident });
+  log(`  room ${String(b).padStart(6)}: LRU ${fmt(l.hitRatio)} hits, ${l.buildsPerSecond.toFixed(0)} builds/s, ${l.meanResident.toFixed(0)} held`);
+}
 
 if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify(out, (k, v) => typeof v === 'number' ? Math.round(v * 10000) / 10000 : v, 1));

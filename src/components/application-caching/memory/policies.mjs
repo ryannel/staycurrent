@@ -14,11 +14,11 @@ const POLICIES = [
   { id: 'redisLru', name: 'Redis’s sampled LRU', short: 'Redis LRU', colour: '--c2' },
   { id: 'redisLfu', name: 'Redis’s LFU', short: 'Redis LFU', colour: '--c3' },
   { id: 'wtinylfu', name: 'Window TinyLFU', short: 'W-TinyLFU', colour: '--c1' },
-  { id: 'ideal', name: 'Keep the most popular', short: 'Most popular', colour: '--cache' },
+  { id: 'best', name: 'Best possible', short: 'Best possible', colour: '--cache' },
 ];
 const SETS = {
-  short: { data: simulated.policies, label: '30-second copies, room for 20,000 cards' },
-  long: { data: simulated.longLived, label: 'hour-long copies, room for 10,000 cards' },
+  short: { data: simulated.policies, label: '30-second copies, room for 3,000 cards' },
+  long: { data: simulated.longLived, label: 'hour-long copies, room for 2,000 cards' },
 };
 
 // ---- Builds a second under each policy ---------------------------------------------
@@ -26,7 +26,7 @@ function drawPolicies(t, variant, small) {
   const set = SETS[variant] ?? SETS.short;
   const W = small ? 440 : 760, rowH = small ? 74 : 56, Y0 = small ? 86 : 80;
   const H = Y0 + POLICIES.length * rowH + (small ? 130 : 110);
-  const X0 = small ? 24 : 250, X1 = small ? 330 : 640, MAX = 4500;
+  const X0 = small ? 24 : 250, X1 = small ? 330 : 640, MAX = 700;
   const x = b => X0 + (X1 - X0) * b / MAX;
   let marks = '', labels = '';
   labels += text(small ? X0 : X0, Y0 - 44, set.label, { size: 15, colour: '--muted', anchor: 'start' });
@@ -36,17 +36,17 @@ function drawPolicies(t, variant, small) {
     const g = ease(phase(t, 0.08 + i * 0.1, 0.38 + i * 0.1));
     if (small) labels += text(X0, y - 24, p.name, { size: 16, anchor: 'start' });
     else labels += text(X0 - 18, y + 6, p.name, { size: 17, anchor: 'end' });
-    marks += bar(X0, x(d.builds * g), y, p.colour, 18, p.id === 'ideal' ? 0.5 : 0.85);
+    marks += bar(X0, x(d.builds * g), y, p.colour, 18, p.id === 'best' ? 0.5 : 0.85);
     if (g >= 1) labels += text(x(d.builds) + 10, y + 6, `${fmt(d.builds)}`, { size: 16, anchor: 'start', weight: 600 }) + text(x(d.builds) + (small ? 62 : 70), y + 6, small ? pct(d.hitRatio) : `(${pct(d.hitRatio, 1)} hits)`, { size: 15, anchor: 'start', colour: '--muted' });
   });
   const ay = Y0 + POLICIES.length * rowH + (small ? 4 : -14);
-  marks += axis(X0, X1, ay, [0, 1000, 2000, 3000, 4000], x, v => fmt(v), { size: 14 });
+  marks += axis(X0, X1, ay, [0, 200, 400, 600], x, v => fmt(v), { size: 14 });
   labels += text(X1, ay + 52, 'card builds a second', { size: 15, colour: '--muted', anchor: 'end' });
   if (t >= 0.9) {
-    const d = set.data, gap = d.lru.builds - d.wtinylfu.builds;
+    const d = set.data, real = ['lru', 'redisLru', 'redisLfu', 'wtinylfu'].map(k => d[k].builds), spread = Math.max(...real) - Math.min(...real);
     labels += outcomeLine(W, H, variant === 'long'
-      ? [`Window TinyLFU builds ${fmt(gap)} fewer cards a second than LRU`, `${fmt(gap)} fewer builds than LRU`]
-      : [`All four policies within ${fmt(d.lru.builds > d.redisLru.builds ? d.lru.builds - d.wtinylfu.builds : d.redisLru.builds - d.wtinylfu.builds)} builds a second`, `All within ${fmt(d.redisLru.builds - d.wtinylfu.builds)} builds a second`], small);
+      ? [`Window TinyLFU builds ${fmt(d.lru.builds - d.wtinylfu.builds)} fewer cards a second than LRU`, `${fmt(d.lru.builds - d.wtinylfu.builds)} fewer builds than LRU`]
+      : [`The four real policies are within ${fmt(spread)} builds a second`, `Real policies within ${fmt(spread)} builds`], small);
   }
   return svg(marks + labels, small, W, H);
 }
@@ -57,10 +57,10 @@ export const policies = makeScene({
   defaultVariant: 'short',
   actions: [{ value: 'short', label: '30-second copies' }, { value: 'long', label: 'Hour-long copies' }],
   draw: drawPolicies,
-  alt: `Simulated card builds a second for north’s traffic with 30-second copies and room for 20,000 cards. ${policyText(simulated.policies)}.`,
-  altFor: v => v === 'long' ? `The same traffic with copies kept for an hour and room for 10,000 cards. ${policyText(simulated.longLived)}.` : `Simulated card builds a second for north’s traffic with 30-second copies and room for 20,000 cards. ${policyText(simulated.policies)}.`,
-  textAlternative: `30-second copies, room for 20,000 cards: ${policyText(simulated.policies)}. Hour-long copies, room for 10,000 cards: ${policyText(simulated.longLived)}.`,
-  caption: 'Five eviction policies replayed on the same simulated minute and a half of north’s traffic. Each build is a miss that reaches the database; the last bar is a yardstick that knows every card’s popularity in advance.',
+  alt: `Simulated card builds a second for north’s traffic with 30-second copies and room for 3,000 cards. ${policyText(simulated.policies)}.`,
+  altFor: v => v === 'long' ? `The same traffic with copies kept for an hour and room for 2,000 cards. ${policyText(simulated.longLived)}.` : `Simulated card builds a second for north’s traffic with 30-second copies and room for 3,000 cards. ${policyText(simulated.policies)}.`,
+  textAlternative: `30-second copies, room for 3,000 cards: ${policyText(simulated.policies)}. Hour-long copies, room for 2,000 cards: ${policyText(simulated.longLived)}.`,
+  caption: 'Four eviction policies replayed on the same simulated five minutes of north’s traffic, with the best any policy could do. Each build is a miss that reaches the database; the last bar knows every future request, so no real cache can match it.',
 });
 
 // ---- The nightly export ---------------------------------------------------------------
@@ -68,17 +68,17 @@ function drawScan(t, variant, small) {
   const set = SETS[variant] ?? SETS.short;
   const W = small ? 440 : 760, H = small ? 560 : 440;
   const X0 = small ? 56 : 70, X1 = small ? 416 : 520, Y0 = small ? 300 : 320, Y1 = small ? 70 : 60;
-  const LO = 50, HI = 100, MAXM = 0.3;
+  const LO = 50, HI = 100, MAXM = 0.4;
   const x = s => X0 + (X1 - X0) * (s - LO) / (HI - LO), y = m => Y0 - (Y0 - Y1) * Math.min(m, MAXM) / MAXM;
   const now = LO + (HI - LO) * phase(t, 0.04, 0.85);
   let lines = '', labels = '';
   // The export's ten seconds.
   lines += `<rect x="${x(60)}" y="${Y1}" width="${x(70) - x(60)}" height="${Y0 - Y1}" fill="var(--c2)" opacity="0.1"/>`;
   labels += text((x(60) + x(70)) / 2, Y1 - 12, 'the export', { size: 15, colour: '--muted' });
-  for (const m of [0.1, 0.2, 0.3]) { lines += path(`M${X0} ${y(m)}H${X1}`, { colour: '--line', width: 1, opacity: 0.45 }); labels += text(X0 - 10, y(m) + 6, pct(m), { size: 15, colour: '--muted', anchor: 'end' }); }
+  for (const m of [0.1, 0.2, 0.3, 0.4]) { lines += path(`M${X0} ${y(m)}H${X1}`, { colour: '--line', width: 1, opacity: 0.45 }); labels += text(X0 - 10, y(m) + 6, pct(m), { size: 15, colour: '--muted', anchor: 'end' }); }
   lines += axis(X0, X1, Y0, [50, 60, 70, 80, 90, 100], x, s => `${s} s`, { size: 15 });
   labels += text(X0 - 10, Y1 - 40, small ? 'customer requests missing' : 'customer requests that miss', { size: 15, colour: '--muted', anchor: 'start' });
-  POLICIES.filter(p => p.id !== 'ideal').forEach((p, i) => {
+  POLICIES.filter(p => p.id !== 'best').forEach((p, i) => {
     const series = set.data[p.id].missSeries; // one value a second from 50 s
     const pts = series.map((m, k) => [LO + k + 0.5, m]).filter(([s]) => s <= now);
     if (pts.length > 1) lines += path('M' + pts.map(([s, m]) => `${x(s).toFixed(1)} ${y(m).toFixed(1)}`).join('L'), { colour: p.colour, width: 2 });
@@ -88,36 +88,37 @@ function drawScan(t, variant, small) {
     if (!small && t >= 0.86) labels += text(W - 12, ky + 1, `peak ${pct(set.data[p.id].peakMiss)}`, { size: 15, anchor: 'end', colour: '--muted' });
   });
   if (t >= 0.9) labels += outcomeLine(W, H, variant === 'long'
-    ? ['With long-lived copies, LRU loses far more to the export', 'Long-lived: LRU suffers most']
-    : ['With 30-second copies, every policy recovers within seconds', 'Every policy recovers in seconds'], small);
+    ? ['With long-lived copies, LRU loses the most to the export', 'Long-lived: LRU suffers most']
+    : ['Every policy recovers within seconds of the export’s end', 'Every policy recovers in seconds'], small);
   return svg(lines + labels, small, W, H);
 }
-const scanText = set => POLICIES.filter(p => p.id !== 'ideal').map(p => `${p.name} peaks at ${pct(set[p.id].peakMiss)} of customer requests missing`).join('; ');
+const scanText = set => POLICIES.filter(p => p.id !== 'best').map(p => `${p.name} peaks at ${pct(set[p.id].peakMiss)} of customer requests missing`).join('; ');
 export const scan = makeScene({
   title: 'A nightly export through the cache',
   duration: 10000,
   defaultVariant: 'short',
   actions: [{ value: 'short', label: '30-second copies' }, { value: 'long', label: 'Hour-long copies' }],
   draw: drawScan,
-  alt: `Customer requests that miss, second by second, while an export reads all 50,000 cards once through the cache between 60 and 70 seconds; 30-second copies and room for 20,000 cards. ${scanText(simulated.policies)}.`,
-  altFor: v => v === 'long' ? `The same export with hour-long copies and room for 10,000 cards. ${scanText(simulated.longLived)}.` : `Customer requests that miss, second by second, while an export reads all 50,000 cards once through the cache between 60 and 70 seconds; 30-second copies and room for 20,000 cards. ${scanText(simulated.policies)}.`,
-  textAlternative: `30-second copies, room for 20,000 cards: ${scanText(simulated.policies)}. Hour-long copies, room for 10,000 cards: ${scanText(simulated.longLived)}.`,
-  caption: 'An export reads every card once, 5,000 a second, through the same cache-aside path as customers. The lines show the share of customer requests that miss, simulated.',
+  alt: `Customer requests that miss, second by second, while an export reads all 10,000 cards once through the cache between 60 and 70 seconds; 30-second copies and room for 3,000 cards. ${scanText(simulated.policies)}.`,
+  altFor: v => v === 'long' ? `The same export with hour-long copies and room for 2,000 cards. ${scanText(simulated.longLived)}.` : `Customer requests that miss, second by second, while an export reads all 10,000 cards once through the cache between 60 and 70 seconds; 30-second copies and room for 3,000 cards. ${scanText(simulated.policies)}.`,
+  textAlternative: `30-second copies, room for 3,000 cards: ${scanText(simulated.policies)}. Hour-long copies, room for 2,000 cards: ${scanText(simulated.longLived)}.`,
+  caption: 'An export reads every card once, 1,000 a second, through the same cache-aside path as customers. The lines show the share of customer requests that miss, simulated.',
 });
 
 // ---- A large value against many cards ------------------------------------------------
 const PB = simulated.perByte;
 function drawFeed(t, variant, small) {
   const W = small ? 440 : 760, H = small ? 640 : 470;
-  const cols = small ? 16 : 25, rows = small ? 12 : 8, cell = small ? 17 : 17, gap = 5;
+  const cols = small ? 20 : 25, rows = small ? 10 : 8, cell = small ? 16 : 17, gap = small ? 4 : 5;
   const X0 = small ? 28 : 40, Y0 = small ? 110 : 96;
   const total = cols * rows;                     // squares of 100 cards: a full cache
-  const feedSquares = Math.round(PB.feed.cardsOfRoom / (20000 / total)); // the feed's room in squares
+  const ROOM = 3000, PERSQ = ROOM / total;          // cards a square stands for
+  const feedSquares = Math.round(PB.feed.cardsOfRoom / PERSQ); // the feed's room in squares
   const keep = variant === 'keep';
   const arrive = phase(t, 0.08, 0.3), settle = phase(t, 0.3, 0.45);
   const gridW = cols * (cell + gap) - gap, gridH = rows * (cell + gap) - gap;
   let marks = '', labels = '';
-  labels += text(X0, Y0 - 52, small ? 'A full cache: each square is 100 cards' : 'A full cache: room for 20,000 cards, each square is 100', { size: 15, colour: '--muted', anchor: 'start' });
+  labels += text(X0, Y0 - 52, small ? 'A full cache: each square is 15 cards' : 'A full cache: room for 3,000 cards, each square is 15', { size: 15, colour: '--muted', anchor: 'start' });
   // The feed's room: the least recently used squares, at the end of the grid.
   for (let i = 0; i < total; i++) {
     const x = X0 + (i % cols) * (cell + gap), y = Y0 + Math.floor(i / cols) * (cell + gap);
@@ -131,16 +132,16 @@ function drawFeed(t, variant, small) {
     marks += pulse(t * 10, 4.5, fx, fy, '--c2', 10);
   }
   // The feed arriving.
-  const from = [W - 90, Y0 - 70], to = keep ? [X0 + gridW - 30, Y0 + gridH - 10] : [X0 + gridW - 120, Y0 + gridH + 30];
-  if (arrive > 0 && arrive < 1) labels += chip(from[0] + (to[0] - from[0]) * ease(arrive), from[1] + (to[1] - from[1]) * ease(arrive), 'price feed 1.8 MB', '--c2', { size: 15 });
+  const from = [W - 110, Y0 - 70], to = keep ? [Math.min(X0 + gridW - 30, W - 90), Y0 + gridH - 10] : [X0 + gridW - 120, Y0 + gridH + 30];
+  if (arrive > 0 && arrive < 1) labels += chip(from[0] + (to[0] - from[0]) * ease(arrive), from[1] + (to[1] - from[1]) * ease(arrive), 'price feed 1.6 MB', '--c2', { size: 15 });
   if (!keep && arrive >= 1) labels += chip(X0 + gridW, Y0 + gridH + 30, 'feed over 64 KB: sent, not kept', '--c2', { anchor: 'end', size: 15 });
   // The balance of work saved.
-  const by = Y0 + gridH + (small ? 110 : 96), bx0 = small ? X0 : 250, bx1 = small ? 410 : 700;
-  const sc = v => bx0 + (bx1 - bx0) * v / 2200;
+  const by = Y0 + gridH + (small ? 110 : 96), bx0 = small ? X0 : 290, bx1 = small ? 410 : 700;
+  const sc = v => bx0 + (bx1 - bx0) * v / (PB.displaced.msPerSecond * 1.05);
   const b = ease(phase(t, 0.5, 0.8));
   const rowsB = [
     { name: small ? 'The feed saves' : 'Work the feed saves', ms: PB.feed.msPerSecond, colour: '--c2', on: keep },
-    { name: small ? 'Those cards save' : `Work ${fmt(PB.feed.cardsOfRoom)} cards save`, ms: PB.displaced.msPerSecond, colour: '--cache', on: !keep },
+    { name: small ? 'Cards in its room save' : 'Cards in its room save', ms: PB.displaced.msPerSecond, colour: '--cache', on: !keep },
   ];
   rowsB.forEach((r, i) => {
     const yy = by + i * (small ? 62 : 46);
@@ -150,8 +151,8 @@ function drawFeed(t, variant, small) {
     if (b >= 1) labels += sc(r.ms) > bx1 - 160 ? text(bx1, yy - (small ? 20 : 16), `${fmt(r.ms)} ms a second`, { size: 15, anchor: 'end', weight: 600 }) : text(sc(r.ms) + 10, yy + 5, `${fmt(r.ms)} ms a second`, { size: 15, anchor: 'start', weight: 600 });
   });
   if (t >= 0.9) labels += outcomeLine(W, H, keep
-    ? ['Each feed hit saves 150 cards’ work, but it takes the room of 1,563', 'Feed: 150× a card’s work, 1,563× its room']
-    : ['Refusing the feed keeps fifty times the work it would save', 'Refusing it keeps 50× the work'], small);
+    ? [`Each feed hit saves 150 cards’ work, but it takes the room of ${fmt(PB.feed.cardsOfRoom)}`, `Feed: 150× a card’s work, ${fmt(PB.feed.cardsOfRoom)}× its room`]
+    : [`Refusing the feed keeps ${fmt(PB.displaced.msPerSecond / PB.feed.msPerSecond)} times the work it would save`, `Refusing it keeps ${fmt(PB.displaced.msPerSecond / PB.feed.msPerSecond)}× the work`], small);
   return svg(marks + labels, small, W, H);
 }
 export const feed = makeScene({
@@ -160,9 +161,9 @@ export const feed = makeScene({
   defaultVariant: 'keep',
   actions: [{ value: 'keep', label: 'Keep the feed' }, { value: 'refuse', label: 'Refuse values over 64 KB' }],
   draw: drawFeed,
-  alt: `A full cache with room for 20,000 cards. North’s 1.8 MB price feed arrives and takes the room of ${fmt(PB.feed.cardsOfRoom)} cards. Kept for five minutes and asked for about once a minute, the feed saves ${fmt(PB.feed.msPerSecond)} ms of database work a second; the cards it pushed out would have saved about ${fmt(PB.displaced.msPerSecond)} ms a second.`,
+  alt: `A full cache with room for 3,000 cards. North’s price feed arrives and takes the room of ${fmt(PB.feed.cardsOfRoom)} cards. Kept for five minutes and asked for about once a minute, the feed saves ${fmt(PB.feed.msPerSecond)} ms of database work a second; the room it took would have saved about ${fmt(PB.displaced.msPerSecond)} ms a second as cards.`,
   altFor: v => v === 'refuse' ? `With a 64 KB limit on what is kept, the feed is built and sent but not kept, and the ${fmt(PB.feed.cardsOfRoom)} cards stay, saving about ${fmt(PB.displaced.msPerSecond)} ms of database work a second against the feed’s ${fmt(PB.feed.msPerSecond)} ms.` : feed.alt,
-  textAlternative: `The feed costs ${fmt(MiB(measured.feedUsage) * 10) / 10} MiB in Redis, the room of ${fmt(PB.feed.cardsOfRoom)} cards. Built in 3 seconds and asked for about once a minute while each copy lasts five minutes, it saves about ${fmt(PB.feed.msPerSecond)} ms of database work a second. The cards near the edge of a 20,000-card budget that it displaces would save about ${fmt(PB.displaced.msPerSecond)} ms a second. Refusing to keep values over 64 KB keeps the cards.`,
+  textAlternative: `The feed costs ${MiB(measured.feedUsage).toFixed(1)} MiB in Redis, the room of ${fmt(PB.feed.cardsOfRoom)} cards. Built in 3 seconds and asked for about once a minute while each copy lasts five minutes, it saves about ${fmt(PB.feed.msPerSecond)} ms of database work a second. In a cache with room for 3,000 cards, giving the feed that room adds about ${fmt(PB.displaced.buildsPerSecond)} card builds a second, ${fmt(PB.displaced.msPerSecond)} ms of database work. Refusing to keep values over 64 KB keeps the cards.`,
   caption: 'The price feed north builds for price-comparison sites, against the cards it would displace when memory is short. Work saved is computed from the shop model.',
 });
 
@@ -217,12 +218,12 @@ function drawVolatile(t, variant, small) {
   const W = small ? 440 : 760, H = small ? 560 : 420;
   const cols = small ? 8 : 13, cell = small ? 34 : 32, gap = 8;
   const X0 = small ? 40 : 40, Y0 = small ? 96 : 90;
-  const slots = 39;                                  // squares of 1,000 cards: the limit
-  const incoming = 40;                               // 40,000 more saves without an expiry
+  const slots = 41;                                  // squares of 250 cards: the limit
+  const incoming = 40;                               // 10,000 more saves without an expiry
   const volatile = variant !== 'allkeys';
-  const p = 40 * phase(t, 0.12, 0.8);                // saves so far, in thousands
-  // State: 20 squares with an expiry (teal), 18 without (plum), one free.
-  let withExp = 20, without = 18, free = 1, refused = 0, evicted = 0;
+  const p = incoming * phase(t, 0.12, 0.8);          // saves so far, in squares of 250
+  // State: 24 squares with an expiry (teal), 16 without (plum), one free.
+  let withExp = 24, without = 16, free = 1, refused = 0, evicted = 0;
   const order = []; // for allkeys: the oldest square goes first
   for (let i = 0; i < Math.floor(p); i++) {
     if (free > 0) { free--; without++; continue; }
@@ -231,7 +232,7 @@ function drawVolatile(t, variant, small) {
   }
   const gridW = cols * (cell + gap) - gap;
   let marks = '', labels = '';
-  labels += text(X0, Y0 - 44, small ? 'Memory at the limit: 1,000 cards a square' : 'Memory at the limit: each square is 1,000 cards', { size: 15, colour: '--muted', anchor: 'start' });
+  labels += text(X0, Y0 - 44, small ? 'Memory at the limit: 250 cards a square' : 'Memory at the limit: each square is 250 cards', { size: 15, colour: '--muted', anchor: 'start' });
   for (let i = 0; i < slots; i++) {
     const x = X0 + (i % cols) * (cell + gap), y = Y0 + Math.floor(i / cols) * (cell + gap);
     const kind = i < withExp ? 'exp' : i < withExp + without ? 'none' : 'free';
@@ -247,17 +248,20 @@ function drawVolatile(t, variant, small) {
   marks += `<rect x="${k2x}" y="${k2y - 14}" width="18" height="18" rx="3" fill="var(--c3)" opacity="0.85"/>`; labels += text(k2x + 28, k2y + 1, 'saved without one', { size: 15, anchor: 'start', colour: '--muted' });
   // Counters.
   const cy = small ? ky + 80 : ky + 56;
-  labels += text(X0, cy, `saves attempted: ${fmt(Math.floor(p) * 1000)}`, { size: 17, anchor: 'start' });
-  labels += text(X0, cy + 30, `evicted: ${fmt(evicted * 1000)}`, { size: 17, anchor: 'start' });
-  labels += text(small ? X0 : X0 + 300, small ? cy + 60 : cy + 30, `refused: ${fmt(refused * 1000)}`, { size: 17, anchor: 'start', weight: refused ? 600 : 400, colour: refused ? '--miss' : '--ink' });
+  // Counters scale the drawing's squares to the run's exact counts.
+  const finalRefused = volatile ? incoming - 1 - 24 : 0, finalEvicted = volatile ? 24 : incoming - 1;
+  const evictedN = Math.round((volatile ? V.evicted : V.allkeysEvicted) * evicted / finalEvicted), refusedN = finalRefused ? Math.round(V.refused * refused / finalRefused) : 0;
+  labels += text(X0, cy, `saves attempted: ${fmt(Math.min(V.attempted, Math.floor(p) * 250))}`, { size: 17, anchor: 'start' });
+  labels += text(X0, cy + 30, `evicted: ${fmt(evictedN)}`, { size: 17, anchor: 'start' });
+  labels += text(small ? X0 : X0 + 300, small ? cy + 60 : cy + 30, `refused: ${fmt(refusedN)}`, { size: 17, anchor: 'start', weight: refusedN ? 600 : 400, colour: refusedN ? '--miss' : '--ink' });
   if (t >= 0.9) labels += outcomeLine(W, H, volatile
     ? [`volatile-lru evicted every card with an expiry, then refused ${fmt(V.refused)} saves`, `Then ${fmt(V.refused)} saves refused`]
     : ['allkeys-lru evicts whatever is oldest; nothing is refused', 'allkeys-lru: nothing refused'], small);
   return svg(marks + labels, small, W, H);
 }
 const volatileAlts = {
-  volatile: `Redis is at its memory limit with 20,000 cards saved with an expiry and 18,000 saved without one, by a code path that forgot to set it. Under volatile-lru, only keys with an expiry can be evicted. As 40,000 more cards are saved without an expiry, each evicts one with an expiry until none are left; after that, Redis refuses the writes. In the test, all ${fmt(V.evicted)} cards with an expiry were evicted, ${fmt(V.stored)} saves were stored and ${fmt(V.refused)} were refused with an out-of-memory error, while reads still worked.`,
-  allkeys: 'The same cache under allkeys-lru. Every key is a candidate, so each new card evicts whichever old card was least recently used, with or without an expiry, and no write is refused.',
+  volatile: `Redis is at its memory limit with ${fmt(V.withExpiry)} cards saved with an expiry and ${fmt(V.without)} saved without one, by a code path that forgot to set it. Under volatile-lru, only keys with an expiry can be evicted. As ${fmt(V.attempted)} more cards are saved without an expiry, each evicts one with an expiry until none are left; after that, Redis refuses the writes. In the test, all ${fmt(V.evicted)} cards with an expiry were evicted, ${fmt(V.stored)} saves were stored and ${fmt(V.refused)} were refused with an out-of-memory error, while reads still worked.`,
+  allkeys: `The same cache under allkeys-lru. Every key is a candidate, so each new card evicts whichever old card was least recently used, with or without an expiry. In the test, ${fmt(V.allkeysEvicted)} cards were evicted and no write was refused.`,
 };
 export const volatile = makeScene({
   title: 'volatile-lru with cards that never expire',
@@ -268,5 +272,5 @@ export const volatile = makeScene({
   alt: volatileAlts.volatile,
   altFor: v => volatileAlts[v] ?? volatileAlts.volatile,
   textAlternative: `volatile-lru: ${volatileAlts.volatile} allkeys-lru: ${volatileAlts.allkeys}`,
-  caption: 'A cache at its limit receives 40,000 cards saved without an expiry. The volatile-lru counts are from a run on a test Redis 7.0.15 server; the drawing rounds to 1,000 cards a square.',
+  caption: 'A cache at its limit receives 10,000 cards saved without an expiry. The counts are from runs on a test Redis 7.0.15 server; the drawing rounds to 250 cards a square.',
 });
