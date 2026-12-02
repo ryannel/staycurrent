@@ -57,7 +57,8 @@ function draw(t, variant, small) {
     for (const q of parts) {
       const a = at, b = at + q.ms;
       const shownEnd = Math.min(b, total * p);
-      if (shownEnd > a) s += bar(x(a), Math.max(x(a) + 2.5, x(shownEnd)) - 1, y, q.colour, 16, reference ? 0.35 : 1);
+      // The no-cache reference is drawn thinner rather than faded, so it keeps its contrast.
+      if (shownEnd > a) s += bar(x(a), Math.max(x(a) + 2.5, x(shownEnd)) - 1, y, q.colour, reference ? 8 : 16);
       at = b;
     }
     if (p >= 1) s += text(x(total) + 10, y + 6, `${fmt(total)} ms`, { size: 18, weight: 600, anchor: 'start', colour: reference ? '--muted' : '--ink' });

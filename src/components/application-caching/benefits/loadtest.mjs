@@ -33,7 +33,16 @@ function draw(t, _v, small) {
   // The real hit ratio, as a reference line.
   const rp = ease(phase(now, 4.4, 5.0));
   if (rp > 0) {
-    s += path(`M${x(REAL)} ${top - 16}V${by - 18}`, { colour: '--cache', width: 1.4, dash: '4 4', opacity: rp });
+    // The line breaks where a row's percentage label sits across it.
+    const X = x(REAL);
+    let from = top - 16, d = '';
+    tests.forEach((tst, i) => {
+      const y = top + i * rowH + (small ? 18 : 0);
+      const lx = x(tst.hit) + 10, w = `${Math.round(tst.hit * 100)}%`.length * 17 * 0.6;
+      if (!tst.real && X > lx - 4 && X < lx + w + 4) { d += `M${X} ${from}V${y - 14}`; from = y + 12; }
+    });
+    d += `M${X} ${from}V${by - 18}`;
+    s += path(d, { colour: '--cache', width: 1.4, dash: '4 4', opacity: rp });
   }
   for (const h of [0, 0.5, 1]) s += text(x(h), by + 4, `${h * 100}%`, { size: 15, colour: '--muted', anchor: small && h === 0 ? 'start' : 'middle' });
   const oy = by + (small ? 50 : 46);
