@@ -21,8 +21,11 @@ is fixed and the others build on it.
 | Plan | Done (replanned, then revised after review) |
 | Plan review | Done: `plan-review.md`; Critical and six Mediums accepted, splitting Freshness and Operating not accepted |
 | Writing | Done: all eight merged |
-| Review and repair | Teach-back and practitioner reviews done for seven, running for Operating a cache. Repairs running for the fill-token trio (Versioned cache fills, Handling cache misses, Caching with Redis), Freshness, Deciding and Cache memory; Cache keys and Operating follow. Reader and animation reviews run on the repaired articles. Decisions in `decisions.md` |
-| Collection read | Not started |
+| Review and repair | Done: teach-back, practitioner, reader and animation reviews for all eight, two rounds of repair each. Decisions in `decisions.md` |
+| Collection read | Done: `collection-read.md` (1 Critical, 13 Medium, 11 Low) |
+| Collection repair | Done and merged: `collection-repair-notes.md`; every Critical and Medium fixed. Open Lows: fade-in labels below 4.5:1 while fading in Deciding's figures, chips crossing labels while moving in two figures |
+| Confirmation | `collection-confirmation.md` |
+| Publication | Awaiting the owner |
 
 ## Decisions
 
