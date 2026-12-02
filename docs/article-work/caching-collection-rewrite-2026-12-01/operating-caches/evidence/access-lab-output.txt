@@ -1,0 +1,109 @@
+Redis 7.0.15, PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1), redis-py 8.2.0, psycopg 3.3.9, Python 3.13.18
+
+==============================================================================
+1. The rules before this repair, with the read path from Caching with Redis
+==============================================================================
+20 requests for the mug's card. Counts: {'miss': 20, 'cache error': 20, 'fill': 20}
+keys in Redis: 0
+ACL LOG: [('card-server', 'eval', 'command')]
+PASS every request still got its card (from the database)
+PASS the cache never filled: 20 requests, 20 database reads, 0 keys
+PASS Redis refused EVAL for card-server
+
+==============================================================================
+2. The article's rules, with the same read path
+==============================================================================
+ACL SETUSER card-server on >… resetkeys ~card:* resetchannels -@all +get +mget +eval +set +del +info
+ACL SETUSER price-updater on >… resetkeys ~card:* resetchannels -@all +del
+ACL SETUSER outbox-relay on >… resetkeys ~card:* resetchannels -@all +del
+ACL SETUSER monitoring on >… resetkeys resetchannels -@all +info +slowlog|get +ping
+ACL SETUSER replica on >… resetkeys resetchannels -@all +psync +replconf +ping
+ACL SETUSER sentinel on >… resetkeys allchannels -@all +multi +slaveof +ping +exec +subscribe +config|rewrite +role +publish +info +client|setname +client|kill +script|kill
+ACL SETUSER default off
+PASS a new connection without a user and password was refused: Authentication required
+miss then hit: Found(card={'name': 'Blue mug', 'price': '20.00', 'currency': 'GBP'}) Found(card={'name': 'Blue mug', 'price': '20.00', 'currency': 'GBP'}) {'miss': 1, 'fill': 1, 'saved': 1, 'hit': 1}
+PASS the first request filled and saved, the second hit
+batch of five: ['Found', 'Found', 'Found', 'Found', 'Absent'] {'miss': 5, 'fill': 3, 'saved': 5, 'hit': 3}
+PASS MGET found two, the batch reserved, filled and saved three (teapot's absence included)
+PASS a failed fill released its placeholder with the release script
+PASS a second request found the placeholder and waited for the fill
+PASS the price updater deleted the mug's cards; the next read built £22.00
+PASS outbox-relay may DEL every key of the mug
+PASS monitoring may read INFO
+PASS monitoring may read SLOWLOG GET
+commands the read path sent (MONITOR, inside scripts included): ['AUTH', 'DEL', 'EVAL', 'GET', 'INFO', 'MGET', 'SET']
+ACL LOG after the whole read path: []
+PASS Redis refused nothing the read path, the updater, the relay or monitoring sent
+
+==============================================================================
+3. What each user is still refused
+==============================================================================
+  card-server    GET session:abc                                              -> this user has no permissions to access one of the keys used as arguments
+PASS card-server refused GET session:abc
+  card-server    KEYS card:*                                                  -> this user has no permissions to run the 'keys' command
+PASS card-server refused KEYS card:*
+  card-server    CONFIG SET maxmemory 1                                       -> this user has no permissions to run the 'config|set' command
+PASS card-server refused CONFIG SET
+  card-server    FLUSHALL                                                     -> this user has no permissions to run the 'flushall' command
+PASS card-server refused FLUSHALL 
+  card-server    EVAL return redis.call('FLUSHALL') 0                         -> The user executing the script can't run this command or subcommand script: 06023
+PASS card-server refused EVAL return redis.call('FLUSHALL')
+  card-server    EVAL return redis.call('GET', 'session:abc') 0               -> The user executing the script can't access at least one of the keys mentioned in
+PASS card-server refused EVAL return redis.call('GET', 'session:abc')
+  card-server    EVAL return redis.call('GET', KEYS[1]) 1 session:abc         -> this user has no permissions to access one of the keys used as arguments
+PASS card-server refused EVAL return redis.call('GET', KEYS[1])
+  price-updater  SET card:v1:north:mug:en-GB:GBP:public x                     -> this user has no permissions to run the 'set' command
+PASS price-updater refused SET card:v1:north:mug:en-GB:GBP:public
+  price-updater  GET card:v1:north:mug:en-GB:GBP:public                       -> this user has no permissions to run the 'get' command
+PASS price-updater refused GET card:v1:north:mug:en-GB:GBP:public
+  monitoring     GET card:v1:north:mug:en-GB:GBP:public                       -> this user has no permissions to run the 'get' command
+PASS monitoring refused GET card:v1:north:mug:en-GB:GBP:public
+  outbox-relay   FLUSHALL                                                     -> this user has no permissions to run the 'flushall' command
+PASS outbox-relay refused FLUSHALL 
+
+==============================================================================
+4. Primary, replica and three Sentinels, every node with the rules and default off
+==============================================================================
+PASS the replica synced with its primary as user replica (masteruser/masterauth)
+Sentinel sees: {'ip': '127.0.0.1', 'port': '56428', 'flags': 'master', 'num-slaves': '1', 'num-other-sentinels': '2'}
+PASS the Sentinels found each other with their own password
+PASS a Sentinel refused a client without the password: Authentication required.
+PASS the card reached the replica
+
+==============================================================================
+5. min-replicas-to-write 1 with one replica, the replica paused
+==============================================================================
+replica paused (SIGSTOP)
+price updater's delete with the replica paused: False {'delete failed': 1}
+a miss with the replica paused: {'miss': 1, 'cache error': 1, 'fill': 1}
+PASS the primary refused the price updater's DEL (NOREPLICAS)
+PASS the primary refused the read path's reservation: the card was built and not saved
+PASS the mug's old card stayed in the cache because its delete was refused
+replica resumed; min-replicas-to-write back to 0
+
+==============================================================================
+6. Failover with every node's default user off
+==============================================================================
+PASS Sentinel promoted the replica, 5.4 s after the kill
+read path on the promoted replica: {'miss': 1, 'fill': 1, 'saved': 1, 'hit': 1}
+PASS the read path filled and hit on the promoted replica: its rules came from its own config
+PASS the outbox relay's replay DEL ran on the new primary
+PASS the old primary, started by hand, was made a replica of the new one by Sentinel and synced
+
+==============================================================================
+7. redis-py's cluster client and a batch across slots
+==============================================================================
+slots: {'card:v1:north:mug:en-GB:GBP:public': 7617, 'card:v1:north:bowl:en-GB:GBP:public': 14553, 'card:v1:north:plate:en-GB:GBP:public': 12728}
+PASS RedisCluster.mget refused keys in different slots, on one node holding every slot: RedisClusterException: MGET - all keys must map to the same key slot
+PASS RedisCluster.mget_nonatomic split the batch by slot and returned all three
+
+==============================================================================
+8. How many card-sized GETs one Redis serves (the hot key's ceiling)
+==============================================================================
+  50 clients: 92,730 GETs a second of an 843-byte value; main thread busy 68% of the run
+   "GET","92729.97","0.309","0.040","0.271","0.527","0.799","9.407"
+  200 clients: 104,570 GETs a second of an 843-byte value; main thread busy 78% of the run
+   "GET","104569.70","1.178","0.176","1.063","2.087","3.015","12.407"
+the mug's 25,600 a second would be 24% of the best rate
+
+All checks passed.

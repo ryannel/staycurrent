@@ -4,29 +4,30 @@
 // drawn are the article's, and none of the motion is a measurement.
 import { app, cache, chip, curve, disc, makeScene, path, phase, pulse, server, database, svg, text, travelDisc, travel, axis, bar } from '../bounce/ink.mjs';
 
-const GOOD = '--cache', BAD = '--miss', REQ = '--c1', CMD = '--c2';
+const GOOD = '--cache', BAD = '--miss', REQ = '--c1', CMD = '--c2', DBC = '--db';
 const outcomeLine = (now, at, W, H, lines, small) => (now >= at ? text(W / 2, H - (small ? 22 : 16), lines[small ? 1 : 0], { size: small ? 19 : 20, weight: 600 }) : '');
 const fmt = n => Math.round(n).toLocaleString('en-GB');
 
 // ---- What Redis counts and what the application counts ------------------------------
-const lookups = 'uxuxuxmuxuexuaxuxmux'.split('');
+const lookups = 'uxuxuxmuxfexuaxuxmux'.split('');
 const kinds = {
   u: { word: 'usable', colour: GOOD },
   a: { word: 'absence', colour: GOOD },
   x: { word: 'unusable', colour: BAD },
   m: { word: 'miss', colour: '--muted' },
+  f: { word: 'filling:…', colour: CMD },
   e: { word: 'timeout', colour: BAD },
 };
-const appRows = [['u', 'usable hit'], ['a', 'cached absence'], ['x', 'unusable entry'], ['m', 'miss'], ['e', 'cache error']];
+const appRows = [['u', 'usable hit'], ['a', 'cached absence'], ['x', 'unusable entry'], ['m', 'miss'], ['f', 'fill under way'], ['e', 'cache error']];
 const OD = 12, START = 0.8, STEP = 0.45, TRIP = 0.35;
 function drawOutcomes(t, _v, small) {
   const now = t * OD;
-  const W = small ? 440 : 760, H = small ? 630 : 440;
+  const W = small ? 440 : 760, H = small ? 680 : 505;
   const A = small ? [70, 110] : [80, 170], C = small ? [300, 110] : [280, 170];
   const from = [A[0] + 30, A[1]], to = [C[0] - 37, C[1]];
   let s = curve(from, to, 0, { colour: '--line' });
   s += app(...A, 'Server') + cache(...C, { filled: true, label: 'Redis' });
-  const counts = { u: 0, a: 0, x: 0, m: 0, e: 0 };
+  const counts = { u: 0, a: 0, x: 0, m: 0, f: 0, e: 0 };
   let latest = null;
   lookups.forEach((k, i) => {
     const s0 = START + i * STEP, end = s0 + TRIP;
@@ -44,7 +45,7 @@ function drawOutcomes(t, _v, small) {
     s += chip(C[0], small ? C[1] - 70 : C[1] - 72, kinds[latest.k].word, kinds[latest.k].colour, { size: 16 });
     s += pulse(now, latest.end, ...C, kinds[latest.k].colour, 37);
   }
-  const hits = counts.u + counts.a + counts.x, misses = counts.m;
+  const hits = counts.u + counts.a + counts.x + counts.f, misses = counts.m;
   const left = small ? 24 : 420, right = small ? 416 : 730;
   const rTop = small ? 240 : 70, aTop = small ? 380 : 205, gap = small ? 35 : 35;
   s += text(left, rTop, 'Redis counts', { size: 18, weight: 600, anchor: 'start' });
@@ -64,7 +65,7 @@ function drawOutcomes(t, _v, small) {
   s += outcomeLine(now, done, W, H, [`Redis: ${ratio}% hits. The application: ${usable}% usable.`, `Redis ${ratio}% hits; ${usable}% usable`], small);
   return svg(s, small, W, H);
 }
-const outcomesText = 'A server sends twenty lookups to Redis during a faulty release. Redis counts 17 hits and 2 misses, a hit ratio of 89%. The application sorts the same lookups into 8 usable hits, 1 cached absence, 8 unusable entries in a format it cannot read, 2 misses and 1 timeout, which never reached Redis’s counters at all. Only 9 of the 20, 45%, gave the application an answer it could use.';
+const outcomesText = 'A server sends twenty lookups to Redis during a faulty release. Redis counts 17 hits and 2 misses, a hit ratio of 89%. The application sorts the same lookups into 7 usable hits, 1 cached absence, 8 unusable entries in a format it cannot read, 2 misses, 1 placeholder showing that another request is already filling the card, which Redis counted as a hit, and 1 timeout, which never reached Redis’s counters at all. Only 8 of the 20, 40%, gave the application an answer it could use.';
 export const outcomes = makeScene({
   title: 'Two counts of the same lookups', duration: OD * 1000, defaultVariant: 'story', draw: drawOutcomes,
   alt: outcomesText, textAlternative: outcomesText,
@@ -157,6 +158,7 @@ const samples = {
   late: { served: 'r7 · public · 12:00:00', row: 'r8 · changed 11:59:54', behind: '6 s', verdict: 'late, inside the 30 s', colour: '--c2' },
   broken: { served: 'r7 · public · 12:00:00', row: 'r8 · changed 11:59:15', behind: '45 s', verdict: 'broken promise', colour: BAD },
   wrong: { served: 'r8 · trade · 12:00:00', row: 'r8 · changed 11:52:10', behind: 'asked for public', verdict: 'wrong answer', colour: BAD },
+  unknown: { served: 'r6 · public · 12:00:00', row: 'r8 · changed 12:00:20', behind: 'r7 not seen', verdict: 'unknown, counted', colour: '--muted' },
 };
 function drawSampler(t, variant, small) {
   const now = t * SD;
@@ -195,53 +197,90 @@ const samplerAlts = {
   late: 'The sampled card was revision 7, served at 12:00:00. A minute later the primary shows revision 8, committed at 11:59:54, so the card was at least 6 seconds behind when it was served. Verdict: late, but inside the 30-second promise.',
   broken: 'The sampled card was revision 7, served at 12:00:00. The primary shows revision 8, committed at 11:59:15, so the card was at least 45 seconds behind. Verdict: broken promise.',
   wrong: 'The reader asked for the mug’s public card but was served a trade card. Verdict: wrong answer, whatever its revision.',
+  unknown: 'The sampled card was revision 6, served at 12:00:00. A minute later the primary shows revision 8, committed 20 seconds after serving. Revision 7 came in between, and the checker cannot see when, so it cannot tell whether the card was already behind when it was served. Verdict: unknown, counted separately.',
 };
 export const sampler = makeScene({
   title: 'Checking a served card', duration: SD * 1000, defaultVariant: 'late',
-  actions: [{ value: 'current', label: 'Current' }, { value: 'late', label: 'Late' }, { value: 'broken', label: 'Broken promise' }, { value: 'wrong', label: 'Wrong answer' }],
+  actions: [{ value: 'current', label: 'Current' }, { value: 'late', label: 'Late' }, { value: 'broken', label: 'Broken promise' }, { value: 'wrong', label: 'Wrong answer' }, { value: 'unknown', label: 'Unknown' }],
   draw: drawSampler, alt: samplerAlts.late, altFor: v => samplerAlts[v] ?? samplerAlts.late,
   textAlternative: Object.entries(samplerAlts).map(([k, a]) => `${k[0].toUpperCase() + k.slice(1)}: ${a}`).join(' '),
   caption: 'A sampled card of the mug, checked against the primary database a minute after it was served.',
 });
 
 // ---- Access rules -------------------------------------------------------------------
-const AD = 11;
-const attempts = [
-  ['card-server', 'GET card:…:mug', 'allowed', GOOD],
-  ['card-server', 'SET card:…:mug', 'allowed', GOOD],
-  ['card-server', 'GET session:abc', 'refused', BAD],
-  ['card-server', 'KEYS card:*', 'refused', BAD],
-  ['card-server', 'CONFIG SET', 'refused', BAD],
-  ['card-server', 'FLUSHALL', 'refused', BAD],
-  ['price-updater', 'DEL card:…:mug', 'allowed', GOOD],
-  ['price-updater', 'SET card:…:mug', 'refused', BAD],
-  ['~card:* and every command', 'FLUSHALL', 'allowed!', BAD],
-  ['no password', 'DBSIZE', 'NOAUTH', BAD],
-];
-function drawAccess(t, _v, small) {
+// Each row: [depth, command, Redis's answer, colour]. Depth 1 is a command a script runs,
+// which Redis checks against the same user. Rows are what the test machine showed.
+const AD = 12;
+const accessRuns = {
+  obvious: {
+    user: 'card-server: +get +mget +set +del',
+    rows: [
+      [0, 'GET card:…:mug', 'nil: a miss', '--muted'],
+      [0, 'EVAL reserve card:…:mug', 'NOPERM', BAD],
+      [0, 'database builds the card', 'not saved', BAD],
+      [0, 'GET card:…:mug', 'nil: a miss again', '--muted'],
+      [0, 'EVAL reserve card:…:mug', 'NOPERM', BAD],
+      [0, 'database builds the card', 'not saved', BAD],
+    ],
+    outcome: ['Every request builds; the cache never fills', 'The cache never fills'],
+  },
+  north: {
+    user: 'card-server: +get +mget +eval +set +del +info',
+    rows: [
+      [0, 'GET card:…:mug', 'nil: a miss', '--muted'],
+      [0, 'EVAL reserve card:…:mug', 'allowed', GOOD],
+      [1, 'INFO server', 'allowed', GOOD],
+      [1, 'SET … filling:… NX PX 200', 'allowed', GOOD],
+      [0, 'EVAL publish card:…:mug', 'allowed', GOOD],
+      [1, 'INFO server · GET · SET … PX', 'allowed', GOOD],
+      [0, 'GET card:…:mug', 'the card: a hit', GOOD],
+      [0, 'KEYS card:*', 'refused', BAD],
+      [0, 'EVAL … FLUSHALL', 'refused in the script', BAD],
+    ],
+    outcome: ['The read path fills, and the rest is still refused', 'It fills; the rest is refused'],
+  },
+  keys: {
+    user: 'a user with ~card:* and every command',
+    rows: [
+      [0, 'GET session:abc', 'refused', BAD],
+      [0, 'FLUSHALL', 'allowed!', BAD],
+      [0, 'no user or password: GET', 'NOAUTH', BAD],
+    ],
+    outcome: ['A key pattern does not stop a command that names no key', 'Key patterns do not stop FLUSHALL'],
+  },
+};
+function drawAccess(t, variant, small) {
   const now = t * AD;
+  const run = accessRuns[variant] ?? accessRuns.obvious;
   const W = small ? 440 : 760;
-  let y = small ? 30 : 40, s = '', last = '';
-  const at = i => 0.6 + i * 0.75;
-  attempts.forEach(([user, cmd, result, colour], i) => {
-    if (user !== last) {
-      if (small || i) y += small ? (i ? 52 : 34) : 6;
-      if (small) s += text(24, y, user, { size: 17, weight: 600, anchor: 'start' });
-      last = user;
-      if (!small) s += text(40, y + 34, user, { size: 17, weight: 600, anchor: 'start' });
-    }
-    y += small ? 44 : 38;
+  let y = small ? 34 : 40, s = '';
+  s += text(small ? 24 : 40, y, run.user, { size: small ? 15 : 17, weight: 600, anchor: 'start' });
+  y += small ? 14 : 8;
+  const at = i => 0.6 + i * 0.85;
+  run.rows.forEach(([depth, cmd, result, colour], i) => {
+    y += small ? (depth ? 40 : 50) : (depth ? 34 : 40);
     if (now < at(i)) return;
-    s += chip(small ? 24 : 300, y, cmd, '--line', { size: 15, anchor: 'start' }) + pulse(now, at(i), small ? 60 : 330, y, '--muted', 8);
-    if (now >= at(i) + 0.35) s += chip(small ? 416 : 560, y, result, colour, { size: 15, anchor: small ? 'end' : 'start' }) + pulse(now, at(i) + 0.35, small ? 380 : 600, y, colour, 8);
+    const cx = (small ? 24 : 60) + depth * (small ? 22 : 34);
+    if (depth) s += path(`M${cx - (small ? 14 : 20)} ${y - (small ? 30 : 26)}V${y}H${cx - 4}`, { colour: '--line', width: 1.4 });
+    s += chip(cx, y, cmd, depth ? '--line' : (cmd.startsWith('database') ? DBC : '--line'), { size: 14, anchor: 'start' }) + pulse(now, at(i), cx + 30, y, '--muted', 8);
+    if (now >= at(i) + 0.35) {
+      const rx = small ? 416 : 720;
+      s += chip(rx, small ? y + (depth ? 0 : 0) : y, result, colour, { size: 14, anchor: 'end' }) + pulse(now, at(i) + 0.35, rx - 30, y, colour, 8);
+    }
   });
-  const H = y + (small ? 80 : 70);
-  s += outcomeLine(now, at(attempts.length), W, H, ['A key pattern does not stop a command that names no key', 'Key patterns do not stop FLUSHALL'], small);
+  const H = y + (small ? 90 : 76);
+  s += outcomeLine(now, at(run.rows.length), W, H, run.outcome, small);
   return svg(s, small, W, H);
 }
-const accessText = 'Ten commands checked against north’s access rules. The card servers’ user may GET and SET a card, and is refused GET on a session key, KEYS, CONFIG SET and FLUSHALL. The price updater may DEL a card and is refused SET. A user allowed only card keys but every command may still run FLUSHALL, because FLUSHALL names no key. With the default user switched off, a connection with no password is refused with NOAUTH.';
+const accessAlts = {
+  obvious: 'The card servers’ user with the obvious rules, GET, MGET, SET and DEL. A request for the mug misses, then its reservation, an EVAL script, is refused with a permission error, so the card is built from the database and not saved. The next request misses again and the same happens. Every request builds, and the cache never fills.',
+  north: 'The card servers’ user with north’s rules, which add EVAL and INFO. A request misses; the reservation script runs, and inside it INFO server and SET with NX are allowed; the publish script runs INFO, GET and SET, also allowed; the next request’s GET finds the card. KEYS is still refused, and a script that tries FLUSHALL is refused inside the script.',
+  keys: 'A user allowed only keys matching card:* but every command is refused GET on a session key, yet FLUSHALL, which names no key, is allowed. With the default user switched off, a connection with no user or password is refused with NOAUTH.',
+};
 export const access = makeScene({
-  title: 'Who may run what', duration: AD * 1000, defaultVariant: 'story', draw: drawAccess,
-  alt: accessText, textAlternative: accessText,
-  caption: 'Commands tried by each of north’s Redis users, with the answers Redis’s permission check gave on a test server.',
+  title: 'Who may run what', duration: AD * 1000, defaultVariant: 'obvious', draw: drawAccess,
+  actions: [{ value: 'obvious', label: 'The obvious rules' }, { value: 'north', label: 'North’s rules' }, { value: 'keys', label: 'Keys only' }],
+  alt: accessAlts.obvious, altFor: v => accessAlts[v] ?? accessAlts.obvious,
+  textAlternative: `The obvious rules: ${accessAlts.obvious} North’s rules: ${accessAlts.north} Keys only: ${accessAlts.keys}`,
+  caption: 'Two requests for the mug’s card, and a few commands north’s servers should never send, checked by Redis against each set of access rules on a test server.',
 });
