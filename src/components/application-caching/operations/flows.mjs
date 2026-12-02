@@ -176,11 +176,12 @@ export const queue = makeScene({
 const SD = 11;
 // One case per verdict of the article's judge(); the last row names what decides it.
 const samples = {
-  fresh: { served: 'r8 · public · 12:00:00', row: 'r8 · changed 11:52:10', key: 'Newer revision', behind: 'none', verdict: 'fresh', colour: GOOD },
-  late: { served: 'r7 · public · 12:00:00', row: 'r8 · changed 11:59:54', key: 'Behind by at least', behind: '6 s', verdict: 'late, inside the 30 s', colour: '--c3' },
-  broken: { served: 'r7 · public · 12:00:00', row: 'r8 · changed 11:59:15', key: 'Behind by at least', behind: '45 s', verdict: 'broken promise', colour: BAD },
-  wrong: { served: 'r8 · trade · 12:00:00', row: 'r8 · changed 11:52:10', key: 'Card is for', behind: 'trade, not public', verdict: 'wrong answer', colour: BAD },
-  unknown: { served: 'r6 · public · 12:00:00', row: 'r8 · changed 12:00:20', key: 'Changes since r6', behind: 'r7 and r8; r7’s time unseen', verdict: 'unknown, counted', colour: '--muted' },
+  fresh: { served: 'public · read 11:59:58 · served 12:00:00', row: 'last change 11:52:10', key: 'Changed since the read', behind: 'no', verdict: 'fresh', colour: GOOD },
+  stale: { served: 'public · £20 · read 11:59:58', row: 'last change 11:52:10 · £22', key: 'Card against row', behind: '£20, not £22', verdict: 'stale source', colour: BAD },
+  late: { served: 'public · read 11:59:40 · served 12:00:00', row: 'last change 11:59:54', key: 'Behind by at least', behind: '6 s', verdict: 'late, inside the 30 s', colour: '--c3' },
+  broken: { served: 'public · read 11:58:50 · served 12:00:00', row: 'last change 11:59:15', key: 'Behind by at least', behind: '45 s', verdict: 'broken: age check failed', colour: BAD },
+  wrong: { served: 'trade · read 11:59:58 · served 12:00:00', row: 'last change 11:52:10', key: 'Card is for', behind: 'trade, not public', verdict: 'wrong answer', colour: BAD },
+  unknown: { served: 'public · read 11:59:50 · served 12:00:00', row: 'last change 12:00:20', key: 'Changes since the read', behind: 'last one after serving; earlier ones unseen', verdict: 'unknown, counted', colour: '--muted' },
 };
 function drawSampler(t, variant, small) {
   const now = t * SD;
@@ -196,7 +197,7 @@ function drawSampler(t, variant, small) {
   if (now >= 2.1) marks += text(Q[0], Q[1] - (small ? 40 : 46), 'a minute later', { size: 16, colour: '--muted' });
   marks += travel(now, 2.6, 3.8, Q, K, 'sample', REQ, { bend: small ? 30 : -20, size: 15 });
   marks += travel(now, 4.1, 5.1, K, D, 'read mug', '--db', { bend: small ? 10 : -20, size: 15 });
-  marks += travel(now, 5.3, 6.3, D, K, 'r8', '--db', { bend: small ? 10 : -20, size: 15 });
+  marks += travel(now, 5.3, 6.3, D, K, 'last change', '--db', { bend: small ? 10 : -20, size: 15 });
   // The comparison, as a small table.
   const top = small ? 430 : 270, gap = small ? 56 : 40;
   const lx = small ? 24 : 120, vx = small ? 24 : 360;
@@ -215,13 +216,14 @@ function drawSampler(t, variant, small) {
   return svg(lines + marks, small, W, H);
 }
 const samplerAlts = {
-  fresh: 'The server copies one served card in a thousand to a sample queue. A minute later the checker takes the sample and reads the mug from the primary database. The card served at 12:00:00 was revision 8, and the primary’s latest revision is still 8, changed at 11:52:10. Verdict: fresh.',
-  late: 'The sampled card was revision 7, served at 12:00:00. A minute later the primary shows revision 8, committed at 11:59:54, so the card was at least 6 seconds behind when it was served. Verdict: late, but inside the 30-second promise.',
-  broken: 'The sampled card was revision 7, served at 12:00:00. The primary shows revision 8, committed at 11:59:15, so the card was at least 45 seconds behind. Verdict: broken promise.',
-  wrong: 'The reader asked for the mug’s public card but was served a trade card. Verdict: wrong answer, whatever its revision.',
-  unknown: 'The sampled card was revision 6, served at 12:00:00. A minute later the primary shows revision 8, committed 20 seconds after serving. Revision 7 came in between, and the checker cannot see when, so it cannot tell whether the card was already behind when it was served. Verdict: unknown, counted separately.',
+  fresh: 'The server copies one served card in a thousand to a sample queue. A minute later the checker takes the sample and reads the mug from the primary database. The card was read from the database at 11:59:58 and served at 12:00:00, and the product last changed at 11:52:10, before the card was read. Verdict: fresh.',
+  stale: 'The sampled card says £20, read from the database at 11:59:58. A minute later the primary shows the product last changed at 11:52:10, before the card was read, and the row says £22. Nothing changed since the read, yet the card disagrees, so the fill read a source that was behind, such as a lagging replica. Verdict: stale source.',
+  late: 'The sampled card was read from the database at 11:59:40 and served at 12:00:00. A minute later the primary shows the product last changed at 11:59:54, after the card was read and before it was served, so the card was at least 6 seconds behind when it was served. Verdict: late, but inside the 30-second promise.',
+  broken: 'The sampled card was read from the database at 11:58:50 and served at 12:00:00. The product last changed at 11:59:15, after the card was read, so the card was at least 45 seconds behind. Verdict: broken promise, which here means the 30-second age check failed.',
+  wrong: 'The reader asked for the mug’s public card but was served a trade card. Verdict: wrong answer, whatever its age.',
+  unknown: 'The sampled card was read at 11:59:50 and served at 12:00:00. A minute later the primary shows the product last changed at 12:00:20, after serving. An earlier change may have come between the read and serving, and the checker cannot see when, so it cannot tell whether the card was already behind when it was served. Verdict: unknown, counted separately.',
 };
-const samplerNames = { fresh: 'Fresh', late: 'Late', broken: 'Broken promise', wrong: 'Wrong answer', unknown: 'Unknown' };
+const samplerNames = { fresh: 'Fresh', stale: 'Stale source', late: 'Late', broken: 'Broken promise', wrong: 'Wrong answer', unknown: 'Unknown' };
 export const sampler = makeScene({
   title: 'Checking a served card', duration: SD * 1000, defaultVariant: 'late',
   actions: Object.entries(samplerNames).map(([value, label]) => ({ value, label })),

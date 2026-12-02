@@ -132,61 +132,6 @@ export const lease = laneScene({
   caption: 'Four servers miss the mug’s card. With the fill token, the first reserves the key; the others see its token, look again every few milliseconds, and hit once the card is saved.',
 });
 
-// ---- When a fill token runs out ---------------------------------------------------------
-export const leaseexpiry = laneScene({
-  title: 'When a fill token runs out',
-  lanes: [['redis', 'card:north:mug'], ['A', 'Server A'], ['B', 'Server B'], ['C', 'Server C']],
-  span: 300, axis: [0, 100, 200, 300],
-  defaultVariant: 'stall',
-  actions: [{ value: 'stall', label: 'Holder stalls' }, { value: 'crash', label: 'Holder dies' }, { value: 'fails', label: 'Holder’s read fails' }],
-  variants: {
-    stall: {
-      items: [
-        { bar: 'redis', from: 0, to: 200, colour: TOKEN, label: 'filling:A' },
-        { vline: 200, label: 'token lapses', anchor: 'end' },
-        { bar: 'redis', from: 210, to: 230, colour: TOKEN, label: 'filling:B', phone: 'B' },
-        { bar: 'redis', from: 230, to: 300, colour: CARD },
-        { dot: 'A', at: 0, colour: ASK }, { bar: 'A', from: 1, to: 40, colour: DB }, { bar: 'A', from: 40, to: 250, colour: '--muted', h: 4 },
-        { mark: 'A', at: 20, label: 'reads', anchor: 'start' }, { mark: 'A', at: 120, label: 'stalls' },
-        { event: 'A', at: 278, label: 'save refused', colour: BAD },
-        { dot: 'B', at: 205, colour: ASK }, { bar: 'B', from: 210, to: 230, colour: DB }, { mark: 'B', at: 212, label: 'new token: reads', phone: 'reads', anchor: 'start' },
-        { dot: 'C', at: 262, colour: ASK }, { event: 'C', at: 284, label: 'hit', colour: CARD },
-      ],
-      outcome: ['Two reads, one saved card: wasted work, never a wrong one', 'Two reads, one saved card'],
-    },
-    crash: {
-      items: [
-        { bar: 'redis', from: 0, to: 200, colour: TOKEN, label: 'filling:A' },
-        { vline: 200, label: 'token lapses', anchor: 'end' },
-        { bar: 'redis', from: 210, to: 230, colour: TOKEN, label: 'filling:C', phone: 'C' },
-        { bar: 'redis', from: 230, to: 300, colour: CARD },
-        { dot: 'A', at: 0, colour: ASK }, { event: 'A', at: 30, label: 'dies', colour: BAD },
-        { dot: 'B', at: 20, colour: ASK }, { ticks: 'B', from: 25, to: 115, every: 10 }, { event: 'B', at: 120, label: 'fallback', colour: TOKEN }, { mark: 'B', at: 70, label: 'waits' },
-        { dot: 'C', at: 210, colour: ASK }, { bar: 'C', from: 211, to: 230, colour: DB }, { event: 'C', at: 258, label: 'saved', colour: CARD }, { mark: 'C', at: 195, label: 'takes over after the lapse', phone: 'takes over', anchor: 'end' },
-      ],
-      outcome: ['B falls back at its limit; C fills once the token lapses', 'B falls back; C takes over'],
-    },
-    fails: {
-      items: [
-        { bar: 'redis', from: 0, to: 52, colour: TOKEN, label: 'filling:A', phone: 'A' },
-        { bar: 'redis', from: 56, to: 78, colour: TOKEN, label: 'filling:B', phone: 'B' },
-        { bar: 'redis', from: 78, to: 300, colour: CARD, label: 'B’s card', labelAt: 150, phone: '' },
-        { dot: 'A', at: 0, colour: ASK }, { bar: 'A', from: 1, to: 50, colour: BAD, opacity: 0.8 }, { mark: 'A', at: 54, label: 'read fails at 50 ms: releases at once', phone: 'fails: releases', anchor: 'start' },
-        { dot: 'B', at: 20, colour: ASK }, { ticks: 'B', from: 25, to: 55, every: 10 }, { bar: 'B', from: 57, to: 77, colour: DB }, { mark: 'B', at: 80, label: 'finds the key empty, takes over, saves', phone: 'takes over', anchor: 'start' },
-        { dot: 'C', at: 210, colour: ASK }, { event: 'C', at: 232, label: 'hit', colour: CARD },
-      ],
-      outcome: ['A gives its token back at once; B fills without waiting it out', 'A releases; B fills at once'],
-    },
-  },
-  alts: {
-    stall: 'Server A reserves the key with a 200 ms fill token, reads, then stalls. The token lapses at 200 ms. Server B misses, reserves the key with its own token, reads and saves its card at 230 ms. When A finally tries to save at 250 ms, its token has gone and the save is refused. Server C then hits B’s card. Two reads, one saved card.',
-    crash: 'Server A reserves the key with a 200 ms fill token and dies. Server B misses, finds A’s token and looks again every few milliseconds, then reaches its own 100 ms limit and takes its fallback. The token lapses at 200 ms; server C misses, finds the key empty, reserves it, reads and saves the card.',
-    fails: 'Server A reserves the key, but its database read fails at its 50 ms limit. A deletes its own token at once. Server B, which has been waiting, finds the key empty on its next look, reserves it itself, reads and saves the card at about 78 ms. Server C later hits it.',
-  },
-  textAlternative: 'Holder stalls: the holder’s token lapses while it is still working, a second server reserves the key and fills the card, and the first holder’s late save is refused because its token has gone. Two database reads, one saved card, no wrong price. Holder dies: the waiting server keeps finding the dead holder’s token until its own 100 ms limit, then takes its fallback. Once the token lapses, the next server to miss takes over and fills the card. Holder’s read fails: the holder gives its token back at once, and a waiting server reserves the key on its next look and fills the card.',
-  caption: 'A fill token is a right to fill that runs out by itself. If the holder stalls past it, a second fill starts; if the holder dies, waiters fall back until it lapses; if its read fails, it gives the token back and a waiter takes over.',
-});
-
 // ---- A change during a shared fill --------------------------------------------------
 // The waiter reads the same token that guards the save. (Versioned cache fills runs the
 // separate-lock look-alike; this figure no longer repeats it.)

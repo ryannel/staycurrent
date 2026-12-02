@@ -69,7 +69,7 @@ const { hrefFor } = Astro.props;
 
 <p>That has a surprising consequence. Redis runs commands one at a time, on a single main thread. A command that takes 20 ms holds up every other command that arrives while it runs, for every client, on every key.</p>
 
-<p>In a test, Redis held 80,000 cards: north’s 10,000 products in each language, currency and audience, in two format versions. A probe read the mug’s card every millisecond and normally waited about 0.12 ms. Then another connection ran <code>KEYS card:*:north:mug*</code>, the sort of command someone types while investigating. It has to look at every key, so it ran for 21 ms, and a <code>GET</code> for the mug that arrived during it waited 21.3 ms.</p>
+<p>In a test, Redis held 80,000 cards: north’s 10,000 products in each language, currency and audience. A probe read the mug’s card every millisecond and normally waited about 0.12 ms. Then another connection ran <code>KEYS card:*:north:mug*</code>, the sort of command someone types while investigating. It has to look at every key, so it ran for 21 ms, and a <code>GET</code> for the mug that arrived during it waited 21.3 ms.</p>
 
 <p>The slow log recorded the <code>KEYS</code>, with its 21,172 microseconds and the address of the client that sent it. It recorded nothing about the <code>GET</code>, whose own execution took a few microseconds. Its wait happened in the queue, where the slow log does not look.</p>
 
@@ -119,14 +119,15 @@ const { hrefFor } = Astro.props;
 
 <h3 id="sampler">A sampler for north’s cards</h3>
 
-<p>North’s version is a small <strong>sampler</strong>. It copies one served card in a thousand, about two a second at peak, onto a queue, with what the reader asked for, when the card was built and served, and its revision, the product’s change counter, which goes up by one with every change. A minute later a checker reads that product from the primary database and decides what the reader really got. The minute matters. A card that disagrees with the database may only have been overtaken a moment after serving. The wait also lets the price updater’s deletes finish, with the <strong>outbox</strong> of pending deletes that a relay retries when one fails. A mismatch the checker reports is one the system was not about to fix anyway.</p>
+<p>North’s version is a small <strong>sampler</strong>. It copies one served card in a thousand, about two a second at peak, onto a queue, with what the reader asked for, when the card was read from the database (its <code>observed_at</code>) and when it was served. A minute later a checker reads that product from the primary database, with the time of its last change, and decides what the reader really got. The minute matters. A card that disagrees with the database may only have been overtaken a moment after serving. The wait also lets the price updater’s deletes finish, with the <strong>outbox</strong> of pending deletes that a relay retries when one fails. A mismatch the checker reports is one the system was not about to fix anyway.</p>
 
-<p>The checker first rules out a card for something other than what was asked for, which is a <strong>wrong answer</strong>. Then it compares revisions.</p>
+<p>The checker first rules out a card for something other than what was asked for, which is a <strong>wrong answer</strong>. Then it compares times, and, when the product has not changed since the card was read, its contents.</p>
 
 <ul>
-<li>If the card’s revision is still the latest, or the latest change came after serving and was the only one, the card was <strong>fresh</strong>.</li>
-<li>If the latest change came after serving but there were several, the checker cannot see when the earlier ones came, so it says <strong>unknown</strong>.</li>
-<li>If the latest change came before serving, the card was behind by at least the time between that change and serving. Over a second is <strong>late</strong>, which is inside the promise but shows how often the usual case is missed. Over 30 seconds is a <strong>broken promise</strong>.</li>
+<li>If the product has not changed since the card was read, the card should match the row, and does: <strong>fresh</strong>. If it does not, the fill read a source that was behind, a lagging replica for instance, and the checker reports a <strong>stale source</strong>, which times alone cannot see.</li>
+<li>If the last change came after serving, the checker cannot see whether an earlier one came between the read and serving, so it says <strong>unknown</strong>.</li>
+<li>If the last change came after the card was read and before serving, the card was behind by at least the time between that change and serving. Over a second is <strong>late</strong>, which is inside the promise but shows how often the usual case is missed.</li>
+<li>A card served more than 30 seconds after it was read is a <strong>broken promise</strong>. The read path refuses such a card, so it means the age check has failed.</li>
 </ul>
 
 <OpsFigure kind="sampler" number={6} />
@@ -201,7 +202,7 @@ const { hrefFor } = Astro.props;
 
 <h2 id="scaling">Scaling a cache, and the hot key sharding cannot spread</h2>
 
-<p>When does one Redis stop being enough? It runs out of one of three things: memory, the single thread that runs commands, or the network to it. North is nowhere near any of them. In a test, 80,000 cards, every variant of every product, took 82 MB, and one Redis served over 100,000 <code>GET</code>s a second of an 843-byte card, against north’s 2,450. Check that before reaching for anything bigger; the first answers are usually a larger machine and, if memory is the limit, a better eviction policy.</p>
+<p>When does one Redis stop being enough? It runs out of one of three things: memory, the single thread that runs commands, or the network to it. North is nowhere near any of them. In a test, 80,000 cards, every variant of every product, took 82 MB, the size of everything north could cache, not of the working set it holds at once, and one Redis served over 100,000 <code>GET</code>s a second of an 843-byte card, against north’s 2,450. Check that before reaching for anything bigger; the first answers are usually a larger machine and, if memory is the limit, a better eviction policy.</p>
 
 <p>Past that point the data is split across several primaries, which is called <strong>sharding</strong>. Redis Cluster gives every key one of 16,384 <strong>hash slots</strong>, computed from the key’s bytes, and each primary a share of them. A command that names several keys must name keys in one slot, and the mug’s card and the bowl’s fall in different ones: on a test cluster an <code>MGET</code> of both was refused, and redis-py’s cluster client refuses such a batch too unless asked to split it with <code>mget_nonatomic</code>. So moving to Cluster changes the batched read for the whole read path. A <strong>hash tag</strong>, a part of the key in braces, groups keys into one slot, but tag every card alike and the whole shop lands on one primary, which is the opposite of sharding.</p>
 

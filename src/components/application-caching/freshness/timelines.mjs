@@ -245,17 +245,17 @@ export const revision = laneScene({
   caption: 'The mug’s revision is part of its key. Every request reads the current revision first (dashed), then asks for that revision’s card.',
 });
 
-// Read-your-writes: a minimum revision, or waiting for a replica to reach a log position.
+// Read-your-writes: the commit time, or waiting for a replica to reach a log position.
 // The cache sits above the member of staff, the databases below, so no request line
 // crosses another reader's chips.
 const rywBase = [
-  { bar: 'primary', from: 0, to: 0.2, colour: DB, thin: true, label: 'r7 £20' },
-  { bar: 'primary', from: 0.2, to: 1, colour: DB, label: 'r8 £22' },
-  { bar: 'replica', from: 0, to: 0.52, colour: DB, thin: true, label: 'r7 £20', small: { label: undefined } },
-  { bar: 'replica', from: 0.52, to: 1, colour: DB, label: 'r8 £22' },
+  { bar: 'primary', from: 0, to: 0.2, colour: DB, thin: true, label: '£20' },
+  { bar: 'primary', from: 0.2, to: 1, colour: DB, label: '£22' },
+  { bar: 'replica', from: 0, to: 0.52, colour: DB, thin: true, label: '£20', small: { label: undefined } },
+  { bar: 'replica', from: 0.52, to: 1, colour: DB, label: '£22' },
   { link: ['primary', 'replica'], at: 0.22, to: 0.52, colour: '--muted', dash: '2 4' },
   { event: 'staff', at: 0.14, label: 'save £22', colour: UPDATE, small: { at: 0.1 } }, { link: ['staff', 'primary'], at: 0.14, to: 0.2, colour: UPDATE, small: { at: 0.1 } },
-  { bar: 'cache', from: 0, to: 0.2, colour: GOOD, label: 'r7 £20' },
+  { bar: 'cache', from: 0, to: 0.2, colour: GOOD, label: '£20' },
   { bar: 'cache', from: 0.2, to: 0.72, colour: STALE, opacity: 0.85 },
   { link: ['others', 'cache'], at: 0.46, colour: READ }, { event: 'others', at: 0.46, label: 'sees £20', colour: STALE },
   { event: 'cache', at: 0.72, label: 'relay deletes', colour: UPDATE },
@@ -266,7 +266,7 @@ export const ryw = laneScene({
   title: 'Reading your own change',
   lanes: [['others', 'Other readers'], ['cache', 'Cache'], ['staff', 'Member of staff'], ['replica', 'Replica'], ['primary', 'Primary']],
   defaultVariant: 'none',
-  actions: [{ value: 'none', label: 'No token' }, { value: 'token', label: 'Minimum revision' }, { value: 'wait', label: 'Wait for the replica' }],
+  actions: [{ value: 'none', label: 'No fix' }, { value: 'token', label: 'Commit time' }, { value: 'wait', label: 'Wait for the replica' }],
   variants: {
     none: {
       items: [...rywBase,
@@ -277,9 +277,9 @@ export const ryw = laneScene({
     },
     token: {
       items: [...rywBase,
-        { mark: 'staff', at: 0.21, label: 'gets r8', anchor: 'start', below: true },
-        { link: ['staff', 'cache'], at: 0.33, colour: READ }, { event: 'staff', at: 0.36, label: 'needs r8', colour: READ, small: { at: 0.38 } },
-        { event: 'cache', at: 0.33, label: 'r7: refused', colour: STALE, dash: '3 4' },
+        { mark: 'staff', at: 0.21, label: 'commit time', anchor: 'start', below: true },
+        { link: ['staff', 'cache'], at: 0.33, colour: READ }, { event: 'staff', at: 0.36, label: 'needs newer', colour: READ, small: { at: 0.38 } },
+        { event: 'cache', at: 0.33, label: 'too old: refused', colour: STALE, dash: '3 4' },
         { link: ['staff', 'primary'], at: 0.46, colour: READ, small: { at: 0.53 } }, { event: 'staff', at: 0.56, label: 'sees £22', colour: GOOD, small: { at: 0.72 } },
         { mark: 'staff', at: 0.5, dx: 4, label: 'read from the primary, not saved', anchor: 'start', below: true, small: { at: 0.56, label: 'not saved' } },
       ],
@@ -298,12 +298,12 @@ export const ryw = laneScene({
     },
   },
   alts: {
-    none: 'A member of staff saves £22, which commits as revision 8 on the primary. The delete is left to the relay, so the cache still holds revision 7 at £20. When they reload, they are shown £20. Other readers also see £20 until the relay deletes the card, then £22.',
-    token: 'A member of staff saves £22 and gets back revision 8. Their next request needs at least revision 8, so the cached revision 7 card is refused, and their card is read from the primary at £22 and served to them without being saved. Other readers still see £20, within their budget, until the relay deletes the card.',
+    none: 'A member of staff saves £22, which commits on the primary. The delete is left to the relay, so the cache still holds the £20 card. When they reload, they are shown £20. Other readers also see £20 until the relay deletes the card, then £22.',
+    token: 'A member of staff saves £22 and their session keeps the time of the commit. Their next request needs a card read after that time, so the cached £20 card, read earlier, is refused, and their card is read from the primary at £22 and served to them without being saved. Other readers still see £20, within their budget, until the relay deletes the card.',
     wait: 'A member of staff saves £22 and gets back the change’s position in the database’s log. Their next request skips the cache and goes to a replica, which has not reached that position yet, so it waits. Once the replica has applied the change, the request reads £22 there. Other readers still see the cached £20 until the relay deletes the card.',
   },
-  textAlternative: 'No token: the save commits £22 as revision 8, but the delete waits for the relay, so the person who saved it reloads and sees the cached £20 at revision 7. Minimum revision: the save returns revision 8, and their next request carries it. The cached card at revision 7 is refused, and their card is read from the primary at £22; it is served to them, not saved. Wait for the replica: the save returns its log position, and their next request waits until the replica has applied that far, then reads £22 there. In all three, other readers see £20 until the relay deletes the card, which is within their budget.',
-  caption: 'A member of staff saves £22 while the cache still holds revision 7. The delete is left to the outbox relay, so the cached card lags for a moment, and the replica is a moment behind the primary.',
+  textAlternative: 'No fix: the save commits £22, but the delete waits for the relay, so the person who saved it reloads and sees the cached £20. Commit time: their session keeps the time of the commit, and their next request accepts only a card read after it. The cached £20 card, read earlier, is refused, and their card is read from the primary at £22; it is served to them, not saved. Wait for the replica: the save returns its log position, and their next request waits until the replica has applied that far, then reads £22 there. In all three, other readers see £20 until the relay deletes the card, which is within their budget.',
+  caption: 'A member of staff saves £22 while the cache still holds the £20 card. The delete is left to the outbox relay, so the cached card lags for a moment, and the replica is a moment behind the primary.',
   height: { large: 80, small: 108 },
 });
 
@@ -358,51 +358,6 @@ export const regions = laneScene({
   textAlternative: 'No marker: a member of staff in the second region changes the price to £22; the write commits on the primary in the home region, and the local card is deleted. They reload, miss, and the refill reads the local replica, which is still behind, so they see £20 until replication arrives and the card is deleted again. Remote marker: a marker is set in the local cache before the write. The reload misses, finds the marker, and reads from the home region instead, so they see £22. The marker is removed with the card when replication arrives.',
   caption: 'A member of staff in the second region changes the price, which is written in the home region, and reloads before replication has crossed the ocean.',
   height: { large: 92, small: 112, bottom: 22, bottomSmall: 34 },
-});
-
-// A Redis failover that loses an acknowledged delete, and replaying recent deletes.
-const failBase = [
-  { bar: 'db', from: 0, to: 0.12, colour: DB, thin: true, label: '£20' },
-  { bar: 'db', from: 0.12, to: 1, colour: DB, label: 'commit £22' },
-  { bar: 'primary', from: 0, to: 0.12, colour: GOOD, label: '£20' },
-  { bar: 'primary', from: 0.12, to: 0.17, colour: STALE, opacity: 0.85 },
-  { event: 'primary', at: 0.2, label: 'DEL: OK', colour: UPDATE, small: { at: 0.18 } },
-  { event: 'primary', at: 0.38, label: 'fails', colour: STALE, small: { at: 0.42 } },
-  { bar: 'replica', from: 0, to: 0.12, colour: GOOD, label: '£20' },
-  { link: ['primary', 'replica'], at: 0.24, to: 0.3, colour: '--muted', dash: '2 4' },
-  { mark: 'replica', at: 0.31, label: 'DEL lost', anchor: 'start' },
-  { event: 'replica', at: 0.44, label: 'promoted', colour: SECOND },
-];
-export const failover = laneScene({
-  title: 'A delete lost in a Redis failover',
-  lanes: [['db', 'Database'], ['primary', 'Redis primary'], ['replica', 'Redis replica'], ['reads', 'Readers']],
-  defaultVariant: 'lost',
-  actions: [{ value: 'lost', label: 'Failover' }, { value: 'replay', label: 'Replay recent deletes' }],
-  variants: {
-    lost: {
-      items: [...failBase,
-        { bar: 'replica', from: 0.12, to: 1, colour: STALE, opacity: 0.85 },
-        { link: ['reads', 'replica'], at: 0.6, colour: READ }, { event: 'reads', at: 0.6, label: 'hit £20', colour: STALE },
-        { link: ['reads', 'replica'], at: 0.86, colour: READ }, { event: 'reads', at: 0.86, label: 'hit £20', colour: STALE },
-      ],
-      outcome: ['The promoted replica serves £20 until the cards expire', 'Serves £20 until they expire'],
-    },
-    replay: {
-      items: [...failBase,
-        { bar: 'replica', from: 0.12, to: 0.62, colour: STALE, opacity: 0.85, small: { to: 0.72 } },
-        { event: 'replica', at: 0.64, label: 'replay DEL', colour: UPDATE, small: { at: 0.74 } },
-        { link: ['reads', 'replica'], at: 0.8, colour: READ }, { event: 'reads', at: 0.8, label: 'miss → £22', colour: GOOD },
-        { bar: 'replica', from: 0.86, to: 1, colour: GOOD, label: '£22' },
-      ],
-      outcome: ['Replaying the last few minutes of deletes clears the old cards', 'Replayed deletes clear them'],
-    },
-  },
-  alts: {
-    lost: 'The price commits at £22 and the mug’s cards are deleted on the Redis primary, which acknowledges the delete. The primary fails before the delete reaches its replica. The replica is promoted still holding the £20 cards, and readers hit £20 until the cards expire.',
-    replay: 'The same failover loses the delete, but after the replica is promoted the relay replays the deletes of the last few minutes. The old cards go, and the next reader misses and builds the card at £22 from the database.',
-  },
-  textAlternative: 'Failover: the price commits at £22 and the Redis primary acknowledges the delete of the mug’s cards, but fails before passing the delete to its replica. The replica is promoted with the £20 cards still in it, and serves them until they expire. Replay recent deletes: after the promotion, the deletes of the last few minutes are sent again. The £20 cards go, and the next reader builds £22 from the database.',
-  caption: 'Redis answers the delete, then fails before its replica has it. The replica takes over.',
 });
 
 // Group invalidation: what it costs depends on how often each list is read. Thirty
