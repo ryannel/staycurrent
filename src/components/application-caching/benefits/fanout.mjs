@@ -7,8 +7,8 @@ const D = 9;
 // Which cards miss: fixed patterns at about each page's expected count of misses.
 const variants = {
   one: { label: 'One card', cards: 1, misses: [], note: '91% of product pages: one hit, 0.4 ms', ratio: '91%' },
-  popular: { label: '24 popular cards', cards: 24, misses: [7, 18], note: 'All 24 hit on only about one page in nine', ratio: '91%' },
-  byname: { label: '24 cards by name', cards: 24, misses: [1, 3, 6, 10, 13, 14, 17, 20, 22], note: 'Almost every page waits for builds', ratio: '64%' },
+  popular: { label: '24 popular cards', cards: 24, misses: [7, 18], note: 'All 24 hit on only about one page in ten', ratio: '91%' },
+  byname: { label: '24 cards by name', cards: 24, misses: [1, 3, 6, 10, 13, 14, 17, 20, 22], note: 'Almost every page waits for builds', ratio: '63%' },
 };
 const MISS = LOOKUP + BUILD + LOOKUP;
 
@@ -55,8 +55,8 @@ function draw(t, variant, small) {
 
 const alts = {
   one: 'A product page needs one card. Ninety-one times in a hundred it hits and the page has its card at 0.4 ms.',
-  popular: 'A page of 24 cards drawn as traffic draws them. All lookups go out together; 22 hit at 0.4 ms and 2 miss, so the page waits for their builds and is ready at 20.8 ms. All 24 hit together on only about one page in nine.',
-  byname: 'A page of 24 cards sorted by name, so quiet products appear as often as popular ones, each hitting 64% of the time. Nine miss, and the page is ready at 20.8 ms. Almost every such page waits for builds.',
+  popular: 'A page of 24 cards drawn as traffic draws them. All lookups go out together; 22 hit at 0.4 ms and 2 miss, so the page waits for their builds and is ready at 20.8 ms. All 24 hit together on only about one page in ten.',
+  byname: 'A page of 24 cards sorted by name, so quiet products appear as often as popular ones, each hitting 63% of the time. Nine miss, and the page is ready at 20.8 ms. Almost every such page waits for builds.',
 };
 
 export const fanout = makeScene({

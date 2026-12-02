@@ -1,10 +1,10 @@
 // Figure 6. A hundred card requests, drawn at evenly spaced points of north's
 // illustrative time distributions, stacked into a dot plot on a logarithmic time axis.
 import { disc, ease, makeScene, path, phase, svg, text } from '../bounce/ink.mjs';
-import { hundred, percentile, hitRatio, LOOKUP, BUILD } from './model.mjs';
+import { hundred, percentile, CARD_HIT, LOOKUP, BUILD } from './model.mjs';
 
 const D = 9;
-const H = hitRatio(30);
+const H = CARD_HIT;
 const variants = { none: 0, cached: H };
 // A fixed shuffle, so dots arrive in a mixed order rather than sorted.
 const order = Array.from({ length: 100 }, (_, i) => (i * 37) % 100);
@@ -71,7 +71,7 @@ function draw(t, variant, small) {
 
 const alts = {
   none: 'With no cache, a hundred requests spread from about 5 to 64 ms: p50 17.6 ms, p95 40 ms, p99 56 ms, mean 20 ms.',
-  cached: 'With the card cache at 91% hits, 91 requests cluster around 0.4 ms and 9 spread from about 7 to 40 ms: p50 0.4 ms, p95 17 ms, p99 33 ms. The mean, 2.2 ms, falls in the gap between the two clumps.',
+  cached: 'With the card cache at 91% hits, 91 requests cluster around 0.4 ms and 9 spread from about 10 to 40 ms: p50 0.4 ms, p95 18 ms, p99 34 ms. The mean, 2.3 ms, falls in the gap between the two clumps.',
 };
 
 export const percentiles = makeScene({

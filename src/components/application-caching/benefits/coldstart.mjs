@@ -2,6 +2,7 @@
 // seeded replays in replays.mjs. Small multiples share one scale.
 import { ease, makeScene, path, phase, svg, text } from '../bounce/ink.mjs';
 import { replays, WINDOW, AT } from './replays.mjs';
+import { DB_CAPACITY } from './model.mjs';
 
 const D = 10;
 const events = {
@@ -10,7 +11,7 @@ const events = {
   deploy: { label: 'Deploy all 20 servers', mark: 'deploy begins' },
 };
 const panels = [['local', 'Local only'], ['shared', 'Shared only'], ['layered', 'Local in front of shared']];
-const YMAX = 1100;
+const YMAX = 1300;
 const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
 
 function draw(t, variant, small) {
@@ -31,6 +32,9 @@ function draw(t, variant, small) {
       s += path(`M${X0} ${y(v)}H${X1}`, { colour: '--line', width: 1, opacity: v ? 0.4 : 0.8 });
       s += text(X0 - 8, y(v) + 5, v.toLocaleString('en-GB'), { size: 13, colour: '--muted', anchor: 'end' });
     }
+    // What the database can do, from the shared example.
+    s += path(`M${X0} ${y(DB_CAPACITY)}H${X1}`, { colour: '--db', width: 1.2, dash: '6 4', opacity: 0.9 });
+    if (i === panels.length - 1) s += text(X1 - 6, y(DB_CAPACITY) + 17, 'database limit', { size: 13, colour: '--db', anchor: 'end' });
     // The event.
     s += path(`M${x(AT)} ${y0 - 2}V${y1}`, { colour: '--miss', width: 1.2, dash: '3 4' });
     // The line, drawn up to the sweep.
@@ -45,7 +49,7 @@ function draw(t, variant, small) {
     if (sweep >= WINDOW) {
       const before = mean(data.slice(0, AT)), after = Math.max(...data.slice(AT, AT + 3));
       const changed = after > before * 1.3;
-      const line = changed ? `${Math.round(after).toLocaleString('en-GB')} in its first second` : `about ${Math.round(mean(data) / 10) * 10} a second throughout`;
+      const line = changed ? `${Math.round(after).toLocaleString('en-GB')} in its first second` : `about ${(Math.round(mean(data) / 10) * 10).toLocaleString('en-GB')} a second throughout`;
       s += text(small ? 416 : X1, y0 - 10, line, { size: small ? 14 : 15, weight: 600, anchor: 'end' });
     }
   });
@@ -61,9 +65,9 @@ function draw(t, variant, small) {
 }
 
 const alts = {
-  shared: 'When the shared cache restarts, local-only caches are unaffected at about 830 builds a second. With a shared cache, builds jump from about 210 a second to about 1,000 in the first second, fall away over half a minute, and rise again 30 seconds later when the first refills expire together. A local layer in front behaves the same, because its 5-second copies empty quickly.',
+  shared: 'When the shared cache restarts, local-only caches are unaffected at about 1,030 builds a second, close to the database’s limit of about 1,200. With a shared cache, builds jump from about 230 a second to about 1,000 in the first second, fall away over half a minute, and rise again 30 seconds later when the first refills expire together. A local layer in front behaves the same, because its 5-second copies empty quickly.',
   server: 'When one server restarts, the shared-only cache is unaffected. Local-only caches rise slightly, by a few dozen builds a second, while that server refills. With a local layer in front of a shared cache, the database does not notice, because the server’s misses hit the shared cache.',
-  deploy: 'During a deploy that restarts all 20 servers, two seconds apart, local-only caches carry extra load throughout, on top of their usual 830 builds a second. The shared cache, and a local layer in front of it, keep the database at about 210 builds a second.',
+  deploy: 'During a deploy that restarts all 20 servers, two seconds apart, local-only caches carry extra load throughout, on top of their usual 1,030 builds a second, and pass the database’s limit of about 1,200 at times. The shared cache, and a local layer in front of it, keep the database at about 230 builds a second.',
 };
 
 export const coldstart = makeScene({

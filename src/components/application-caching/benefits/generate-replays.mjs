@@ -1,8 +1,8 @@
-// Writes replays.mjs: database builds a second, from a seeded simulated log, before and
-// after a cold start in each placement. Run with node when model.mjs changes:
+// Writes replays.mjs: database builds a second, from a seeded simulated log with north's
+// changes in it, before and after a cold start in each placement. Run with node when model.mjs changes:
 //   node src/components/application-caching/benefits/generate-replays.mjs
 import { writeFileSync } from 'node:fs';
-import { replay } from './model.mjs';
+import { replay, CHANGES } from './model.mjs';
 
 const WINDOW = 45, AT = 5;
 const placements = { local: { l1: 30, l2: 0 }, shared: { l1: 0, l2: 30 }, layered: { l1: 5, l2: 30 } };
@@ -15,7 +15,7 @@ const out = {};
 for (const [event, make] of Object.entries(events)) {
   out[event] = {};
   for (const [name, p] of Object.entries(placements)) {
-    out[event][name] = replay({ seconds: WINDOW, warm: 120, bin: 1, seed: 11, ...p, events: make(p) }).builds;
+    out[event][name] = replay({ seconds: WINDOW, warm: 120, bin: 1, seed: 11, changes: CHANGES, ...p, events: make(p) }).builds;
   }
 }
 const file = new URL('./replays.mjs', import.meta.url);

@@ -76,14 +76,14 @@ function draw(t, variant, small) {
   // Outcome.
   const p = ease(phase(now, 6.6, 7.4));
   const oy = ay + (small ? 92 : 90);
-  if (p > 0) s += text(small ? 24 : 30, oy, `Shop-wide, weighted by traffic: ${pct(hitRatio(life))} hits`, { size: small ? 19 : 21, weight: 600, anchor: 'start', opacity: p });
+  if (p > 0) s += text(small ? 24 : 30, oy, `Shop-wide, from expiry alone: ${pct(hitRatio(life))} hits`, { size: small ? 19 : 21, weight: 600, anchor: 'start', opacity: p });
   return svg(s, small, W, oy + 18);
 }
 
 const alts = {
-  5: 'With a 5-second life, the mug still hits almost always, the bowl hits a third of the time, and the quietest product about one time in nine. Shop-wide, weighted by traffic, 78% of requests hit.',
-  30: 'Requests a second fall steeply with rank, from the mug’s 250 to one request every 40 seconds for the quietest product. With a 30-second life, the mug hits almost always, the bowl 75% of the time and the quietest product 43%. Shop-wide, weighted by traffic, 91% of requests hit.',
-  300: 'With a 5-minute life, the bowl hits 97% of the time and even the quietest product 88%. Shop-wide, 99% of requests hit.',
+  5: 'With a 5-second life, the mug still hits almost always, the bowl hits a third of the time, and the quietest product about one time in nine. Shop-wide, weighted by traffic and counting expiry alone, 78% of requests hit.',
+  30: 'Requests a second fall steeply with rank, from the mug’s 250 to one request every 40 seconds for the quietest product. With a 30-second life, the mug hits almost always, the bowl 75% of the time and the quietest product 43%. Shop-wide, weighted by traffic and counting expiry alone, 91% of requests hit.',
+  300: 'With a 5-minute life, the bowl hits 97% of the time and even the quietest product 88%. Shop-wide, counting expiry alone, 99% of requests hit.',
 };
 
 export const popularity = makeScene({

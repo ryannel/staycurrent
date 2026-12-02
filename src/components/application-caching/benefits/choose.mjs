@@ -1,7 +1,7 @@
 // Figure 2. What each choice of cached piece leaves of the mug's request, on a hit and on
 // a miss, against the uncached 20 ms. Bars are drawn to scale from the trace.
 import { bar, ease, makeScene, path, phase, svg, text } from '../bounce/ink.mjs';
-import { trace, LOOKUP, hitRatio } from './model.mjs';
+import { trace, LOOKUP, CARD_HIT } from './model.mjs';
 import { sourceColour, colourKey } from './trace.mjs';
 
 const D = 8;
@@ -12,7 +12,7 @@ const save = { ms: LOOKUP, colour: '--cache', label: 'save' };
 const build = ['row', 'stock', 'rating', 'delivery', 'assemble'].map(id => part(id));
 const without = drop => build.filter((_, i) => i !== drop);
 const sum = parts => parts.reduce((a, p) => a + p.ms, 0);
-const H = hitRatio(30);
+const H = CARD_HIT;
 const fmt = v => (Math.round(v * 10) / 10).toFixed(1);
 
 const variants = {
@@ -80,8 +80,8 @@ function draw(t, variant, small) {
 const alts = {
   row: 'Caching the product row: a hit still runs the rest of the build, 20.2 ms; a miss takes 20.8 ms. Both are slower than the uncached 20 ms.',
   promise: 'Caching the delivery promise, which every product shares: nearly every request takes 9.9 ms, because the 10.5 ms call becomes a 0.4 ms lookup. Only the first build after the cut-off calls the service, 20.8 ms.',
-  card: 'Caching the assembled card: a hit takes 0.4 ms and a miss 20.8 ms. At 91% hits, the mean is 2.2 ms.',
-  both: 'Caching the card and the delivery promise: a hit takes 0.4 ms and a miss 10.7 ms, because the miss finds the promise cached. At 91% hits, the mean is 1.3 ms.',
+  card: 'Caching the assembled card: a hit takes 0.4 ms and a miss 20.8 ms. At 91% hits, the mean is 2.3 ms.',
+  both: 'Caching the card and the delivery promise: a hit takes 0.4 ms and a miss 10.7 ms, because the miss finds the promise cached. At 91% hits, the mean is 1.4 ms.',
 };
 
 export const choose = makeScene({

@@ -1,5 +1,5 @@
-// North's numbers for "Deciding what and where to cache", in one place, so the figures,
-// the article and the evidence script agree. Everything here is the shop's invented
+// North's traffic model, from "Deciding what and where to cache" and shared by the
+// collection, in one place, so the figures, the articles and the evidence scripts agree. Everything here is the shop's invented
 // workload and arithmetic on it; nothing is a measurement of a running service.
 //
 // The catalogue: 10,000 products whose popularity falls off as 1/rank (a Zipf
@@ -21,19 +21,44 @@ export const totalRate = (() => { let s = 0; for (let i = 1; i <= PRODUCTS; i++)
 // five misses at each of the mug's expiries belong to Handling cache misses.
 export const keyHitRatio = (lambda, life) => (lambda * life) / (1 + lambda * life);
 
+// What deletes a card. North's card shows the price, the stock level and the rating, so a
+// copy is deleted whenever any of them changes (commit, then delete). About one card request
+// in a hundred ends in a sale of that product, which changes its stock; about one sale in
+// twenty brings a review; and prices change about twice a second across the shop at busy
+// times (as in Freshness and invalidation), spread evenly over the catalogue. Sales and
+// reviews follow popularity, so the busiest cards change most often.
+// Pass `changes` to the functions below to count these deletes: CHANGES is north's card;
+// { stock: false } is the same card with the stock level kept out of it. Without `changes`,
+// copies end only by expiry, as before, so callers that leave it out are unaffected.
+export const SALE_SHARE = 0.01;
+export const REVIEW_SHARE = SALE_SHARE / 20;
+export const PRICE_CHANGES = 2; // a second, across the shop
+export const CHANGES = { stock: true };
+export const changeRate = (rank, { stock = true } = {}) =>
+  rate(rank) * ((stock ? SALE_SHARE : 0) + REVIEW_SHARE) + PRICE_CHANGES / PRODUCTS;
+export const totalChangeRate = (changes = CHANGES) => { let s = 0; for (let i = 1; i <= PRODUCTS; i++) s += changeRate(i, changes); return s; };
+// A copy ends at the earlier of its expiry and the next change. With changes arriving at
+// random at rate δ, a copy lives (1 − e^(−δT)) / δ on average, and the key's hit ratio is
+// λL / (1 + λL) with that average life L in place of T.
+export const copyLife = (delta, life) => (delta > 0 ? (1 - Math.exp(-delta * life)) / delta : life);
+export const keyLife = (rank, life, changes) => (changes ? copyLife(changeRate(rank, changes), life) : life);
+
 // The share of all requests that hit, when each of `servers` keeps its own copy (servers = 1
-// is one shared cache). Requests are spread evenly, so each server sees λ / servers.
-export function hitRatio(life, servers = 1) {
+// is one shared cache). Requests are spread evenly, so each server sees λ / servers. With
+// `changes`, every server's copy is deleted on each change.
+export function hitRatio(life, servers = 1, changes = null) {
   let hits = 0;
-  for (let i = 1; i <= PRODUCTS; i++) hits += rate(i) * keyHitRatio(rate(i) / servers, life);
+  for (let i = 1; i <= PRODUCTS; i++) hits += rate(i) * keyHitRatio(rate(i) / servers, keyLife(i, life, changes));
   return hits / totalRate;
 }
-// Copies alive at a moment: each key's copy is alive for the fraction λT / (1 + λT) of the time.
-export function liveCopies(life, servers = 1) {
+// Copies alive at a moment: each key's copy is alive for the fraction λL / (1 + λL) of the time.
+export function liveCopies(life, servers = 1, changes = null) {
   let n = 0;
-  for (let i = 1; i <= PRODUCTS; i++) n += servers * keyHitRatio(rate(i) / servers, life);
+  for (let i = 1; i <= PRODUCTS; i++) n += servers * keyHitRatio(rate(i) / servers, keyLife(i, life, changes));
   return n;
 }
+// North's card cache as decided: one shared cache, 30-second copies, deleted on each change.
+export const CARD_HIT = hitRatio(30, 1, CHANGES);
 // The share of requests that go to the top `k` products.
 export function headShare(k) {
   let s = 0;
@@ -42,9 +67,9 @@ export function headShare(k) {
 }
 // The average hit ratio of products picked without regard to popularity, as a page of
 // new arrivals or a crawler would pick them.
-export function unweightedHitRatio(life) {
+export function unweightedHitRatio(life, changes = null) {
   let s = 0;
-  for (let i = 1; i <= PRODUCTS; i++) s += keyHitRatio(rate(i), life);
+  for (let i = 1; i <= PRODUCTS; i++) s += keyHitRatio(rate(i), keyLife(i, life, changes));
   return s / PRODUCTS;
 }
 
@@ -63,16 +88,26 @@ export function pickProduct(u) {
 // Replays a simulated request log through a local layer on each server (life l1, 0 for
 // none) in front of a shared cache (life l2, 0 for none). Counts where each request was
 // answered. Optional events empty a layer at a given second, and `bin` collects database
-// builds per bin of seconds for the cold-start figure.
-export function replay({ seconds = 300, warm = 60, l1 = 0, l2 = 30, servers = SERVERS, seed = 7, scale = 1, events = [], bin = 0 } = {}) {
+// builds per bin of seconds for the cold-start figure. With `changes`, the log also holds
+// north's changes (sales, reviews and price changes, at `scale` times their peak rate, drawn
+// from a second seeded generator so the requests are the same as without them). Each
+// change deletes the shared copy; local copies are deleted too when there is no shared
+// layer (each server must hear of the change), and otherwise are left to expire, as a
+// local layer that is not told of deletes would be.
+const pickUniform = u => Math.min(PRODUCTS, 1 + Math.floor(u * PRODUCTS));
+export function replay({ seconds = 300, warm = 60, l1 = 0, l2 = 30, servers = SERVERS, seed = 7, scale = 1, events = [], bin = 0, changes = null } = {}) {
   const random = rng(seed);
   const local = Array.from({ length: servers }, () => new Map());
   const shared = new Map();
-  const counts = { requests: 0, l1: 0, l2: 0, db: 0 };
+  const counts = { requests: 0, l1: 0, l2: 0, db: 0, changes: 0 };
   const builds = bin ? new Array(Math.ceil((seconds) / bin)).fill(0) : null;
   const lambda = totalRate * scale;
   let t = 0, e = 0;
   const sorted = [...events].sort((a, b) => a.at - b.at);
+  const followers = changes ? totalRate * scale * ((changes.stock === false ? 0 : SALE_SHARE) + REVIEW_SHARE) : 0;
+  const changeTotal = followers + (changes ? PRICE_CHANGES * scale : 0);
+  const changeRandom = changes ? rng(seed + 1000) : null;
+  let nextChange = changes ? -Math.log(1 - changeRandom()) / changeTotal : Infinity;
   while (true) {
     t += -Math.log(1 - random()) / lambda;
     if (t >= seconds + warm) break;
@@ -80,6 +115,14 @@ export function replay({ seconds = 300, warm = 60, l1 = 0, l2 = 30, servers = SE
       const ev = sorted[e++];
       if (ev.layer === 'shared') shared.clear();
       else if (ev.layer === 'local') local[ev.server].clear();
+    }
+    while (nextChange <= t) {
+      const u = changeRandom();
+      const p = changeRandom() * changeTotal < followers ? pickProduct(u) : pickUniform(u);
+      shared.delete(p);
+      if (!l2) for (const m of local) m.delete(p);
+      if (nextChange >= warm) counts.changes++;
+      nextChange += -Math.log(1 - changeRandom()) / changeTotal;
     }
     const p = pickProduct(random()), s = Math.floor(random() * servers);
     const counted = t >= warm;
@@ -113,19 +156,31 @@ export const trace = [
 ];
 export const traceTotal = trace.reduce((a, s) => a + s.ms, 0);
 
-// Candidate answers north could cache, for weighing hits by the work they save.
-// rate: requests a second; cost: ms to produce; hit: share of lookups that hit.
+// Candidate answers north could cache, for weighing hits by what they spare.
+// rate: requests a second; cost: ms the answer takes to produce, as the requester waits for
+// it; hit: share of lookups that hit. Only Deciding what and where to cache uses these.
 export const candidates = [
   { id: 'menu', label: 'Category menu', rate: 3000, cost: 0.5, hit: 0.9999 },
   { id: 'search', label: 'Search results', rate: 150, cost: 80, hit: 0.25 },
-  { id: 'cards', label: 'Product cards', rate: Math.round(totalRate), cost: BUILD, hit: hitRatio(30) },
+  { id: 'cards', label: 'Product cards', rate: Math.round(totalRate), cost: BUILD, hit: CARD_HIT },
 ];
-// What caching an answer saves each second: hits avoid its cost less a lookup; misses add a
-// lookup and a save to work that happens anyway.
+// What caching an answer does each second. Hits avoid producing it; each spares the
+// requester (cost − lookup) ms of waiting. Misses add a lookup and a save to a wait that
+// happens anyway. Waiting is not work: what a hit spares each service is counted in that
+// service's own units by the article, from the trace.
 export function saving({ rate: r, cost, hit }) {
   const hits = r * hit, misses = r - hits;
-  return { hits, misses, saved: hits * (cost - LOOKUP), added: misses * 2 * LOOKUP, net: hits * (cost - LOOKUP) - misses * 2 * LOOKUP };
+  return { hits, misses, waitSpared: cost - LOOKUP, waitAdded: 2 * LOOKUP };
 }
+// The card's build, by where its time goes (from the trace): database queries, waiting on
+// the delivery service, and the server's own work assembling the card.
+export const buildParts = {
+  database: trace.filter(s => s.source === 'database').reduce((a, s) => a + s.ms, 0),
+  service: trace.filter(s => s.source === 'service').reduce((a, s) => a + s.ms, 0),
+  server: trace.filter(s => s.source === 'server').reduce((a, s) => a + s.ms, 0),
+};
+// The database's capacity for card builds, from the collection's shared example.
+export const DB_CAPACITY = 1200;
 
 // Request times. Builds vary: 20 ms on average, but the slowest one in a hundred waits
 // about 56 ms, mostly on the delivery service (a log-normal with σ = 0.5). Lookups vary
