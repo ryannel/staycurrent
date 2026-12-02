@@ -51,7 +51,7 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 ---
 <p>A member of north’s staff changes the blue mug’s price from £20 to £22 and presses save. The database now says £22. For the next few moments, what does the shop say?</p>
 
-<p>If north caches its product cards, the honest answer is: it depends where you look. The usual arrangement is to <strong>commit, then delete</strong>. The change is committed to the database, the cached copy of the card is deleted, and the next reader rebuilds it from the source. Every copy also dies after 30 seconds on its own, as a backstop for anything the delete misses. That works nearly all the time. This article is about the rest: the handful of places where £20 can survive a price change, and what to do about each.</p>
+<p>If north caches its product cards, keeping a ready-made copy of each in Redis, a fast in-memory store, so that the database is not asked every time, the honest answer is: it depends where you look. The usual arrangement is to <strong>commit, then delete</strong>. The change is committed to the database, the cached copy of the card is deleted, and the next reader finds nothing there, so the server rebuilds the card from the database and saves it again. That rebuild-and-save is a <strong>fill</strong>, and the word recurs throughout. Every copy also dies after 30 seconds on its own, its <strong>TTL</strong> or time to live, as a backstop for anything the delete misses. That works nearly all the time. This article is about the rest: the handful of places where £20 can survive a price change, and what to do about each.</p>
 
 <p>The first decision comes before any mechanism. How far behind its source is each answer allowed to be?</p>
 
@@ -74,7 +74,7 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 
 <p>The product page’s budget has two parts. “Usually within a second” is what the delete delivers when everything works. “Never more than 30 seconds” is what must hold when something goes wrong: a crash, a lost message, a slow fill. Most of this article is about the second part, because that is where caches surprise people.</p>
 
-<p>A budget is a product decision as much as an engineering one. Engineers can say what each budget costs, but someone who knows what an old answer does to a customer should agree it. Written down beside each cached answer, it also tells whoever later proposes a longer lifetime to save database work what they would be trading away.</p>
+<p>A budget is a product decision as much as an engineering one: engineers can say what each costs, but someone who knows what an old answer does to a customer should agree it.</p>
 
 <h2 id="ttl-and-age">TTL and age: what a time to live counts</h2>
 
@@ -82,7 +82,7 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 
 <p>A TTL counts how long an entry has been in the cache: Redis starts the clock when the entry is saved. The budget counts how long ago the price was read from the database. The two agree only if the card was saved the instant the database was read and nothing happened to it afterwards.</p>
 
-<p>Follow one card. It is filled from a read replica that is two seconds behind the primary, so the price it reads is already two seconds old. The build stalls for three seconds while the server pauses. Then the card is saved with a fresh 30-second TTL. A second before that runs out, a server copies it into its own memory for five seconds, with a fresh clock of its own. Add it up: 2 + 3 + 29 + 5. The last reader sees a price 39 seconds old, though every TTL along the way was obeyed. And if an HTTP cache or CDN keeps the whole page for 60 seconds, its <code>max-age</code> adds to the card’s age too, whatever Redis does.</p>
+<p>Follow one card. It is filled from a read replica, a second copy of the database that applies the primary’s changes a little late, and this one is two seconds behind the primary, so the price it reads is already two seconds old. The build stalls for three seconds while the server pauses. Then the card is saved with a fresh 30-second TTL. A second before that runs out, a server copies it into its own memory for five seconds, with a fresh clock of its own. Add it up: 2 + 3 + 29 + 5. The last reader sees a price 39 seconds old, though every TTL along the way was obeyed. And if an HTTP cache or CDN keeps the whole page for 60 seconds, its <code>max-age</code> adds to the card’s age too, whatever Redis does.</p>
 
 <FreshFigure kind="age" number={2} />
 
@@ -120,7 +120,7 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 
 <p>Run the same two changes with deletes and the order stops mattering. However the two deletes arrive, the cache ends up empty and the next reader builds the card from the database, which says £23. A delete carries no value, so it cannot carry the wrong one. It can be repeated, reordered or arrive late, and the worst it does is cause one extra miss.</p>
 
-<p>Writing the value is safe only with a version check in the cache itself: each card carries a version taken from the order of the database’s commits, and the cache refuses any card older than the one it holds. Meta describes exactly that check. It is more machinery than a delete, which is why north deletes.</p>
+<p>Writing the value can lose a second race too, against a fill. A fill that read £20 just before the commit can save its card after the writer has saved £22, and the old price wins (the late save, below). Writing is safe only with a version check in the cache itself: each card carries a version taken from the order of the database’s commits, and the cache refuses any card older than the one it holds. That closes both races. Meta, which runs Facebook, describes exactly that check for its TAO cache. It is more machinery than a delete, which is why north deletes.</p>
 
 <h2 id="update-gaps">The gaps around an update</h2>
 
@@ -134,7 +134,7 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 
 <p>The third is subtler. A fill reads £20 just before the commit. While it is still building the card, the commit and the delete both happen, and the delete finds nothing to remove. Then the fill saves its £20 card with a fresh 30 seconds.</p>
 
-<p>For the busy mug this is rare. A fill only runs after a miss, the mug’s card is nearly always there, and a build takes 20 ms. But fills are not always 20 ms: a garbage-collection pause, a slow query or a retry can stretch one to seconds, and for a quiet product, whose card is often missing, a fill running during a change is ordinary. Rarity is little comfort, because a late save is not a short glitch. The old price is served to everyone for the whole TTL that follows. Facebook and Uber have both described this race in production; Facebook called it a <em>stale set</em>.</p>
+<p>For the busy mug this is rare. A fill only runs after a miss, the mug’s card is nearly always there, and a build takes 20 ms. But fills are not always 20 ms: a garbage-collection pause, a slow query or a retry can stretch one to seconds, and for a quiet product, whose card is often missing, a fill running during a change is ordinary. Rarity is little comfort, because a late save is not a short glitch. The old price is served to everyone for the whole TTL that follows. Facebook and Uber have both described this race in production; Facebook called it a <em>stale set</em>. Writing the value instead of deleting does not avoid it.</p>
 
 <p>The age limit puts a ceiling on it. A fill that stalls long enough to save a 40-second-old card is refused. But a quick late save, whose card is still young, gets through.</p>
 
@@ -146,7 +146,7 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 
 <p>It helps only for fills that finish within that second. A fill that stalls for half a second saves its card before the second delete, and the second delete removes it. A fill that stalls for two seconds saves its £20 card after both deletes, and the card stays for a full 30 seconds. A longer delay narrows the gap further but never shuts it, and every change pays for a second delete.</p>
 
-<p>Closing it needs the cache to know, at the moment of the save, that the key was invalidated after the fill began its read. The usual way is a fill token: the fill reserves a token before it reads, the delete cancels the token, and a save with a cancelled token is refused. Facebook’s memcache calls these leases. <a href={hrefFor('versioned-fills')}>Versioned cache fills</a> builds and tests that guard.</p>
+<p>Closing it needs the cache to know, at the moment of the save, that the key was invalidated after the fill began its read. The usual way is a fill token: the fill reserves a token before it reads, the delete cancels the token, and a save with a cancelled token is refused. A fill that read £20 before the commit finds its token cancelled and serves its card without saving it, so no old price outlives the fill. Facebook’s memcache calls these tokens leases. <a href={hrefFor('versioned-fills')}>Versioned cache fills</a> builds and tests the guard in full.</p>
 
 <h2 id="reliable-delete">A delete that survives a crash: outbox and change data capture</h2>
 
@@ -158,7 +158,7 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 
 <p>A separate process, the <strong>relay</strong>, reads rows not yet done, deletes the cached answers each names, and marks the row done. If the relay crashes after deleting but before marking, it deletes again on restart. A delete can be repeated safely, so that costs nothing.</p>
 
-<p>The price is not the only thing on the card. A new review changes the rating, and a sale of the last one, or a delivery, changes whether the product is in stock. Each of those writes adds the same outbox row, through one small function, <code>card_changed</code>. A sale that leaves the product in stock changes nothing the card shows, so it writes no row.</p>
+<p>The price is not the only thing on the card. A new review changes the rating, and a sale of the last one, or a delivery, changes whether the product is in stock. Each of those writes adds the same outbox row, through one small function, <code>card_changed</code>, and deletes the cards straight after its commit, as the price change does. A sale that leaves the product in stock changes nothing the card shows, so it writes no row.</p>
 
 <h3 id="every-key">Deleting every key the servers use</h3>
 
@@ -186,13 +186,13 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 
 <p>It has costs of its own. The consumer must work out which keys a row change affects, which can be more than one. It delivers at least once, so it too relies on deletes being harmless to repeat. And in PostgreSQL it reads through a <strong>replication slot</strong>, which has one sharp edge.</p>
 
-<p>A slot makes the primary keep its log until the consumer has read it, which is what lets a consumer that was down catch up. But a consumer that stops reading makes the log pile up and, left alone, fill the primary’s disk. So <code>max_slot_wal_keep_size</code> caps how much log a slot may hold back. Once the slot falls behind the cap, PostgreSQL removes log the consumer still needed, at the next checkpoint, and marks the slot <code>lost</code>. The consumer cannot resume, every change in the removed log is gone for it, and so are their deletes.</p>
+<p>A slot makes the primary keep its log until the consumer has read it, so a consumer that was down can catch up. A consumer that stops reading would fill the primary’s disk, so <code>max_slot_wal_keep_size</code> caps how much log a slot may hold back. Past the cap, PostgreSQL removes log the consumer still needed and marks the slot <code>lost</code>. Every change in that log is gone for the consumer, and so are their deletes.</p>
 
 <FreshFigure kind="slot" number={7} />
 
-<p>The promise that deletes can be replayed from the log has then stopped being true, and the cache must be treated as unknown. Start the consumer on a new slot, then flush the cards or wait one full TTL, which bounds anything the lost deletes would have removed. To see it coming, watch <code>wal_status</code> in <code>pg_replication_slots</code>: anything other than <code>reserved</code> is a warning.</p>
+<p>The cache must then be treated as unknown. Start the consumer on a new slot, then flush the cards or wait one full TTL, which bounds anything the lost deletes would have removed. To see it coming, watch <code>wal_status</code> in <code>pg_replication_slots</code>: anything other than <code>reserved</code> is a warning.</p>
 
-<p>Facebook built its memcache invalidation this way. Its SQL statements carry the cache keys they affect, and a daemon called mcsqueal reads them from each database’s commit log and broadcasts the deletes. Because the deletes live in a reliable log, lost or misrouted ones can simply be replayed. Uber’s CacheFront also reads MySQL’s log, usually within a second of the commit, and writes invalidation markers compared by commit timestamp rather than deleting. Whichever route you choose, keep the TTL. As Uber’s engineers put it, how long an inconsistency can last is always bounded by it.</p>
+<p>Facebook built its memcache invalidation this way: a daemon called mcsqueal reads each database’s commit log and broadcasts the deletes, so lost ones can be replayed. Uber’s CacheFront also reads MySQL’s log, usually within a second of the commit, and writes invalidation markers compared by commit timestamp. Whichever route you choose, keep the TTL. As Uber’s engineers put it, how long an inconsistency can last is always bounded by it.</p>
 
 <h3 id="lost-deletes">Deletes the cache itself loses</h3>
 
@@ -230,7 +230,7 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 
 <p>So choose by how often the source changes, how often each answer is read and what it costs to build. Precise rules suit expensive answers whose rules are easy to state. Groups suit answers read much more often than their group changes. Expiry suits any answer whose budget is no shorter than its lifetime. Many systems combine them, as north does: deletes for the card, expiry for the list, and a precise rule added only if the list ever needs a quick update, during a sale say.</p>
 
-<h3 id="cut-off">A change to every card: the dispatch cut-off</h3>
+<h2 id="cut-off">A change to every card: the dispatch cut-off</h2>
 
 <p>One change reaches every card at once. Each card promises a delivery day, “Delivery on Thursday”, and at north’s daily dispatch cut-off, say 2 pm, that becomes Friday for every product. Nothing in the database changes except the clock, so no write deletes anything, and every card cached before the cut-off promises Thursday for up to 30 seconds. That breaks the card’s “usually within a second” budget every day, on every product.</p>
 
@@ -238,13 +238,15 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 
 <p>So north caches something that does not change at the cut-off. When a card is built it asks the delivery service for the next cut-off and the day on either side, and carries all three: “Thursday until 14:00, then Friday”. Each time a server hands the card out, it picks the day from its own clock. A copy saved at 13:59:50 shows Friday at 14:00:01 without being deleted or rebuilt. The general rule: an answer that changes with the clock should carry the rule, not a value frozen when it was built.</p>
 
+<p>Everything so far applies to almost any cache. The sections that follow each describe a layer that adds its own way to be stale: copies in each server’s memory, a read replica, a second region, cached absence and access. Read the ones that match what you run and skim the rest; the closing table shows which answer needs which.</p>
+
 <h2 id="local-copies">Local copies on every server</h2>
 
 <p>Suppose north keeps its hottest cards in each of its twenty servers’ own memory for five seconds, in front of Redis. Now one price change has 21 places to reach, and deleting the Redis key touches none of the twenty.</p>
 
 <p>The simplest bound is the local lifetime. If each local copy lives five seconds, or what Redis has left if that is shorter, it is never more than five seconds behind Redis. For many answers that is enough, and it needs no messages at all.</p>
 
-<p>To do better, each server must hear about the change. The usual way is to broadcast it: the update, or the relay, publishes “the mug changed” and every server that hears it drops its copies. Redis can do this with Pub/Sub. But Pub/Sub delivers each message at most once, so a server that is disconnected for a moment, or restarting, never hears it and keeps its £20 until its local lifetime ends.</p>
+<p>To do better, each server must hear about the change. The usual way is to broadcast it: the update, or the relay, publishes “the mug changed” and every server that hears it drops its copies. Redis can do this with Pub/Sub, a broadcast channel. But Pub/Sub delivers each message at most once, so a server that is disconnected for a moment, or restarting, never hears it and keeps its £20 until its local lifetime ends.</p>
 
 <FreshFigure kind="local" number={11} />
 
@@ -262,7 +264,7 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 
 <p>The mark closes the race by giving the invalidation something to remove even before the reply arrives. When the reply does arrive, a missing mark tells the server the reply is out of date, and it throws it away. The race is not special to client-side caching: with a Pub/Sub broadcast, the “mug changed” message can equally arrive before the £20 read is stored, and the same mark fixes it.</p>
 
-<p>Local copies add one more oddity. Twenty servers fill their copies at different times, so one can hold £22 while the next still holds £20, and a customer who reloads can see the price rise and then fall back. No TTL prevents that; only keeping each server’s lag small does. If a price going backwards matters, keep local lifetimes short for prices, or send each customer to the same server.</p>
+<p>Twenty servers also fill their copies at different times, so a customer who reloads can see the price rise and then fall back. Only short local lifetimes for prices, or sending each customer to the same server, prevents that.</p>
 
 <h2 id="replica-lag">Refills from a lagging read replica</h2>
 
@@ -276,15 +278,11 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 
 <ul>
 <li><strong>Fill from the primary.</strong> Fills are only the misses. With about 91% of lookups hitting, roughly 210 of north’s 2,450 card requests a second at peak are fills, well inside the 1,200 builds a second the database can manage. Sending only those to the primary costs far less than sending every read there, and it is often the simplest answer.</li>
-<li><strong>Delete when the replica has the change.</strong> If deletes come from change data capture on the replica rather than the primary, each delete happens only after that replica has the change, so a refill from it reads £22. The cost is that readers go on hitting the old card until the replica catches up, so the usual case stretches by the replica’s lag. Figure 13 shows two seconds of £20, and north promises about one, so this fits only if its replicas stay well under a second behind. With several replicas, a delete driven by one says nothing about the others.</li>
-<li><strong>Check the replica’s position.</strong> Record where the change sits in the database’s log and fill from a replica only once it has applied that far. The person who made the change knows that position, so this suits read-your-writes, covered below. An ordinary reader’s fill does not know a change happened, so using positions there means leaving the position somewhere for fills to find. Most shops find one of the first two simpler.</li>
+<li><strong>Delete when the replica has the change.</strong> If deletes come from change data capture on the replica rather than the primary, each delete happens only after that replica has the change, so a refill from it reads £22. The cost is that readers go on hitting the old card until the replica catches up, so the usual case stretches by the replica’s lag. The third tab of Figure 13, “Delete after the replica”, shows two seconds of £20, and north promises about one, so this fits only if its replicas stay well under a second behind. With several replicas, a delete driven by one says nothing about the others, so either send fills only to that replica, or delete only once every replica has the change.</li>
+<li><strong>Check the replica’s position.</strong> Record where the change sits in the database’s log and fill from a replica only once it has applied that far. The person who made the change knows that position, so this suits read-your-writes, covered below. An ordinary reader’s fill does not know a change happened, so using positions there means leaving the position somewhere for fills to find. Most shops find one of the first two simpler. (PostgreSQL’s own lag readings cannot say whether this replica has this change; only log positions can.)</li>
 </ul>
 
-<p>Be careful what you measure, because PostgreSQL’s two usual lag readings cannot say whether this replica has this change. With the replica held two seconds behind, the primary’s <code>replay_lag</code> read under a millisecond, and showed two seconds only after the replica had caught up, because it reports a change’s lag once it is applied. On the replica, the time since <code>pg_last_xact_replay_timestamp()</code> read five to seven seconds, because the database had been idle: it measures the time since the last replayed change, not how far behind the replica is. Only comparing log positions answers the question.</p>
-
-<h3 id="one-snapshot">One fill, one moment</h3>
-
-<p>One more problem with fills has nothing to do with replicas; it can appear inside a single fill. A real card takes several queries, and under PostgreSQL’s default READ COMMITTED isolation each query sees the database as it was when that query started. A fill that reads the price, then the name, with a commit in between, gets the old £20 with the new name. Run the fill’s queries in one REPEATABLE READ transaction and every query sees the same moment, so the card describes one version of the mug.</p>
+<p>One more problem with fills can appear inside a single fill. Under PostgreSQL’s default READ COMMITTED isolation each query sees the database as it was when that query started, so a fill that reads the price and then the name, with a commit in between, builds the old £20 with the new name. Running the fill’s queries in one REPEATABLE READ transaction gives every query the same moment.</p>
 
 <h2 id="regions">Caches in more than one region</h2>
 
@@ -308,15 +306,15 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 
 <FreshFigure kind="absence" number={15} />
 
-<p>So treat creation as a change like any other. The code that adds the jug deletes its card keys, every variant, through the same outbox or log as a price change, and finds the dependent lists by the same rules. Give absence a shorter lifetime of its own too, since rechecking is cheap and a wrong “not found” hides something for sale. DNS made this choice long ago: RFC 2308 gives cached “no such name” answers their own lifetime and forbids caching a server failure for more than five minutes. (A timeout must never be saved as “not found”; <a href={hrefFor('cache-keys')}>Cache keys</a> covers how.)</p>
+<p>So treat creation as a change like any other. The code that adds the jug deletes its card keys, every variant, through the same outbox or log as a price change, and finds the dependent lists by the same rules. Give absence a shorter lifetime of its own too, since rechecking is cheap and a wrong “not found” hides something for sale. DNS made this choice long ago: RFC 2308 gives cached “no such name” answers their own lifetime and forbids caching a server failure for more than five minutes. (A timeout must never be saved as “not found”.)</p>
 
 <p>Access is the case where every cached value can be correct and the answer still wrong. Suppose north lets staff preview the jug before it goes on sale, caching the preview under a staff key. A member of staff leaves and their access is removed. Nothing about the jug has changed, so no invalidation fires, and the preview stays one lookup away. A key that names an audience keeps audiences apart, but it does not check that the reader still belongs to one. So whether someone may see an answer must be checked when it is served, against current permissions, or the cached answers for that person must be deleted when their access changes.</p>
 
-<p>A permission should not get the same 30 seconds as a price, because the harm is different. Google’s Zanzibar paper calls this the “new enemy” problem: someone who has just lost access is shown something the removal was meant to hide. The same applies when a product is withdrawn. If the vase is recalled, its card and every list it appears on must go, without waiting out a budget.</p>
+<p>A permission should not get the same 30 seconds as a price, because the harm is different. Google’s Zanzibar, its authorisation system, guards against what its paper calls the “new enemy” problem: acting on old permissions, so that someone who has just lost access sees what the removal was meant to hide. The same applies when a product is withdrawn. If the vase is recalled, its card and every list it appears on must go, without waiting out a budget.</p>
 
 <h2 id="revision-keys">Source revisions in the key</h2>
 
-<p>There is a different way to stop old copies being read: change the key whenever the data changes. Give each product a revision number that goes up by one with every change. The mug at £20 is revision 7; at £22 it is revision 8. Put the revision in the key, so the British public card lives at <code>card:v1:north:mug:r7:en-GB:GBP:public</code> and, after the change, at the same key with <code>r8</code>.</p>
+<p>Everything so far deletes copies. There is a different design that stops old copies being read, and it replaces much of that machinery rather than adding to it: change the key whenever the data changes. Give each product a revision number that goes up by one with every change. The mug at £20 is revision 7; at £22 it is revision 8. Put the revision in the key, so the British public card lives at <code>card:v1:north:mug:r7:en-GB:GBP:public</code> and, after the change, at the same key with <code>r8</code>.</p>
 
 <p>Each request first asks the database for the mug’s current revision, a quick read by primary key from the primary, since a replica that is behind would still name revision 7. It then looks up the card under that revision’s key. After the change, every request asks for <code>r8</code>, misses once and builds it. The <code>r7</code> card is still in the cache but nothing asks for it, and it expires on its own. Nothing had to be deleted.</p>
 
@@ -344,17 +342,13 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 
 <h3 id="log-position">In PostgreSQL: waiting for a log position</h3>
 
-<p>The third way takes the most care. Remember where the change sits in the database’s log, and read for this person only from a replica that has applied at least that far. In PostgreSQL a log position is an LSN.</p>
+<p>The third way takes the most care. Remember where the change sits in the database’s log, its LSN in PostgreSQL, and read for this person only from a replica that has applied at least that far.</p>
 
-<ol>
-<li><strong>Take the position after the commit has returned</strong>, with <code>pg_current_wal_insert_lsn()</code>. PostgreSQL’s documentation uses this function because its position is at or past the commit record even with <code>synchronous_commit</code> off. Do not read it inside the updating transaction: a position read there came before the commit itself, and the replica passed it while still returning the old price.</li>
-<li><strong>Compare before reading.</strong> Check that the replica’s <code>pg_last_wal_replay_lsn()</code> has reached the position. If not, read from the primary.</li>
-<li><strong>Or wait, from PostgreSQL 19.</strong> <code>WAIT FOR LSN</code> waits on the replica, up to a time limit, until it has applied the position. It cannot run while the transaction holds a snapshot, so run it before the fill’s REPEATABLE READ transaction starts. If the limit runs out it raises an error, or with <code>NO_THROW</code> returns <code>timeout</code>. Either way, that request reads the primary.</li>
-</ol>
+<p>Take the position <strong>after the commit has returned</strong>, with <code>pg_current_wal_insert_lsn()</code>, whose position is at or past the commit record even with <code>synchronous_commit</code> off. A position read inside the updating transaction came before the commit itself, and the replica passed it while still returning the old price. Before reading, check that the replica’s <code>pg_last_wal_replay_lsn()</code> has reached it, and if not, read from the primary. From PostgreSQL 19, <code>WAIT FOR LSN</code> can wait on the replica instead, up to a time limit, and raises an error (or with <code>NO_THROW</code> returns <code>timeout</code>) if the limit runs out; either way that request then reads the primary. It cannot run while the transaction holds a snapshot, so run it before the fill’s REPEATABLE READ transaction starts.</p>
 
 <Code code={lsnCheck} lang="sql" theme="css-variables" />
 
-<p>Tokens work for lists too, but not as a revision number. A minimum revision suits one product, which has one revision; a list draws on many rows, and every list would need a counter covering exactly the rows it reads. A log position needs none of that. It orders every change in the database, so “built from a source at least this far along” works for any answer. Google’s Zanzibar uses tokens of this kind, which it calls zookies. The same holds for a customer who updates their own details, such as a saved delivery address, and expects the next page to show it.</p>
+<p>A log position suits lists too, where a minimum revision does not: a list draws on many rows, and each list would need a counter covering exactly the rows it reads. A position orders every change in the database, so “built from a source at least this far along” works for any answer. Google’s Zanzibar uses tokens of this kind, which it calls zookies. The same holds for a customer who updates their own saved delivery address and expects the next page to show it.</p>
 
 <h2 id="serving-old-copies">When an old copy may be served</h2>
 
@@ -394,7 +388,7 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 <section class="essay-sources" aria-labelledby="sources">
 <h2 id="sources">Sources and further reading</h2>
 <p id="numbers"><strong>About the numbers.</strong> North, its products, prices and traffic (2,450 card requests a second at peak, a 20 ms build, a 30-second lifetime, about 91% hits, a 0.4 ms Redis command, 1,200 builds a second) are an invented example shared across this collection. The budgets, the bowl’s prices, the five-second local lifetime, the two-second replica delay, the 300 lists and the two price changes a second are round values chosen for this article, and the half-millisecond window between commit and delete is worked out from the 0.4 ms command, not measured. Figure clocks show order, not measured durations.</p>
-<p>Behaviour described from running it was observed on 1 and 2 December 2026 on a shared virtual machine, with disposable PostgreSQL 16.15 (a streaming standby whose <code>recovery_min_apply_delay</code> of two seconds stands in for replica lag) and Redis 7.0.15. That covers Redis expiry, out-of-order writes, the crash before the delete, the outbox relay and its key counts, the delayed double delete, the mixed snapshot, the replica refill and its lag readings, the client-side caching messages, the LSNs taken inside and after a transaction, and the lost replication slot (<code>max_slot_wal_keep_size</code> of 1 MB). The stalls were chosen, not measured.</p>
+<p>Behaviour described from running it was observed on 1 and 2 December 2026 on a shared virtual machine, with disposable PostgreSQL 16.15 (a streaming standby whose <code>recovery_min_apply_delay</code> of two seconds stands in for replica lag) and Redis 7.0.15. That covers Redis expiry, out-of-order writes, the crash before the delete, the outbox relay, the delayed double delete, the mixed snapshot, the replica refill and its lag readings, the client-side caching messages, the LSNs taken inside and after a transaction, and the lost replication slot (logical decoding, <code>max_slot_wal_keep_size</code> of 1 MB). The stalls were chosen, not measured. Figure 4 is drawn to its own scale.</p>
 <ul>
 <li>Nishtala et al., <a href="https://www.usenix.org/system/files/conference/nsdi13/nsdi13-final170_update.pdf">Scaling Memcache at Facebook</a>, NSDI 2013: deleting rather than updating because deletes are idempotent (§2); stale sets, lease tokens invalidated by a delete, and serving recently deleted values marked stale (§3.2.1); invalidation daemons reading the commit log, and replaying lost deletes (§4.1); per-region invalidation and remote markers (§5).</li>
 <li>Meta Engineering, <a href="https://engineering.fb.com/2022/06/08/core-infra/cache-made-consistent/">Cache made consistent</a>, 2022: fill and invalidation races in TAO, a version field compared so that older data never overwrites newer, and measuring cache consistency within five minutes.</li>
