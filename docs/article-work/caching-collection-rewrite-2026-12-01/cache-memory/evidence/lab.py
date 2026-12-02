@@ -1,6 +1,6 @@
 """Cache memory and eviction: observed runs on a disposable Redis.
 
-Run by lab.sh, which starts a private Redis on port 56424 (and, for the replica run, a
+Run by lab.sh, which starts a private Redis on port 56434 (and, for the replica run, a
 replica listening only on a Unix socket), and removes everything afterwards.
 Usage: python lab.py <work dir>
 
@@ -12,7 +12,7 @@ import json, os, signal, socket, sys, time
 import redis
 
 WORK = sys.argv[1]
-PORT = 56424
+PORT = 56434
 r = redis.Redis(port=PORT, decode_responses=True)
 
 def section(title):
@@ -258,31 +258,40 @@ state("replica resumed and caught up")
 rep.replicaof("no", "one")
 
 section("J2. Large replies: client output buffers count against maxmemory")
+# The cache is full, as a cache that has run for a while usually is. Slow readers then
+# ask for many cards at once; nobody saves anything during the run.
 def reply_burst(label, clients=8, per=4000):
     fresh(maxmemory="32mb", maxmemory_policy="allkeys-lru")
-    keys = [key(f"p{n:05d}") for n in range(1, 20001)]
-    bulk(keys, CARD, ex=3600)
+    saved = [key(f"p{n:05d}") for n in range(1, 40001)]
+    bulk(saved, CARD, ex=3600)                         # more than fits, so it is at its limit
+    p = r.pipeline(transaction=False)
+    for k in saved: p.exists(k)
+    keys = [k for k, e in zip(saved, p.execute()) if e]
+    time.sleep(0.5)
     r.config_resetstat()
     if label.startswith("maxmemory-clients"): r.config_set("maxmemory-clients", "5%")
     held0 = r.dbsize()
+    m = r.info("memory")
+    print(f"{label}: full cache, {held0} cards held: used_memory {m['used_memory']} maxmemory {m['maxmemory']} "
+          f"mem_clients_normal {m['mem_clients_normal']}", flush=True)
     socks = []
+    # Readers arrive one at a time; after each, read what Redis reports. Redis checks its
+    # count against the limit before every command, INFO included, and evicts if it is over.
     for c in range(clients):
         s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
         s.connect(("127.0.0.1", PORT))
-        ks = keys[(c * per) % len(keys):][:per]
+        ks = keys[-(c + 1) * per:][:per]               # recently saved cards, which are held
         cmd = f"*{len(ks) + 1}\r\n$4\r\nMGET\r\n" + "".join(f"${len(k)}\r\n{k}\r\n" for k in ks)
         s.sendall(cmd.encode()); socks.append(s)       # and never read the reply
+        time.sleep(0.3)
+        m, st = r.info("memory"), r.info("stats")
+        print(f"  reader {c + 1}: mem_clients_normal {m['mem_clients_normal']} used_memory {m['used_memory']} "
+              f"evicted_keys {st['evicted_keys']} evicted_clients {st.get('evicted_clients')} cards held {r.dbsize()}", flush=True)
     time.sleep(1.0)
-    m = r.info("memory")
-    print(f"{label}: {clients} clients each MGET {per} cards and do not read the reply: mem_clients_normal {m['mem_clients_normal']} "
-          f"used_memory {m['used_memory']} maxmemory {m['maxmemory']}", flush=True)
-    bulk([key(f"w{n:05d}") for n in range(1, 101)], CARD, ex=3600)   # a hundred ordinary saves
-    time.sleep(0.5)
-    st = r.info("stats")
-    m = r.info("memory")
-    print(f"  after 100 more saves: cards held {r.dbsize()} (were {held0}, plus 100 saved); evicted_keys {st['evicted_keys']} "
-          f"evicted_clients {st.get('evicted_clients')} connected_clients {r.info('clients')['connected_clients']}; "
-          f"mem_clients_normal {m['mem_clients_normal']} used_memory {m['used_memory']}")
+    m, st = r.info("memory"), r.info("stats")
+    print(f"  {clients} readers waiting, nothing saved: mem_clients_normal {m['mem_clients_normal']} used_memory {m['used_memory']} "
+          f"evicted_keys {st['evicted_keys']} evicted_clients {st.get('evicted_clients')} "
+          f"connected_clients {r.info('clients')['connected_clients']} cards held {r.dbsize()} (were {held0})", flush=True)
     for s in socks: s.close()
     time.sleep(0.5)
 reply_burst("default (maxmemory-clients 0)")

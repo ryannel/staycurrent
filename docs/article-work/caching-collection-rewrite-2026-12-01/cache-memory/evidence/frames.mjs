@@ -9,7 +9,7 @@ const { chromium } = require('playwright');
 const sharp = require('sharp');
 import { scenes } from '../../../../../src/components/application-caching/memory/scenes.mjs';
 
-const [base = 'http://127.0.0.1:4524', out = '.', ...only] = process.argv.slice(2);
+const [base = 'http://127.0.0.1:4534', out = '.', ...only] = process.argv.slice(2);
 const FRAMES = [0.08, 0.2, 0.32, 0.44, 0.56, 0.68, 0.8, 0.9, 1];
 const issues = [];
 const browser = await chromium.launch();
@@ -43,11 +43,21 @@ for (const width of [1280, 375]) {
               labels.push({ s: e.textContent, r: (rect || e).getBoundingClientRect(), chip: !!rect });
             }
             const hit = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+            // Marks a label must not sit on: filled cells, squares, bars and discs (not chip
+            // boxes, outlines or shaded bands). Added in the second repair round.
+            const marks = [...svg.querySelectorAll('rect, circle')].filter(m => {
+              if (m.closest('g') && m.getAttribute('rx') === '7') return false;
+              const fill = m.getAttribute('fill');
+              if (!fill || fill === 'none' || Number(m.getAttribute('opacity') ?? 1) < 0.5) return false;
+              const r = m.getBoundingClientRect();
+              return r.width > 2 && r.height > 2;
+            }).map(m => m.getBoundingClientRect());
             const problems = [];
             for (let i = 0; i < labels.length; i++) {
               const a = labels[i];
               if (a.r.left < box.left - 2 || a.r.right > box.right + 2 || a.r.top < box.top - 2 || a.r.bottom > box.bottom + 2) problems.push(`outside drawing: "${a.s}"`);
               for (let j = i + 1; j < labels.length; j++) if (hit(a.r, labels[j].r)) problems.push(`overlap: "${a.s}" / "${labels[j].s}"`);
+              if (marks.some(m => hit(a.r, m))) problems.push(`label on a mark: "${a.s}"`);
             }
             return problems;
           }, { html, small: width < 600 });

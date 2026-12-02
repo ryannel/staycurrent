@@ -5,7 +5,6 @@ import { BUILD_MS, trace, traceReplay } from './model.mjs';
 
 export const POLICY_LABELS = { lru: 'Least recently used', lfu: 'Least frequently used', admit: 'Admission filter' };
 export const states = Object.fromEntries(Object.keys(POLICY_LABELS).map(p => [p, traceReplay(p)]));
-const colours = { mug: '--c0', spoon: '--c3', bowl: '--c1', plate: '--c2', jug: '--muted', vase: '--muted', teapot: '--cache' };
 const phaseOf = i => trace.requests[i].phase;
 
 export function draw(policy, step, small) {
@@ -49,6 +48,12 @@ export function draw(policy, step, small) {
     const oy = sy + 62;
     const outcome = s.outcome === 'hit' ? `${s.req.key}: hit` : s.outcome === 'built, not kept' ? `${s.req.key}: built, not kept` : `${s.req.key}: built, ${s.evicted} evicted`;
     labels += chip(sx0, oy, outcome, s.outcome === 'hit' ? '--cache' : '--miss', { anchor: 'start', size: 15 });
+    // The filter's decision: the newcomer's count against the card LRU would evict.
+    if (policy === 'admit' && s.outcome !== 'hit') {
+      const victim = list[step - 1].slots[0].key;
+      const verdict = s.outcome === 'built, not kept' ? 'not more, so not kept' : 'more, so it gets in';
+      labels += text(sx0, oy + 36, `count ${s.seen[s.req.key]} against the ${victim}’s ${s.seen[victim]}: ${verdict}`, { size: 15, colour: '--muted', anchor: 'start' });
+    }
   }
   // The tally.
   const ty = small ? sy + 130 : sy + 128;

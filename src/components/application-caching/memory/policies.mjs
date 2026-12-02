@@ -10,7 +10,7 @@ const pct = (x, d = 0) => `${(x * 100).toFixed(d)}%`;
 const outcomeLine = (W, H, lines, small) => text(W / 2, H - 16, lines[small ? 1 : 0], { size: small ? 19 : 20, weight: 600 });
 
 const POLICIES = [
-  { id: 'lru', name: 'Least recently used', short: 'LRU', colour: '--c0' },
+  { id: 'lru', name: 'Least recently used', short: 'LRU', colour: '--muted' },
   { id: 'redisLru', name: 'Redis’s sampled LRU', short: 'Redis LRU', colour: '--c2' },
   { id: 'redisLfu', name: 'Redis’s LFU', short: 'Redis LFU', colour: '--c3' },
   { id: 'wtinylfu', name: 'Window TinyLFU', short: 'W-TinyLFU', colour: '--c1' },
@@ -36,7 +36,10 @@ function drawPolicies(t, variant, small) {
     const g = ease(phase(t, 0.08 + i * 0.1, 0.38 + i * 0.1));
     if (small) labels += text(X0, y - 24, p.name, { size: 16, anchor: 'start' });
     else labels += text(X0 - 18, y + 6, p.name, { size: 17, anchor: 'end' });
-    marks += bar(X0, x(d.builds * g), y, p.colour, 18, p.id === 'best' ? 0.5 : 0.85);
+    // The best possible policy is a yardstick, not a real one: drawn as an outline.
+    marks += p.id === 'best'
+      ? (g > 0 ? `<rect x="${X0}" y="${y - 9}" width="${Math.max(1, x(d.builds * g) - X0).toFixed(1)}" height="18" rx="4" fill="none" stroke="var(--cache)" stroke-width="2" stroke-dasharray="5 3"/>` : '')
+      : bar(X0, x(d.builds * g), y, p.colour, 18);
     if (g >= 1) labels += text(x(d.builds) + 10, y + 6, `${fmt(d.builds)}`, { size: 16, anchor: 'start', weight: 600 }) + text(x(d.builds) + (small ? 62 : 70), y + 6, small ? pct(d.hitRatio) : `(${pct(d.hitRatio, 1)} hits)`, { size: 15, anchor: 'start', colour: '--muted' });
   });
   const ay = Y0 + POLICIES.length * rowH + (small ? 4 : -14);
@@ -60,7 +63,7 @@ export const policies = makeScene({
   alt: `Simulated card builds a second for north’s traffic with 30-second copies and room for 3,000 cards. ${policyText(simulated.policies)}.`,
   altFor: v => v === 'long' ? `The same traffic with copies kept for an hour and room for 2,000 cards. ${policyText(simulated.longLived)}.` : `Simulated card builds a second for north’s traffic with 30-second copies and room for 3,000 cards. ${policyText(simulated.policies)}.`,
   textAlternative: `30-second copies, room for 3,000 cards: ${policyText(simulated.policies)}. Hour-long copies, room for 2,000 cards: ${policyText(simulated.longLived)}.`,
-  caption: 'Four eviction policies replayed on the same simulated five minutes of north’s traffic, with the best any policy could do. Each build is a miss that reaches the database; the last bar knows every future request, so no real cache can match it.',
+  caption: 'Four eviction policies replayed on the same simulated five minutes of north’s traffic, with the best any policy could do. Each build is a miss that reaches the database; the dashed bar knows every future request, so no real cache can match it.',
 });
 
 // ---- The nightly export ---------------------------------------------------------------
@@ -78,17 +81,18 @@ function drawScan(t, variant, small) {
   for (const m of [0.1, 0.2, 0.3, 0.4]) { lines += path(`M${X0} ${y(m)}H${X1}`, { colour: '--line', width: 1, opacity: 0.45 }); labels += text(X0 - 10, y(m) + 6, pct(m), { size: 15, colour: '--muted', anchor: 'end' }); }
   lines += axis(X0, X1, Y0, [50, 60, 70, 80, 90, 100], x, s => `${s} s`, { size: 15 });
   labels += text(X0 - 10, Y1 - 40, small ? 'customer requests missing' : 'customer requests that miss', { size: 15, colour: '--muted', anchor: 'start' });
+  labels += text(small ? X0 - 10 : W - 12, small ? Y0 + 56 : Y1 - 40, set.label, { size: 15, colour: '--muted', anchor: small ? 'start' : 'end' });
   POLICIES.filter(p => p.id !== 'best').forEach((p, i) => {
     const series = set.data[p.id].missSeries; // one value a second from 50 s
     const pts = series.map((m, k) => [LO + k + 0.5, m]).filter(([s]) => s <= now);
     if (pts.length > 1) lines += path('M' + pts.map(([s, m]) => `${x(s).toFixed(1)} ${y(m).toFixed(1)}`).join('L'), { colour: p.colour, width: 2 });
-    const ky = small ? Y0 + 80 + i * 30 : Y1 + 20 + i * 34, kx = small ? X0 : X1 + 24;
+    const ky = small ? Y0 + 96 + i * 30 : Y1 + 20 + i * 50, kx = small ? X0 : X1 + 24;
     lines += path(`M${kx} ${ky - 5}h22`, { colour: p.colour, width: 2.4 });
-    labels += text(kx + 30, ky + 1, small ? `${p.short}: peak ${pct(set.data[p.id].peakMiss)}` : `${p.short}`, { size: 15, anchor: 'start' });
-    if (!small && t >= 0.86) labels += text(W - 12, ky + 1, `peak ${pct(set.data[p.id].peakMiss)}`, { size: 15, anchor: 'end', colour: '--muted' });
+    labels += text(kx + 30, ky + 1, small ? `${p.short}: peak ${pct(set.data[p.id].peakMiss)}` : p.name, { size: 15, anchor: 'start' });
+    if (!small && t >= 0.86) labels += text(kx + 30, ky + 22, `peak ${pct(set.data[p.id].peakMiss)}`, { size: 15, anchor: 'start', colour: '--muted' });
   });
   if (t >= 0.9) labels += outcomeLine(W, H, variant === 'long'
-    ? ['With long-lived copies, LRU loses the most to the export', 'Long-lived: LRU suffers most']
+    ? ['With long-lived copies, the two LRU policies lose the most', 'Long-lived: the LRUs suffer most']
     : ['Every policy recovers within seconds of the export’s end', 'Every policy recovers in seconds'], small);
   return svg(lines + labels, small, W, H);
 }
@@ -102,7 +106,7 @@ export const scan = makeScene({
   alt: `Customer requests that miss, second by second, while an export reads all 10,000 cards once through the cache between 60 and 70 seconds; 30-second copies and room for 3,000 cards. ${scanText(simulated.policies)}.`,
   altFor: v => v === 'long' ? `The same export with hour-long copies and room for 2,000 cards. ${scanText(simulated.longLived)}.` : `Customer requests that miss, second by second, while an export reads all 10,000 cards once through the cache between 60 and 70 seconds; 30-second copies and room for 3,000 cards. ${scanText(simulated.policies)}.`,
   textAlternative: `30-second copies, room for 3,000 cards: ${scanText(simulated.policies)}. Hour-long copies, room for 2,000 cards: ${scanText(simulated.longLived)}.`,
-  caption: 'An export reads every card once, 1,000 a second, through the same cache-aside path as customers. The lines show the share of customer requests that miss, simulated.',
+  caption: 'An export reads every card once, 1,000 a second, through the same cache-aside path as customers, simulated with the same rooms as the policy comparison: 3,000 cards for 30-second copies, 2,000 for hour-long ones. The lines show the share of customer requests that miss.',
 });
 
 // ---- A large value against many cards ------------------------------------------------
@@ -118,13 +122,13 @@ function drawFeed(t, variant, small) {
   const arrive = phase(t, 0.08, 0.3), settle = phase(t, 0.3, 0.45);
   const gridW = cols * (cell + gap) - gap, gridH = rows * (cell + gap) - gap;
   let marks = '', labels = '';
-  labels += text(X0, Y0 - 52, small ? 'A full cache: each square is 15 cards' : 'A full cache: room for 3,000 cards, each square is 15', { size: 15, colour: '--muted', anchor: 'start' });
+  labels += text(X0, Y0 - 52, small ? 'A full cache: each square is 15 cards' : 'A full cache: room for 3,000 cards, each square 15 cards', { size: 15, colour: '--muted', anchor: 'start' });
   // The feed's room: the least recently used squares, at the end of the grid.
   for (let i = 0; i < total; i++) {
     const x = X0 + (i % cols) * (cell + gap), y = Y0 + Math.floor(i / cols) * (cell + gap);
     const displaced = keep && i >= total - feedSquares && settle > 0;
-    if (displaced) marks += `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="2" fill="var(--c2)" opacity="${(0.3 + 0.55 * settle).toFixed(2)}"/>`;
-    else marks += `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="2" fill="var(--cache)" opacity="0.8"/>`;
+    if (displaced) marks += `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="2" fill="var(--c2)"${settle < 1 ? ` opacity="${(0.3 + 0.7 * settle).toFixed(2)}"` : ''}/>`;
+    else marks += `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="2" fill="var(--cache)"/>`;
   }
   if (keep && settle > 0) {
     const i0 = total - feedSquares, fx = X0 + (i0 % cols) * (cell + gap), fy = Y0 + Math.floor(i0 / cols) * (cell + gap);
@@ -132,8 +136,9 @@ function drawFeed(t, variant, small) {
     marks += pulse(t * 10, 4.5, fx, fy, '--c2', 10);
   }
   // The feed arriving.
-  const from = [W - 110, Y0 - 70], to = keep ? [Math.min(X0 + gridW - 30, W - 90), Y0 + gridH - 10] : [X0 + gridW - 120, Y0 + gridH + 30];
-  if (arrive > 0 && arrive < 1) labels += chip(from[0] + (to[0] - from[0]) * ease(arrive), from[1] + (to[1] - from[1]) * ease(arrive), 'price feed 1.6 MB', '--c2', { size: 15 });
+  // It travels in below the grid, so it never sits on the squares.
+  const from = [X0, Y0 + gridH + 30], to = [X0 + gridW, Y0 + gridH + 30];
+  if (arrive > 0 && arrive < 1) labels += chip(from[0] + (to[0] - from[0]) * ease(arrive), from[1], 'price feed 1.6 MB', '--c2', { size: 15, anchor: arrive < 0.5 ? 'start' : 'end' });
   if (!keep && arrive >= 1) labels += chip(X0 + gridW, Y0 + gridH + 30, 'feed over 64 KB: sent, not kept', '--c2', { anchor: 'end', size: 15 });
   // The balance of work saved.
   const by = Y0 + gridH + (small ? 110 : 96), bx0 = small ? X0 : 290, bx1 = small ? 410 : 700;
@@ -147,12 +152,14 @@ function drawFeed(t, variant, small) {
     const yy = by + i * (small ? 62 : 46);
     if (small) labels += text(bx0, yy - 20, `${r.name}${r.on ? ' (kept)' : ''}`, { size: 15, anchor: 'start' });
     else labels += text(bx0 - 16, yy + 5, `${r.name}${r.on ? ' (kept)' : ''}`, { size: 16, anchor: 'end' });
-    marks += bar(bx0, Math.max(bx0 + 2, sc(r.ms * b)), yy, r.colour, 16, r.on ? 0.9 : 0.4);
+    // The kept side is filled; the side given up is an outline.
+    const bx = Math.max(bx0 + 2, sc(r.ms * b));
+    marks += r.on ? bar(bx0, bx, yy, r.colour, 16) : `<rect x="${bx0}" y="${yy - 8}" width="${(bx - bx0).toFixed(1)}" height="16" rx="4" fill="none" stroke="var(${r.colour})" stroke-width="2"/>`;
     if (b >= 1) labels += sc(r.ms) > bx1 - 160 ? text(bx1, yy - (small ? 20 : 16), `${fmt(r.ms)} ms a second`, { size: 15, anchor: 'end', weight: 600 }) : text(sc(r.ms) + 10, yy + 5, `${fmt(r.ms)} ms a second`, { size: 15, anchor: 'start', weight: 600 });
   });
   if (t >= 0.9) labels += outcomeLine(W, H, keep
-    ? [`Each feed hit saves 150 cards’ work, but it takes the room of ${fmt(PB.feed.cardsOfRoom)}`, `Feed: 150× a card’s work, ${fmt(PB.feed.cardsOfRoom)}× its room`]
-    : [`Refusing the feed keeps ${fmt(PB.displaced.msPerSecond / PB.feed.msPerSecond)} times the work it would save`, `Refusing it keeps ${fmt(PB.displaced.msPerSecond / PB.feed.msPerSecond)}× the work`], small);
+    ? [`Each feed hit saves 150 cards’ work, but it takes the room of ${fmt(PB.feed.cardsOfRoom)}`, `150 cards’ work, ${fmt(PB.feed.cardsOfRoom)} cards’ room`]
+    : [`Refusing the feed keeps ${fmt(PB.displaced.msPerSecond / PB.feed.msPerSecond)} times the work it would save`, `Refusing keeps ${fmt(PB.displaced.msPerSecond / PB.feed.msPerSecond)} times the work`], small);
   return svg(marks + labels, small, W, H);
 }
 export const feed = makeScene({
@@ -186,9 +193,9 @@ function drawSampled(t, variant, small) {
     const x = X0 + (i % cols) * cw + cw / 2, y = Y0 + Math.floor(i / cols) * (ch + 12) + ch / 2;
     const sampled = pick.indexOf(i) >= 0 && s >= (pick.indexOf(i) + 1) / pick.length;
     const gone = i === victim && e >= 1;
-    if (gone) { marks += `<rect x="${x - cw / 2 + 6}" y="${y - ch / 2 + 6}" width="${cw - 12}" height="${ch - 12}" rx="7" fill="none" stroke="var(--miss)" stroke-dasharray="3 4" stroke-width="1.4"/>`; labels += text(x, y + 6, 'evicted', { size: 14, colour: '--miss' }); return; }
+    if (gone) { marks += `<rect x="${x - cw / 2 + 6}" y="${y - ch / 2 + 6}" width="${cw - 12}" height="${ch - 12}" rx="7" fill="none" stroke="var(--muted)" stroke-dasharray="3 4" stroke-width="1.4"/>`; labels += text(x, y + 6, 'evicted', { size: 14, colour: '--muted', weight: 600 }); return; }
     labels += chip(x, y, `${idle} s`, sampled ? '--c1' : '--line', { size: 16 });
-    if (sampled) marks += `<circle cx="${x}" cy="${y}" r="${small ? 34 : 33}" fill="none" stroke="var(--c1)" stroke-width="1.4" opacity="0.6"/>`;
+    if (sampled) marks += `<circle cx="${x}" cy="${y}" r="${small ? 34 : 33}" fill="none" stroke="var(--c1)" stroke-width="1.4"/>`;
   });
   const gridH = Math.ceil(IDLE.length / cols) * (ch + 12);
   const ty = Y0 + gridH + 34;
@@ -213,48 +220,91 @@ export const sampled = makeScene({
 });
 
 // ---- volatile-lru with cards saved without an expiry --------------------------------
+// Squares of 250 cards. At the start: 24 saved with an expiry (teal, with a clock), 16
+// saved earlier without one (plum) and one free place. Then 40 squares of new saves
+// without an expiry (amber) arrive one at a time. Under volatile-lru a new save can only
+// replace a card with an expiry; once those are gone it is refused and drops into the
+// refused pile. Under allkeys-lru it replaces the oldest card of either kind. The drawing
+// rounds; the counters scale to the run's exact counts.
 const V = measured.volatile;
-function drawVolatile(t, variant, small) {
-  const W = small ? 440 : 760, H = small ? 560 : 420;
-  const cols = small ? 8 : 13, cell = small ? 34 : 32, gap = 8;
-  const X0 = small ? 40 : 40, Y0 = small ? 96 : 90;
-  const slots = 41;                                  // squares of 250 cards: the limit
-  const incoming = 40;                               // 10,000 more saves without an expiry
-  const volatile = variant !== 'allkeys';
-  const p = incoming * phase(t, 0.12, 0.8);          // saves so far, in squares of 250
-  // State: 24 squares with an expiry (teal), 16 without (plum), one free.
-  let withExp = 24, without = 16, free = 1, refused = 0, evicted = 0;
-  const order = []; // for allkeys: the oldest square goes first
-  for (let i = 0; i < Math.floor(p); i++) {
-    if (free > 0) { free--; without++; continue; }
-    if (volatile) { if (withExp > 0) { withExp--; evicted++; without++; } else refused++; }
-    else { evicted++; if (withExp > 0) withExp--; else without--; without++; }
+const SLOTS = 41, INCOMING = 40, WITH_EXP = 24, OLD = 16;
+function volatileReplay(isVolatile) {
+  const kinds = [...Array(WITH_EXP).fill('exp'), ...Array(OLD).fill('old'), 'free'];
+  const moves = [];          // for each incoming square: { to: slot index, or -1 if refused }
+  for (let j = 0; j < INCOMING; j++) {
+    let to = kinds.indexOf('free');
+    if (to < 0) to = kinds.indexOf('exp');                       // the oldest with an expiry
+    if (to < 0 && !isVolatile) to = kinds.indexOf('old');        // allkeys: then the oldest of all
+    if (to >= 0) kinds[to] = 'new';
+    moves.push({ to, kinds: [...kinds] });
   }
-  const gridW = cols * (cell + gap) - gap;
+  return moves;
+}
+const replays = { volatile: volatileReplay(true), allkeys: volatileReplay(false) };
+function drawVolatile(t, variant, small) {
+  const isVolatile = variant !== 'allkeys', moves = replays[isVolatile ? 'volatile' : 'allkeys'];
+  const W = small ? 440 : 760;
+  const cols = small ? 8 : 10, cell = small ? 34 : 32, gap = 8, step = cell + gap;
+  const X0 = 40, Y0 = small ? 96 : 100;
+  const p = INCOMING * phase(t, 0.1, 0.84);          // saves so far, in squares of 250
+  const j = Math.min(INCOMING, Math.floor(p)), f = p - j;
+  const kinds = j ? moves[j - 1].kinds : [...Array(WITH_EXP).fill('exp'), ...Array(OLD).fill('old'), 'free'];
+  const refusedSoFar = moves.slice(0, j).filter(m => m.to < 0).length;
+  const gridW = cols * step - gap, gridH = Math.ceil(SLOTS / cols) * step - gap;
+  const slotXY = i => [X0 + (i % cols) * step, Y0 + Math.floor(i / cols) * step];
+  // The refused pile: beside the grid on desktop, below it on a phone.
+  const PX = small ? X0 : X0 + gridW + 70, PY = small ? Y0 + gridH + 54 : Y0, pcols = small ? 8 : 4;
+  const pileXY = k => [PX + (k % pcols) * step, PY + Math.floor(k / pcols) * step];
+  const square = (x, y, kind, opacity = 1) => {
+    const o = opacity < 1 ? ` opacity="${opacity.toFixed(2)}"` : '';
+    if (kind === 'exp') return `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="4" fill="var(--cache)"${o}/>` + path(`M${x + cell / 2} ${y + 8}V${y + cell / 2}L${x + cell / 2 + 7} ${y + cell / 2 + 5}`, { colour: '--color-surface', width: 2 });
+    if (kind === 'old') return `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="4" fill="var(--c3)"${o}/>`;
+    if (kind === 'new') return `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="4" fill="var(--c2)"${o}/>`;
+    if (kind === 'refused') return `<rect x="${x + 1}" y="${y + 1}" width="${cell - 2}" height="${cell - 2}" rx="4" fill="none" stroke="var(--miss)" stroke-width="2"${o}/>` + path(`M${x + 10} ${y + 10}L${x + cell - 10} ${y + cell - 10}M${x + cell - 10} ${y + 10}L${x + 10} ${y + cell - 10}`, { colour: '--miss', width: 2 });
+    return `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="4" fill="none" stroke="var(--line)" stroke-dasharray="3 3"/>`;
+  };
   let marks = '', labels = '';
   labels += text(X0, Y0 - 44, small ? 'Memory at the limit: 250 cards a square' : 'Memory at the limit: each square is 250 cards', { size: 15, colour: '--muted', anchor: 'start' });
-  for (let i = 0; i < slots; i++) {
-    const x = X0 + (i % cols) * (cell + gap), y = Y0 + Math.floor(i / cols) * (cell + gap);
-    const kind = i < withExp ? 'exp' : i < withExp + without ? 'none' : 'free';
-    if (kind === 'exp') { marks += `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="4" fill="var(--cache)" opacity="0.85"/>`; marks += path(`M${x + cell / 2} ${y + 8}V${y + cell / 2}L${x + cell / 2 + 7} ${y + cell / 2 + 5}`, { colour: '--color-surface', width: 2 }); }
-    else if (kind === 'none') marks += `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="4" fill="var(--c3)" opacity="0.85"/>`;
-    else marks += `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="4" fill="none" stroke="var(--line)" stroke-dasharray="3 3"/>`;
+  kinds.forEach((k, i) => { const [x, y] = slotXY(i); marks += square(x, y, k); });
+  if (!isVolatile || refusedSoFar || (j < INCOMING && moves[j].to < 0)) labels += text(PX, PY - 20, 'refused saves', { size: 15, colour: refusedSoFar ? '--miss' : '--muted', anchor: 'start', weight: 600 });
+  for (let k = 0; k < refusedSoFar; k++) { const [x, y] = pileXY(k); marks += square(x, y, 'refused'); }
+  if (!isVolatile && t >= 0.84) labels += text(PX, PY + 6, 'none', { size: 15, colour: '--muted', anchor: 'start' });
+  // The save in flight: from above the grid to its place, or bounced into the pile.
+  if (j < INCOMING && p > 0) {
+    const m = moves[j], from = [X0 + gridW + 16, Y0];
+    const to = m.to >= 0 ? slotXY(m.to) : pileXY(refusedSoFar);
+    const e = ease(f);
+    if (m.to < 0 && f > 0.5) {
+      // Bounce: it reaches the grid's edge, is turned away and drops into the pile.
+      const edge = [X0 + gridW + 12, Y0 + 10], g = ease((f - 0.5) / 0.5);
+      marks += square(edge[0] + (to[0] - edge[0]) * g, edge[1] + (to[1] - edge[1]) * g, 'refused');
+    } else if (m.to < 0) {
+      const edge = [X0 + gridW + 12, Y0 + 10], g = ease(f / 0.5);
+      marks += square(from[0] + (edge[0] - from[0]) * g, from[1] + (edge[1] - from[1]) * g, 'new');
+    } else marks += square(from[0] + (to[0] - from[0]) * e, from[1] + (to[1] - from[1]) * e, 'new');
   }
-  const gridH = Math.ceil(slots / cols) * (cell + gap) - gap;
   // Key.
-  const ky = Y0 + gridH + 40;
-  marks += `<rect x="${X0}" y="${ky - 14}" width="18" height="18" rx="3" fill="var(--cache)" opacity="0.85"/>`; labels += text(X0 + 28, ky + 1, 'saved with an expiry', { size: 15, anchor: 'start', colour: '--muted' });
-  const k2x = small ? X0 : X0 + 230, k2y = small ? ky + 28 : ky;
-  marks += `<rect x="${k2x}" y="${k2y - 14}" width="18" height="18" rx="3" fill="var(--c3)" opacity="0.85"/>`; labels += text(k2x + 28, k2y + 1, 'saved without one', { size: 15, anchor: 'start', colour: '--muted' });
-  // Counters.
-  const cy = small ? ky + 80 : ky + 56;
-  // Counters scale the drawing's squares to the run's exact counts.
-  const finalRefused = volatile ? incoming - 1 - 24 : 0, finalEvicted = volatile ? 24 : incoming - 1;
-  const evictedN = Math.round((volatile ? V.evicted : V.allkeysEvicted) * evicted / finalEvicted), refusedN = finalRefused ? Math.round(V.refused * refused / finalRefused) : 0;
-  labels += text(X0, cy, `saves attempted: ${fmt(Math.min(V.attempted, Math.floor(p) * 250))}`, { size: 17, anchor: 'start' });
+  const ky = small ? Y0 + gridH + 54 + (isVolatile ? 3 : 1) * step + 10 : Y0 + gridH + 40;
+  const keys = [['exp', 'saved with an expiry'], ['old', 'saved earlier without one'], ['new', 'saved now, without one'], ['refused', 'refused']];
+  keys.forEach(([k, label], i) => {
+    const kx = small ? X0 : X0 + [0, 230, 470, 0][i], kyy = small ? ky + i * 28 : ky + (i === 3 ? 30 : 0);
+    if (!isVolatile && k === 'refused') return;
+    marks += k === 'exp' ? `<rect x="${kx}" y="${kyy - 14}" width="18" height="18" rx="3" fill="var(--cache)"/>`
+      : k === 'old' ? `<rect x="${kx}" y="${kyy - 14}" width="18" height="18" rx="3" fill="var(--c3)"/>`
+      : k === 'new' ? `<rect x="${kx}" y="${kyy - 14}" width="18" height="18" rx="3" fill="var(--c2)"/>`
+      : `<rect x="${kx + 1}" y="${kyy - 13}" width="16" height="16" rx="3" fill="none" stroke="var(--miss)" stroke-width="2"/>`;
+    labels += text(kx + 28, kyy + 1, label, { size: 15, anchor: 'start', colour: '--muted' });
+  });
+  // Counters, scaled from the drawing's squares to the run's exact counts.
+  const cy = small ? ky + 4 * 28 + 24 : ky + 90;
+  const evictedSq = moves.slice(0, j).filter((m, i) => m.to >= 0 && i > 0).length;  // the first save took the free place
+  const finalEvicted = moves.filter((m, i) => m.to >= 0 && i > 0).length, finalRefused = moves.filter(m => m.to < 0).length;
+  const evictedN = Math.round((isVolatile ? V.evicted : V.allkeysEvicted) * evictedSq / finalEvicted), refusedN = finalRefused ? Math.round(V.refused * refusedSoFar / finalRefused) : 0;
+  labels += text(X0, cy, `saves attempted: ${fmt(Math.min(V.attempted, j * 250))}`, { size: 17, anchor: 'start' });
   labels += text(X0, cy + 30, `evicted: ${fmt(evictedN)}`, { size: 17, anchor: 'start' });
   labels += text(small ? X0 : X0 + 300, small ? cy + 60 : cy + 30, `refused: ${fmt(refusedN)}`, { size: 17, anchor: 'start', weight: refusedN ? 600 : 400, colour: refusedN ? '--miss' : '--ink' });
-  if (t >= 0.9) labels += outcomeLine(W, H, volatile
+  const H = cy + (small ? 130 : 90);
+  if (t >= 0.9) labels += outcomeLine(W, H, isVolatile
     ? [`volatile-lru evicted every card with an expiry, then refused ${fmt(V.refused)} saves`, `Then ${fmt(V.refused)} saves refused`]
     : ['allkeys-lru evicts whatever is oldest; nothing is refused', 'allkeys-lru: nothing refused'], small);
   return svg(marks + labels, small, W, H);
@@ -272,5 +322,5 @@ export const volatile = makeScene({
   alt: volatileAlts.volatile,
   altFor: v => volatileAlts[v] ?? volatileAlts.volatile,
   textAlternative: `volatile-lru: ${volatileAlts.volatile} allkeys-lru: ${volatileAlts.allkeys}`,
-  caption: 'A cache at its limit receives 10,000 cards saved without an expiry. The counts are from runs on a test Redis 7.0.15 server; the drawing rounds to 250 cards a square.',
+  caption: 'A cache at its limit receives 10,000 cards saved without an expiry. The counts are from runs on a test Redis 7.0.15 server; the drawing rounds to 250 cards a square, and a crossed square is a save Redis refused.',
 });
