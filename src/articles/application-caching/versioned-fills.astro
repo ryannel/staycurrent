@@ -17,7 +17,6 @@ const publishSimple = region(fillCode, 'publish-simple');
 const runScripts = region(fillCode, 'run-scripts');
 const fillClass = region(fillCode, 'fill-class');
 const revision = region(fillCode, 'revision');
-const revisionRun = region(fillCode, 'revision-run');
 const test = region(testCode, 'test');
 const reserve = `# On a miss, before reading the database:
 SET card:north:mug filling:<random> NX PX 200
@@ -31,7 +30,7 @@ RETURNING revision;   -- 2: carried to the invalidation`;
 
 <p>North’s blue mug costs £20, and north keeps a cached copy of its product card for 30 seconds. Now the price changes to £22. The update commits, and the shop deletes the cached card so the next visitor gets a fresh one. A moment later the card says £20 again, and it goes on saying so for half a minute while checkout charges £22. No command failed and nothing was logged.</p>
 
-<p>That is the <strong>late save</strong>, the one way a cache that deletes on every change can still keep an old price. There are two guards worth knowing. The first half of this article slows the late save down until you can see it, then builds a <strong>fill token</strong>, the guard north uses. The second half covers the other guard, remembered revisions, and when to prefer it.</p>
+<p>That is the <strong>late save</strong>, the one way a cache that deletes on every change can still keep an old price. There are two guards worth knowing. The first half of this article slows the late save down until you can see it, then builds a <strong>fill token</strong>, the guard north uses. The second half covers the other guard, remembered revisions, and when to prefer it: most shops will want the token, and revisions suit those whose writers already number their changes.</p>
 
 <h2 id="late-save">The late save, in slow motion</h2>
 
@@ -85,7 +84,7 @@ RETURNING revision;   -- 2: carried to the invalidation`;
 
 <Code code={publishSimple} lang="python" theme="css-variables" />
 
-<p>None of this is new. Facebook’s memcache, described by Nishtala and colleagues in 2013, hands a client a <strong>lease</strong> on a miss: a token bound to the key that the client must present to set the value, and that a delete invalidates. Many sources use “lease” for what this article calls a fill token. Memcached’s meta protocol offers the same pieces.</p>
+<p>None of this is new. Facebook’s memcache, described by Nishtala and colleagues in 2013, hands a client a <strong>lease</strong> on a miss: a token bound to the key that the client must present to set the value, and that a delete invalidates. Many sources use “lease” for what this article calls a fill token.</p>
 
 <p>One rule comes with the token. Everything that reads the key, including other services and bulk lookups, must recognise <code>filling:</code> and treat it as a miss. Roll that out to every reader before any writer starts reserving, or old code will show the token’s text where a card should be.</p>
 
@@ -111,9 +110,9 @@ RETURNING revision;   -- 2: carried to the invalidation`;
 
 <p><strong>Reserve after reading.</strong> Server A reads £20 first. The price commits, and the delete finds nothing to remove. Only then does A reserve, which succeeds on the empty key, and publishes. A fresh token has given permission to an old read. The token must go in before the read, because only then can a delete during the read revoke it.</p>
 
-<p>This one hides in ordinary code, because “the read” means the moment from which the read can see commits, not the line that sends the query. Under repeatable read, the default in MySQL’s InnoDB, a transaction’s snapshot is fixed by its first read. A framework that opens a transaction at the start of each request, such as Spring’s <code>@Transactional</code> or Django’s <code>ATOMIC_REQUESTS</code>, can therefore give the card query a snapshot older than the reserve. Run the fill’s read in a transaction of its own, begun after the reserve. PostgreSQL’s default, read committed, takes a fresh snapshot for each statement, so there a single query sent after the reserve is enough.</p>
+<p>This one hides in ordinary code. Under repeatable read, the default in MySQL’s InnoDB, a transaction’s snapshot is fixed by its first read, so a framework that opens a transaction at the start of each request (Spring’s <code>@Transactional</code>, Django’s <code>ATOMIC_REQUESTS</code>) can give the card query a snapshot older than the reserve. Run the fill’s read in a transaction of its own, begun after the reserve.</p>
 
-<p><strong><code>WATCH</code> on the key.</strong> Redis’s <code>WATCH</code> is its check-and-set: a transaction aborts if a watched key is modified before <code>EXEC</code>. It catches another server saving a card in between. But here only a delete lands in the gap, the key was already empty, and deleting an empty key modifies nothing, so <code>EXEC</code> runs and saves £20. With a token in the key the same delete does modify it, and <code>EXEC</code> refuses. <code>WATCH</code> also needs one connection held for the whole database read, which a shared connection pool does not give you.</p>
+<p><strong><code>WATCH</code> on the key.</strong> Redis’s <code>WATCH</code> is its check-and-set: a transaction aborts if a watched key is modified before <code>EXEC</code>. It catches another server saving a card in between. But here only a delete lands in the gap, the key was already empty, and deleting an empty key modifies nothing, so <code>EXEC</code> runs and saves £20. With a token in the key the same delete does modify it, and <code>EXEC</code> refuses.</p>
 
 <p><strong>A separate lock.</strong> Server A takes a lock in another key, such as <code>lock:card:north:mug</code>, reads £20, and saves only if it still holds the lock. The delete removes the card’s key and never touches the lock, so A’s check passes.</p>
 
@@ -139,63 +138,58 @@ RETURNING revision;   -- 2: carried to the invalidation`;
 
 <p>Every guard here depends on something the cache remembers, and caches forget by design: entries expire and are evicted, servers restart empty, and operators flush everything. So the rule is that whenever the cache cannot tell whether it heard a revocation, the save must be refused.</p>
 
-<p>The token meets this for lost state by construction. A token that has expired, been evicted or vanished in a restart cannot match, so the publish returns 0.</p>
+<p>The token meets this for forgetting by construction. A token that has expired, been evicted or vanished in a restart cannot match, so the publish returns 0. The dangerous direction is remembering too much, and a failover shows how.</p>
 
-<p>Getting state back is the dangerous direction. If the cache returns to a moment before the delete, A’s token is back and matches again, and two ordinary events do that. A restart from a <strong>snapshot</strong>, the file Redis can write to disk, reloads whatever it held, including a token a delete removed afterwards. And in a <strong>failover</strong>, when a replica (a second server that copies the first) takes over from a failed primary, the replica may not yet have received the delete, because Redis copies writes to replicas asynchronously. The <code>WAIT</code> command makes losing a delete much less likely by waiting for replicas to acknowledge it, but Redis’s replication guide is clear that it does not make it certain.</p>
+<p>Redis copies writes to a <strong>replica</strong>, a second server that holds a copy, and does so asynchronously. Server A reserves the key on the primary and the token is copied across. The price change’s delete removes the token on the primary, but the primary fails before it passes the delete on. The replica takes over still holding A’s token, and when A publishes its £20 card, the token matches.</p>
 
 <VersionedFigure kind="failover" number={7} />
 
-<p>Expiry still runs on the clock, so a restored token matters only if it is alive when A publishes. The longer the lifetime and the faster the failover, the likelier that is, and the fix costs a line.</p>
+<p>Restoring a <strong>snapshot</strong>, the file Redis can write to disk, does the same: it reloads every token that existed when the file was written, including one a delete removed afterwards. The <code>WAIT</code> command, which waits for replicas to acknowledge a write, makes losing a delete much less likely, but Redis’s replication guide is clear that it does not make it certain. And expiry still runs on the clock, so a restored token matters only if it is alive when A publishes. With a 200 ms token that window is narrow, and it widens as lifetimes grow and failovers get faster.</p>
 
-<p>The fix is to make a token usable only on the server, and in the run of that server, that wrote it. Every time a Redis server starts it gives itself a <code>run_id</code>, 40 random hexadecimal characters, which <code>INFO server</code> reports. A restart gets a new one, and a promoted replica has its own. The reservation writes the <code>run_id</code> into the token, as <code>filling:&lt;random&gt;:&lt;run_id&gt;</code>, and the publish and release compare it with the current one. These are the three scripts as north runs them:</p>
+<p>The fix is to make a token usable only on the server, and in the run of that server, that wrote it. Every time a Redis server starts it gives itself a <code>run_id</code>, 40 random hexadecimal characters that <code>INFO server</code> reports. A restart gets a new one, and so does a promoted replica. The reservation writes the <code>run_id</code> into the token, and the publish and release compare it with the current one. These are the three scripts as north runs them:</p>
 
 <Code code={runScripts} lang="python" theme="css-variables" />
 
-<p>With this change a publish after a snapshot restore or on a promoted replica is refused, and the restored token sits there until its lifetime runs out. This is also why the script cannot be replaced by the <code>IFEQ</code> option that Redis 8.4 and Valkey 8.1 added to <code>SET</code>, which writes only if the key holds the value you send. The client sends the token as written, old <code>run_id</code> and all, and a restored or promoted copy holds exactly that. (Redis 7 rejects <code>IFEQ</code> as a syntax error.)</p>
+<p>A publish after a snapshot restore or on a promoted replica is now refused, and the restored token sits there until its lifetime runs out. This is also why the <code>IFEQ</code> option that Redis 8.4 and Valkey 8.1 added to <code>SET</code>, which writes only if the key holds the value you send, cannot replace the script: the client sends the token as written, old <code>run_id</code> and all, and a restored copy holds exactly that.</p>
 
-<p>Restored state brings back cards as well as tokens, by either route. A snapshot restores every card it held, and a promoted replica may hold a card whose delete it never received. Each lives out the rest of its 30 seconds, and no check at the save can touch it, because nobody is saving. Running without persistence, or flushing on restart, answers the snapshot case but not failover. For that, replay recent invalidations to the new primary before it serves, as <a href={hrefFor('operating-caches')}>Operating a cache</a> describes.</p>
+<p>Restored state brings back cards as well as tokens. A snapshot restores every card it held, and a promoted replica may hold a card whose delete it never received. Each lives out the rest of its 30 seconds, and no check at the save can touch it, because nobody is saving. Running without persistence answers the snapshot case but not failover. For that, replay recent invalidations to the new primary before it serves, as <a href={hrefFor('operating-caches')}>Operating a cache</a> describes.</p>
 
-<p>The rule covers a publish whose outcome is unknown, too. If the publish times out, it may or may not have run. Server A can repeat the same conditional publish, or give up and let the next miss fill. It must never fall back to a plain <code>SET</code>, which is the original race. A script Redis has forgotten after a restart (a <code>NOSCRIPT</code> error) is loaded again and retried the same way. If the first attempt did run, the repeat returns 0, so count it as unknown rather than refused.</p>
+<p>The rule covers a publish whose outcome is unknown, too. If the publish times out, it may or may not have run. Server A can repeat the same conditional publish, or give up and let the next miss fill, but it must never fall back to a plain <code>SET</code>, which is the original race. If the first attempt did run, the repeat returns 0, so count it as unknown rather than refused.</p>
 
 <h2 id="revisions">The alternative: comparing source revisions</h2>
 
-<p>The token remembers permission. The other design remembers what the cache has heard, and suits systems whose writers already number their changes. Every committed change to the mug gets a <strong>revision</strong>, a number that goes up with each change. The card carries the revision it was built from, and every invalidation carries the revision it is about. As it deletes the card, the invalidation leaves that number behind in a second key, <code>rev:north:mug</code>, and the publish refuses any card older than the newest revision heard. Such a record is called an <strong>invalidation marker</strong>. Uber’s CacheFront writes them into its Redis cache, and Meta describes a version field for the same purpose, so that older data never overwrites newer.</p>
+<p>The token remembers permission. The other design remembers what the cache has heard, and suits systems whose writers already number their changes. Every committed change to the mug gets a <strong>revision</strong>, a number that goes up with each change. The card carries the revision it was built from, and every invalidation carries the revision it is about. As it deletes the card, the invalidation leaves that number behind in a second key, <code>rev:north:mug</code>, and the publish refuses any card older than the newest revision heard. Such a record is called an <strong>invalidation marker</strong>. Uber’s CacheFront writes them into its Redis cache, and Meta describes a version field for the same purpose.</p>
 
 <Code code={revision} lang="python" theme="css-variables" />
 
-<p>Invalidations can arrive out of order, when an outbox worker retries or two workers share a queue, so revision 1’s invalidation can arrive after revision 2’s. The script therefore keeps the larger number and never lowers it. A version that simply overwrote it would drop it back to 1 and let the £20 card in. The first tab of Figure 8 plays this order.</p>
+<p>Invalidations can arrive out of order, when an outbox worker retries or two workers share a queue, so revision 1’s invalidation can arrive after revision 2’s. The script therefore keeps the larger number and never lowers it. A version that simply overwrote it would drop it back to 1 and let the £20 card in.</p>
 
 <h3 id="revision-records">What the records need</h3>
 
-<p>The design stands or falls on the record of the newest revision. If the record of revision 2 disappears, the script reads the missing record as 0, “nothing heard”, and saves A’s revision 1 card. That happens when the record expires and when the cache is flushed, and the second tab of Figure 8 shows it. Refusing whenever the record is missing would be safe but would refuse every fill after a restart, when every record is missing. So the records must never be lost while the server runs, which brings five rules:</p>
-
-<ul>
-<li><strong>No expiry, and an eviction policy that cannot choose them.</strong> Redis’s <code>volatile-lru</code> evicts only keys that have an expiry. The cards have one and the records do not, so it suits; <code>allkeys-lru</code> does not.</li>
-<li><strong>No flushing and no change of policy while the server runs.</strong> <code>FLUSHALL</code> and <code>FLUSHDB</code> forget every record but keep the <code>run_id</code>, so nothing would notice.</li>
-<li><strong>Room for them, for good.</strong> There is one small record for every product that has ever changed, and none goes away. Under a <code>volatile</code> policy, once no key with an expiry is left to evict, Redis refuses writes, and the invalidation fails before it deletes the card. Size the cache for the records, and retry a failed invalidation from the outbox rather than treating it as done.</li>
-<li><strong>An invalidation creates a missing record rather than skipping it.</strong> It must never pass without leaving its revision behind.</li>
-<li><strong>One hash slot per card on a Redis Cluster.</strong> A cluster decides which server holds a key by hashing its name, and each script touches two keys, so both must hash to the same place. If part of a name is in braces, a hash tag, only that part is hashed, so <code>card:&#123;north:mug&#125;</code> and <code>rev:&#123;north:mug&#125;</code> land together.</li>
-</ul>
-
-<p>The token uses one key and has none of these costs. One loss remains: a restart or failover forgets records without the server knowing. The <code>run_id</code> catches that again. A fill notes the server’s <code>run_id</code> before it reads the database, and the publish refuses if it has changed:</p>
-
-<Code code={revisionRun} lang="python" theme="css-variables" />
+<p>The design stands or falls on the record of the newest revision. If the record of revision 2 disappears, the script reads the missing record as 0, “nothing heard”, and saves A’s revision 1 card. Refusing whenever a record is missing would be safe, but it would refuse every fill after a restart, when every record is missing. So the records must never be lost while the server runs, and a restart that loses them has to be caught another way.</p>
 
 <VersionedFigure kind="revisions" number={8} />
 
-<p>A fill that began after the restart is safe to accept. Every change the restart made the cache forget had committed before that fill read the database, so its card already includes them, and any change that could make its card old is still to come and will be recorded.</p>
+<p>Keeping the records costs something the token does not:</p>
+
+<ul>
+<li><strong>They must not expire, be evicted or be flushed.</strong> Redis’s <code>volatile-lru</code> evicts only keys that have an expiry, so it suits: the cards have one and the records do not. <code>allkeys-lru</code> does not. <code>FLUSHALL</code> and <code>FLUSHDB</code> forget every record but keep the <code>run_id</code>, so nothing would notice.</li>
+<li><strong>There must be room for them.</strong> Every product that has ever changed keeps one small record. Under a <code>volatile</code> policy, once no key with an expiry is left to evict, Redis refuses writes, and the invalidation fails before it deletes the card, so size the cache for the records and retry a failed invalidation from the outbox.</li>
+<li><strong>An invalidation creates a missing record</strong> rather than skipping it.</li>
+<li><strong>On a Redis Cluster, the card and its record must share a hash slot.</strong> A cluster picks the server for a key by hashing its name, and each script touches both keys. Braces mark the part of a name that is hashed, a hash tag, so <code>card:&#123;north:mug&#125;</code> and <code>rev:&#123;north:mug&#125;</code> land together.</li>
+</ul>
+
+<p>The records that a restart or failover forgets are caught with the <code>run_id</code> again. A fill notes the server’s <code>run_id</code> before it reads the database, and the publish refuses if it has changed. A fill that began after the restart is safe to accept: every change the restart made the cache forget had committed before that fill read the database, so its card already includes them, and any change that could make its card old is still to come and will be recorded.</p>
 
 <p>What revisions buy is reach beyond the cache’s own history. Once the cache has heard of revision 2, it refuses a revision 1 card from any source, including a fill that read a lagging replica after the delete, which the token would accept. The reach has an edge: right after a restart the cache has heard nothing, so such a fill is accepted until the next invalidation for that product arrives.</p>
-
-<p>Both designs assume the update deletes the card. A shop that instead saves the new card, often called write-through, has a second race, between writers: two price changes that commit £21 and then £22 can have their saves land the other way round, and neither design orders them. The token still guards such a shop’s fills, because a writer’s save replaces any token and so refuses a late fill’s publish. Ordering the writers needs a cache that compares versions, so older data never overwrites newer, whoever wrote it.</p>
 
 <h2 id="revision-source">Where the revision comes from</h2>
 
 <p>The record and the card compare numbers that come from different places, the invalidation and the fill. They are comparable only if both come from one ordering of the mug’s changes, and the only ordering everyone agrees on is the order in which the database committed them.</p>
 
-<p>The application’s clock does not qualify. Uber reported this from production. In CacheFront, an invalidation replaces the cached entry with a marker that carries a timestamp and expires after a while, and a fill is accepted only if its own timestamp is newer. The first markers were stamped with the current time when the invalidation was written, while fills carried the database’s commit timestamps. A marker stamped “now” is later than the commit it is about and later than any commit a fill of that row can carry until another write happens, so every fill was refused, and misses rose until the markers expired. Uber’s fix was to stamp markers with the commit timestamp from the storage engine. The lesson is that the number must be the change’s position in commit order, not the time anyone handled it.</p>
+<p>The application’s clock does not qualify. Uber reported this from production: CacheFront’s first markers were stamped with the time the invalidation was written, while fills carried the database’s commit timestamps. A marker stamped “now” is later than any commit a fill of that row can carry, so every fill was refused until the markers expired. Uber’s fix was to stamp markers with the commit timestamp from the storage engine. The number must be the change’s position in commit order, not the time anyone handled it.</p>
 
-<p>PostgreSQL offers a tempting number. Every row version records, in a hidden column called <code>xmin</code>, the ID of the transaction that wrote it. But transaction IDs are handed out when a transaction first writes, not when it commits, so they need not follow commit order. Suppose transaction T2 begins first and writes the spoon, and is given ID 739. Then T1 is given 740 and changes the mug to £22. T2 now tries to rename the mug and must wait, because T1 holds the mug’s row lock. T1 commits, and only then does T2’s rename go ahead. The mug’s <code>xmin</code> goes from 740 down to 739, though the second change came later. IDs also wrap around, so two IDs about two billion apart can no longer be ordered, and they cannot serve as a version for long.</p>
+<p>PostgreSQL offers a tempting number. Every row version records, in a hidden column called <code>xmin</code>, the ID of the transaction that wrote it. But transaction IDs are handed out when a transaction first writes, not when it commits, so they need not follow commit order. Suppose transaction T2 begins first and writes the spoon, and is given ID 739. Then T1 is given 740 and changes the mug to £22. T2 now tries to rename the mug and must wait, because T1 holds the mug’s row lock. T1 commits, and only then does T2’s rename go ahead. The mug’s <code>xmin</code> goes from 740 down to 739, though the second change came later.</p>
 
 <VersionedFigure kind="xmin" number={9} />
 
@@ -203,9 +197,7 @@ RETURNING revision;   -- 2: carried to the invalidation`;
 
 <Code code={revisionUpdate} lang="sql" theme="css-variables" />
 
-<p>The update locks the mug’s row, so a second update of the same row waits for the first to commit and then increments the committed value. That holds under PostgreSQL’s default isolation level, read committed. Under repeatable read or serializable the second update fails with a serialisation error instead, and the application retries it.</p>
-
-<p>Three details keep the number honest. The revision must cover the whole card: if the card shows whether the mug is in stock, from another table, a change to that must raise the mug’s revision in the same transaction. The fill must read the revision in the same statement as the card’s data, so the two describe the same moment. And the number must travel from the commit to the invalidation, for example in the outbox row, written in the same transaction as the change, that the worker later turns into a delete.</p>
+<p>The update locks the mug’s row, so a second update of the same row waits for the first to commit and then increments the committed value. (Under PostgreSQL’s stricter isolation levels the second update fails instead, and the application retries it.) The revision must also cover the whole card, so a change to the stock that the card shows raises the mug’s revision in the same transaction. And it must travel from the commit to the invalidation, for example in the outbox row, written in the same transaction as the change, that the worker later turns into a delete.</p>
 
 <h2 id="choosing">Choosing between a token and revisions</h2>
 
@@ -223,15 +215,15 @@ RETURNING revision;   -- 2: carried to the invalidation`;
 <tr><th scope="row">Fill from a lagging replica</th><td>Accepted</td><td>Refused once a newer revision is heard</td></tr>
 </tbody></table></div>
 
-<p>For the mug’s card, north chooses the token. It asks nothing of the code that changes prices, and losing its state is safe by construction. Its one operational requirement is the <code>run_id</code>, a line in each script. Revisions suit a system whose writers already produce commit-order revisions, and whose fills read replicas. Neither design helps with a delete that has not arrived yet, which is a matter of how invalidations are delivered.</p>
+<p>For the mug’s card, north chooses the token. It asks nothing of the code that changes prices, and losing its state is safe by construction. Revisions suit a system whose writers already produce commit-order revisions, and whose fills read replicas. Neither design helps with a delete that has not arrived yet, which is a matter of how invalidations are delivered.</p>
+
+<p>Both designs also assume the update deletes the card. A shop that instead saves the new card, often called write-through, has a second race between writers, which neither design orders: two price changes that commit £21 and then £22 can have their saves land the other way round. The token still guards such a shop’s fills, because a writer’s save replaces any token and so refuses a late fill’s publish.</p>
 
 <h2 id="testing">Testing the competing orders</h2>
 
-<p>A test that fills the mug’s card and reads it back passes for every version in this article, including the plain <code>SET</code> we started with. Nothing happens between the read and the save, so there is nothing for a guard to catch. The difference appears only when a delete lands in that gap, and a test has to put it there on purpose.</p>
+<p>A test that fills the mug’s card and reads it back passes for every version in this article, including the plain <code>SET</code> we started with, because nothing happens between the read and the save. The difference appears only when a delete lands in that gap, and a test has to put it there on purpose. Running threads and hoping they collide will not do it, since the gap is a few milliseconds. Instead, drive the steps yourself, in order, waiting for each reply before the next, and model the database as data the test controls so that “the price commits” is a step the test takes.</p>
 
-<p>Running threads and hoping they collide will not do it: the gap is a few milliseconds and most runs miss it. Instead, drive the steps yourself, in order, waiting for each reply before the next, and model the database as data the test controls so that “the price commits” is a step the test takes.</p>
-
-<p>The tests drive the token through one small class, <code>Fill</code>, which holds one attempt’s random value and sends the three scripts. Beside it is <code>guarded_card</code>, the guard in a whole read path. This version is deliberately bare: no time limits, and a Redis error fails the request. It uses redis-py’s default client, which returns bytes, so it tests for <code>b"filling:"</code>.</p>
+<p>The tests drive the token through one small class, <code>Fill</code>, which holds one attempt’s random value and sends the three scripts. It uses redis-py’s default client, which returns bytes, so it tests for <code>b"filling:"</code>.</p>
 
 <Code code={fillClass} lang="python" theme="css-variables" />
 
@@ -241,19 +233,9 @@ RETURNING revision;   -- 2: carried to the invalidation`;
 
 <TestSteps number={10} />
 
-<p>Keep the second kind of test. It proves the schedule really reproduces the race, so a guard that passes is passing for the right reason. The fixture is named <code>redis_cache</code> because pytest already has a built-in fixture called <code>cache</code>, and it refuses to run against a Redis that is not empty, so the tests cannot touch real data.</p>
+<p>Keep the second kind of test. It proves the schedule really reproduces the race, so a guard that passes is passing for the right reason. The fixture refuses to run against a Redis that is not empty, so the tests cannot touch real data.</p>
 
-<p>The same approach covers the other orders in this article:</p>
-
-<ul>
-<li><strong>Publish first.</strong> Reserve, read, publish, commit, delete. The publish succeeds and the delete leaves the key empty.</li>
-<li><strong>Lost token.</strong> Reserve, read, let the token expire, reserve again, read again, publish both. The old token fails and the new one succeeds.</li>
-<li><strong>Failed fill.</strong> Reserve, let the read fail, release. The key is empty and the next reserve succeeds; a release after someone else has reserved changes nothing.</li>
-<li><strong>The look-alikes.</strong> Keep each as a test that must fail if anyone brings it back.</li>
-<li><strong>A different history.</strong> Reserve, restart Redis from a snapshot or promote a replica, then publish. Expect a refusal.</li>
-</ul>
-
-<p>Tests cover only the orders you thought of. In service, count each publish outcome: saved, refused, released, and unknown after a timeout. A rise in refusals after price changes is the guard doing its job. Meta’s Polaris goes further, checking in service that cached values become consistent with the database.</p>
+<p>The same approach covers the other orders: a publish that finishes before the delete, a token that expires and is replaced, a failed fill that releases its token, the four look-alikes (each kept as a test that must fail if anyone brings it back), and a restart from a snapshot or a promoted replica, which must refuse. Tests cover only the orders you thought of, so in service, count each publish outcome: saved, refused, released, and unknown after a timeout. A rise in refusals after price changes is the guard doing its job. Meta’s Polaris goes further, checking in service that cached values become consistent with the database.</p>
 
 <h2 id="hand-over">Putting the guard in the read path</h2>
 
@@ -261,7 +243,7 @@ RETURNING revision;   -- 2: carried to the invalidation`;
 
 <Code code={plain} lang="python" theme="css-variables" />
 
-<p><a href={hrefFor('redis')}>Caching with Redis</a> puts the guard into a complete read path, with time limits on cache calls and on the database read, errors kept apart from misses, and a save that can fail without failing the request. Remember too that a product has more than one copy. The mug has a card for each locale, currency and audience, each under its own key and so with its own token, and a variant the delete misses keeps its old price whatever guard it has. <a href={hrefFor('cache-keys')}>Cache keys</a> covers how those keys are built.</p>
+<p><a href={hrefFor('redis')}>Caching with Redis</a> puts the guard into a complete read path, with time limits, errors kept apart from misses, and a save that can fail without failing the request. Remember too that a product has more than one copy. The mug has a card for each locale, currency and audience, each under its own key and so with its own token, and a variant the delete misses keeps its old price whatever guard it has. <a href={hrefFor('cache-keys')}>Cache keys</a> covers how those keys are built.</p>
 
 <section class="essay-sources" aria-labelledby="sources">
 <h2 id="sources">Sources and further reading</h2>
