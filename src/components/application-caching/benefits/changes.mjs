@@ -136,5 +136,5 @@ export const changes = makeScene({
   alt: 'Copies of a card over time, ended by expiry or by a change.',
   altFor: v => alts[v] ?? alts.level,
   textAlternative: `${alts.level} ${alts.flag} ${alts.bowl}`,
-  caption: 'A copy lasts until it expires or until something on the card changes, whichever comes first. Show the stock level and sales end almost every copy of the busy mug; show only whether it is in stock and expiry ends nearly all of them, as it does for the quiet bowl.',
+  caption: 'A copy lasts until it expires or until something on the card changes, whichever comes first. Show the stock level and sales end almost every copy of the busy mug; show only whether it is in stock and the copy runs unbroken, as the quiet bowl’s does until it expires.',
 });
