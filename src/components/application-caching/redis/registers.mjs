@@ -129,7 +129,7 @@ export const answers = makeScene({
 });
 
 // ---- A stalled cache, with and without a cool-off ----------------------------------
-const MEASURED = [13.3, 12.5, 12.5, 12.7, 12.3, 1.7, 1.2, 1.9];   // lab run of 2 December (second repair), ms per request
+const MEASURED = [11.7, 12.5, 11.9, 11.8, 12.0, 1.2, 1.0, 1.0];   // lab run of 2 December, ms per request, as printed in the article
 const CO = 11;
 function drawCooloff(t, variant, small) {
   const now = t * CO;
@@ -167,7 +167,7 @@ function drawCooloff(t, variant, small) {
 }
 const coolAlts = {
   plain: 'Redis has stopped answering. Eight requests for the mug in a row each wait about 10 milliseconds for the cache, then read the database, taking 12 to 13 milliseconds each.',
-  cool: 'Redis has stopped answering. Measured in the lab: the first five requests each waited about 10 milliseconds and took 12.3 to 13.3 milliseconds. After five failures in a row the code skipped the cache for a second, so requests six to eight went straight to the database and took 1.2 to 1.9 milliseconds.',
+  cool: 'Redis has stopped answering. Measured in the lab: the first five requests each waited about 10 milliseconds and took 11.7 to 12.5 milliseconds. After five failures in a row the code skipped the cache for a second, so requests six to eight went straight to the database and took 1.0 to 1.2 milliseconds.',
 };
 export const cooloff = makeScene({
   title: 'Eight requests while Redis is stalled',
