@@ -21,7 +21,7 @@ const columns = [
   { head: 'Customer’s wait', sub: 'each hit' },
 ];
 const spared = {
-  menu: [`${n(menu.hits)} queries`, '–', '–', `${(menu.cost - 0.4).toFixed(1)} ms`],
+  menu: [`${n(menu.hits)} small queries`, '–', '–', `${(menu.cost - 0.4).toFixed(1)} ms`],
   search: ['–', `${Math.round(search.hits)} searches`, '–', `${Math.round(search.waitSpared)} ms`],
   cards: [`${n(card.hits)} builds`, `${n(card.hits)} calls`, `${cardCores.toFixed(1)} s`, `${card.waitSpared.toFixed(1)} ms`],
 };
@@ -88,12 +88,9 @@ function drawSpared(now, small) {
       if (j < order.length - 1) s += path(`M30 ${y + rowH / 2 + 8}H730`, { colour: '--line', width: 1, opacity: 0.5 });
     });
     const by = top + order.length * rowH - 22;
-    if (mark > 0) {
-      s += path(`M${X[0] - 68} ${70}V${by}M${X[0] + 68} ${70}V${by}`, { colour: '--db', width: 1.4, dash: '3 4', opacity: mark });
-      s += text(X[0], by + 22, `can build about ${DB_CAPACITY.toLocaleString('en-GB')} a second`, { size: 14, colour: '--muted', opacity: mark });
-    }
+    if (mark > 0) s += text(X[0], top + 28, `limit about ${DB_CAPACITY.toLocaleString('en-GB')}`, { size: 14, colour: '--muted', opacity: mark });
     const oy = by + 62;
-    if (done > 0) s += text(30, oy, 'The cards spare the database more builds than it can make', { size: 20, weight: 600, anchor: 'start', opacity: done });
+    if (done > 0) s += text(30, oy, 'Only the cards spare it more builds than it can run', { size: 20, weight: 600, anchor: 'start', opacity: done });
     return svg(s, small, W, oy + 16);
   }
   // Phone: one block per candidate, a line per resource.
@@ -111,9 +108,9 @@ function drawSpared(now, small) {
     });
     y += 18;
   });
-  if (mark > 0) { s += text(24, y, `The database can build about ${DB_CAPACITY.toLocaleString('en-GB')} a second`, { size: 15, colour: '--muted', anchor: 'start', opacity: mark }); }
+  if (mark > 0) { s += text(24, y, `The database builds about ${DB_CAPACITY.toLocaleString('en-GB')} cards a second`, { size: 15, colour: '--muted', anchor: 'start', opacity: mark }); }
   y += 34;
-  if (done > 0) s += text(24, y, 'The cards spare more than it can run', { size: 19, weight: 600, anchor: 'start', opacity: done });
+  if (done > 0) { s += text(24, y, 'Only the cards spare it more builds', { size: 19, weight: 600, anchor: 'start', opacity: done }); s += text(24, y + 26, 'than it can run', { size: 19, weight: 600, anchor: 'start', opacity: done }); y += 26; }
   return svg(s, small, W, y + 16);
 }
 

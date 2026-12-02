@@ -219,7 +219,7 @@ export const causes = makeScene({
   actions: causeList.filter(c => c.id !== 'normal').map(c => ({ value: c.id, label: c.label })),
   draw: drawCauses, alt: causeAlts.lifetime, altFor: v => causeAlts[v] ?? causeAlts.lifetime,
   textAlternative: Object.values(causeAlts).join(' '),
-  caption: 'North’s gauges at a normal peak and after each of five changes, from north’s model. Each cause moves a different set of gauges.',
+  caption: 'North’s gauges at a normal peak and after each of five changes. Each cause moves a different set of gauges.',
 });
 
 // ---- Recovering from each kind of failure -------------------------------------------
@@ -335,7 +335,7 @@ export const hotkey = makeScene({
   actions: [{ value: 'three', label: 'Three primaries' }, { value: 'six', label: 'Six primaries' }, { value: 'local', label: 'Local copies' }],
   draw: drawHot, alt: hotAlts.three, altFor: v => hotAlts[v] ?? hotAlts.three,
   textAlternative: `Three primaries: ${hotAlts.three} Six primaries: ${hotAlts.six} Local copies: ${hotAlts.local}`,
-  caption: 'Card lookups reaching each Redis primary while the mug’s traffic is a hundred times normal, with keys placed by Redis Cluster’s hash slots, from north’s model.',
+  caption: 'Card lookups reaching each Redis primary while the mug’s traffic is a hundred times normal, with keys placed by Redis Cluster’s hash slots.',
 });
 
 // ---- Line charts over time ----------------------------------------------------------
@@ -365,7 +365,7 @@ const rolloutMarks = {
 };
 function drawRollout(t, variant, small) {
   const now = t * RD;
-  const v = data.rollout[variant] ? variant : 'once';
+  const v = data.rollout[variant] ? variant : 'faultyOnce';
   const series = data.rollout[v];
   const { W, X0, X1, y0, y1 } = frame(small, { top: 40, height: small ? 300 : 260 });
   const SEC = data.rolloutSeconds, YMAX = 1300;
@@ -415,11 +415,11 @@ const rolloutAlts = {
   faultySteps: `The same faulty release on one server first, at 20 seconds, rolled back at 80 seconds when the canary’s charts show it. Only that server’s 5% of the traffic needs builds for every card, so builds rise to about 340 a second, peak at ${fmt(Math.max(...data.rollout.faultySteps))}, and nothing is refused.`,
 };
 export const rollout = makeScene({
-  title: 'Builds during a format change', duration: RD * 1000, defaultVariant: 'once',
-  actions: [{ value: 'once', label: 'All at once' }, { value: 'steps', label: 'In steps' }, { value: 'faultyOnce', label: 'Faulty, all at once' }, { value: 'faultySteps', label: 'Faulty, one server first' }],
-  draw: drawRollout, alt: rolloutAlts.once, altFor: v => rolloutAlts[v] ?? rolloutAlts.once,
-  textAlternative: `All at once: ${rolloutAlts.once} In steps: ${rolloutAlts.steps} Faulty, all at once: ${rolloutAlts.faultyOnce} Faulty, one server first: ${rolloutAlts.faultySteps}`,
-  caption: 'Card builds a second as north’s servers move to a new card format under a new key version, when the release works and when it is faulty, from a simulation of north’s peak traffic.',
+  title: 'Builds during a format change', duration: RD * 1000, defaultVariant: 'faultyOnce',
+  actions: [{ value: 'faultyOnce', label: 'Faulty, all at once' }, { value: 'faultySteps', label: 'Faulty, one server first' }, { value: 'once', label: 'Good, all at once' }, { value: 'steps', label: 'Good, in steps' }],
+  draw: drawRollout, alt: rolloutAlts.faultyOnce, altFor: v => rolloutAlts[v] ?? rolloutAlts.faultyOnce,
+  textAlternative: `Faulty, all at once: ${rolloutAlts.faultyOnce} Faulty, one server first: ${rolloutAlts.faultySteps} Good, all at once: ${rolloutAlts.once} Good, in steps: ${rolloutAlts.steps}`,
+  caption: 'Card builds a second as north’s servers move to a new card format under a new key version, when the release works and when it is faulty.',
 });
 
 // Cache-disabled test: schematic lines over a ten-minute test, cache off from 2 to 6.
@@ -541,5 +541,5 @@ const refillText = `North’s shared cache restarts empty at peak, with the fill
 export const refill = makeScene({
   title: 'A cold cache refilling under the limit', duration: FD * 1000, defaultVariant: 'story', draw: drawRefill,
   alt: refillText, textAlternative: refillText,
-  caption: 'The minute after north’s shared cache restarts empty at peak, with at most 20 builds in flight, from Handling cache misses’ model of north’s traffic.',
+  caption: 'The minute after north’s shared cache restarts empty at peak, with at most 20 builds in flight.',
 });

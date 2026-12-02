@@ -31,7 +31,15 @@ things in every article. Anything not listed here is the writer's to choose.
   running release reads. The fill token's scripts are `RESERVE`, `PUBLISH` and `RELEASE`.
   Code uses redis-py's default client, which returns bytes.
 - **The cheap-products list:** north's home page lists products under £21, cheapest first,
-  24 at a time. It is cached too, so a price change can leave it out of date.
+  24 at a time. The overview fixes its slow query with an index, but north still caches the list, which holds the 24 product ids in order, because its query would otherwise run on every visit to the busiest page; the page fetches the cards on each visit. A price change can leave the list out of date through which products it names.
+- **Cards carry no revision.** A card holds its format, context, `observed_at`, `found` and the
+  card itself. Freshness and invalidation's read-your-writes and Operating a cache's sampler
+  compare `observed_at` with the time of the change (the writer's commit time, or the product
+  row's last-change time).
+- **Variants and the workload figures:** nearly all of north's traffic is the default variant
+  (en-GB, GBP, public), so the other seven keys per product add a few per cent of keys and
+  builds, and the figures below hold. A test that holds every variant of every product
+  (80,000 cards) is the size of everything, not the working set.
 - **The shop's traffic:** 10,000 products whose popularity falls off as one over rank,
   with the mug most popular at 250 card requests a second, so about 2,450 card requests a
   second across the shop at peak. Building a card takes 20 ms; a lookup or a save in Redis
