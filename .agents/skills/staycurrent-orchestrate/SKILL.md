@@ -41,6 +41,11 @@ what it wrote, because every reply lands in your context. Give reviewers the wor
 what they judge it against, but not your own view of it; the review skill explains why.
 If the `prompting-agents` skill is available, it covers writing briefs in more depth.
 
+The owner's choice of models: Sonnet writes well, so it writes and repairs articles and
+takes the reader and animation reviews, which judge the writing and the experience of
+reading. The strongest model available takes the senior practitioner and teach-back
+reviews, because those judge whether what the article teaches is true and complete.
+
 ## Done
 
 The collection is done when every article has been reviewed and its accepted Critical
