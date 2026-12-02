@@ -31,7 +31,7 @@ things in every article. Anything not listed here is the writer's to choose.
   running release reads. The fill token's scripts are `RESERVE`, `PUBLISH` and `RELEASE`.
   Code uses redis-py's default client, which returns bytes.
 - **The cheap-products list:** north's home page lists products under £21, cheapest first,
-  24 at a time. The overview fixes its slow query with an index, but north still caches the finished list, because it is shown on every visit to the busiest page and is assembled from 24 cards. So a price change can leave it out of date.
+  24 at a time. The overview fixes its slow query with an index, but north still caches the list, which holds the 24 product ids in order, because its query would otherwise run on every visit to the busiest page; the page fetches the cards on each visit. A price change can leave the list out of date through which products it names.
 - **Cards carry no revision.** A card holds its format, context, `observed_at`, `found` and the
   card itself. Freshness and invalidation's read-your-writes and Operating a cache's sampler
   compare `observed_at` with the time of the change (the writer's commit time, or the product

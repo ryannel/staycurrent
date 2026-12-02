@@ -266,7 +266,7 @@ export const ryw = laneScene({
   title: 'Reading your own change',
   lanes: [['others', 'Other readers'], ['cache', 'Cache'], ['staff', 'Member of staff'], ['replica', 'Replica'], ['primary', 'Primary']],
   defaultVariant: 'none',
-  actions: [{ value: 'none', label: 'No token' }, { value: 'token', label: 'Commit time' }, { value: 'wait', label: 'Wait for the replica' }],
+  actions: [{ value: 'none', label: 'No fix' }, { value: 'token', label: 'Commit time' }, { value: 'wait', label: 'Wait for the replica' }],
   variants: {
     none: {
       items: [...rywBase,
@@ -302,7 +302,7 @@ export const ryw = laneScene({
     token: 'A member of staff saves £22 and their session keeps the time of the commit. Their next request needs a card read after that time, so the cached £20 card, read earlier, is refused, and their card is read from the primary at £22 and served to them without being saved. Other readers still see £20, within their budget, until the relay deletes the card.',
     wait: 'A member of staff saves £22 and gets back the change’s position in the database’s log. Their next request skips the cache and goes to a replica, which has not reached that position yet, so it waits. Once the replica has applied the change, the request reads £22 there. Other readers still see the cached £20 until the relay deletes the card.',
   },
-  textAlternative: 'No token: the save commits £22, but the delete waits for the relay, so the person who saved it reloads and sees the cached £20. Commit time: their session keeps the time of the commit, and their next request accepts only a card read after it. The cached £20 card, read earlier, is refused, and their card is read from the primary at £22; it is served to them, not saved. Wait for the replica: the save returns its log position, and their next request waits until the replica has applied that far, then reads £22 there. In all three, other readers see £20 until the relay deletes the card, which is within their budget.',
+  textAlternative: 'No fix: the save commits £22, but the delete waits for the relay, so the person who saved it reloads and sees the cached £20. Commit time: their session keeps the time of the commit, and their next request accepts only a card read after it. The cached £20 card, read earlier, is refused, and their card is read from the primary at £22; it is served to them, not saved. Wait for the replica: the save returns its log position, and their next request waits until the replica has applied that far, then reads £22 there. In all three, other readers see £20 until the relay deletes the card, which is within their budget.',
   caption: 'A member of staff saves £22 while the cache still holds the £20 card. The delete is left to the outbox relay, so the cached card lags for a moment, and the replica is a moment behind the primary.',
   height: { large: 80, small: 108 },
 });
