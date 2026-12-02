@@ -17,13 +17,28 @@ reviews; the strongest model takes the practitioner and teach-back reviews.
 on branch `read/<key>`, ports 452n (preview), 5542n (PostgreSQL), 5642n (Redis). The
 overview (`index`) was rewritten and edited separately and is not in this round.
 
-| Article | Writing | Reviews | Repair |
-| --- | --- | --- | --- |
-| Deciding what and where to cache | Pilot done; repair running | Reader, blind comparison | Running |
-| Cache keys | Running | | |
-| Freshness and invalidation | Running | | |
-| Versioned cache fills | Running | | |
-| Handling cache misses | Running | | |
-| Cache memory and eviction | Next wave | | |
-| Caching with Redis | Next wave | | |
-| Operating a cache | Next wave | | |
+| Article | Rewrite | Reviews | Repairs | Verdict of the last confirmation |
+| --- | --- | --- | --- | --- |
+| Deciding what and where to cache | Pilot (strongest model) | Reader, blind comparison | One, plus a figure fix | Problems gone; figures fixed |
+| Cache keys | Sonnet | Reader, accuracy | Two | A pleasure to read |
+| Freshness and invalidation | Sonnet | Reader, accuracy | Two, plus a duplicate removed by the coordinator | Nearly a pleasure; last third still tiring |
+| Versioned cache fills | Sonnet | Reader, accuracy | Two | Back half no longer a specification |
+| Handling cache misses | Sonnet | Reader, accuracy | Two | A pleasure for most of it |
+| Cache memory and eviction | Sonnet | Reader, accuracy | Two | Middle no longer dense; nearly one voice |
+| Caching with Redis | Sonnet | Reader, accuracy | Two | Every Medium gone; one piece |
+| Operating a cache | Sonnet | Reader, accuracy | Two | Close to a pleasure; no longer a runbook |
+
+All eight merged into `claude/focused-cerf-opp432`; collection read running (`collection-read.md`).
+
+## What the round showed
+
+- Sonnet's first drafts reliably fixed openings, sibling references and provenance, but
+  left back halves heavy. Its repairs fixed every accuracy finding and the specific points
+  raised, then made modest cuts when asked to restructure; a second, narrowly aimed pass
+  was what made most articles comfortable to read.
+- The accuracy reviews (strongest model) caught something real in most articles: a
+  rewrite that quietly dropped a failover risk, a write-through race, a replica caveat or
+  a config setting, or that turned a correct claim false.
+- Sonnet writers rarely added animations; the only new figure came from the pilot.
+- Writers often could not retrieve the voice guide's reference essay in full and worked
+  from its description.
