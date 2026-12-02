@@ -24,7 +24,7 @@ is fixed and the others build on it.
 | Review and repair | Done: teach-back, practitioner, reader and animation reviews for all eight, two rounds of repair each. Decisions in `decisions.md` |
 | Collection read | Done: `collection-read.md` (1 Critical, 13 Medium, 11 Low) |
 | Collection repair | Done and merged: `collection-repair-notes.md`; every Critical and Medium fixed. Open Lows: fade-in labels below 4.5:1 while fading in Deciding's figures, chips crossing labels while moving in two figures |
-| Confirmation | `collection-confirmation.md` |
+| Confirmation | Done: `collection-confirmation.md`; every Critical and Medium confirmed fixed, nothing new above Low. Coordinator fixed the Low slips it found (rarity estimate, misses per minute, lab case count, repair note, limits listing, repeated hand-over, sales deleting the card, card contents, unused source); the pager finding was not reproduced |
 | Publication | Awaiting the owner |
 
 ## Decisions
