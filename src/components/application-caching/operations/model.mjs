@@ -100,13 +100,14 @@ const productName = i => (i === 1 ? 'mug' : `p${String(i).padStart(5, '0')}`);
 export const cardKey = i => `card:v1:north:${productName(i)}:en-GB:GBP:public`;
 // Lookups a second reaching each node, with `nodes` primaries splitting the slots evenly.
 // `mugScale` multiplies the mug's traffic (a sale); `local` is the life in seconds of a
-// local copy on each server in front of the shared cache (0 for none).
-export function nodeLoad({ nodes = 3, mugScale = 1, local = 0 } = {}) {
+// local copy on each server in front of the shared cache (0 for none); with `mugOnly`, only
+// the mug's card gets a local copy, as the article describes.
+export function nodeLoad({ nodes = 3, mugScale = 1, local = 0, mugOnly = false } = {}) {
   const load = new Array(nodes).fill(0);
   let mug = 0;
   for (let i = 1; i <= PRODUCTS; i++) {
     let lambda = rate(i) * (i === 1 ? mugScale : 1);
-    if (local) {
+    if (local && (!mugOnly || i === 1)) {
       // Each server asks the shared cache at most once per local life for this card.
       const perServer = lambda / SERVERS;
       lambda = SERVERS * perServer / (1 + perServer * local);
@@ -121,8 +122,10 @@ export function nodeLoad({ nodes = 3, mugScale = 1, local = 0 } = {}) {
 // A cold namespace or an empty cache, simulated per second from a seeded request log.
 // `moved(t)` is the share of servers reading the new namespace at second t (1 for a cold
 // cache); `limit` caps database builds a second (Infinity for none). Requests whose fill
-// is refused are counted, and get whatever Handling cache misses decides.
-export function coldRun({ seconds = 240, moved = () => 1, limit = Infinity, seed = 11, warmOld = true } = {}) {
+// is refused are counted, and get whatever Handling cache misses decides. With `broken`, the
+// new version's readers cannot use what they find (a faulty release): every lookup they
+// make needs a build, and nothing they save is ever usable.
+export function coldRun({ seconds = 240, moved = () => 1, limit = Infinity, seed = 11, warmOld = true, broken = false } = {}) {
   const random = rng(seed), changeRandom = rng(seed + 1000);
   const caches = { old: new Map(), new: new Map() };
   const out = [];
@@ -152,12 +155,12 @@ export function coldRun({ seconds = 240, moved = () => 1, limit = Infinity, seed
     const ns = server < Math.round(moved(sec) * SERVERS) ? 'new' : 'old';
     const cache = caches[ns];
     bin.requests++;
-    const until = cache.get(p);
+    const until = broken && ns === 'new' ? undefined : cache.get(p);
     if (until !== undefined && until > t) { bin.hits++; continue; }
     if (bin.builds >= limit) { bin.refused++; continue; }
     bin.builds++;
     if (ns === 'new') bin.buildsNew++;
-    cache.set(p, t + LIFE);
+    if (!(broken && ns === 'new')) cache.set(p, t + LIFE);
   }
   return out;
 }
@@ -166,4 +169,8 @@ export function coldRun({ seconds = 240, moved = () => 1, limit = Infinity, seed
 export const schedules = {
   once: { label: 'All twenty at once', moved: s => (s >= 20 ? 1 : 0) },
   steps: { label: 'One, then five, ten and all', moved: s => (s >= 140 ? 1 : s >= 100 ? 0.5 : s >= 60 ? 0.25 : s >= 20 ? 0.05 : 0) },
+  // A release whose new format its own readers cannot use, noticed and rolled back a minute
+  // after it starts (at 80 s), all at once or on one server first.
+  faultyOnce: { label: 'A faulty release, all at once', broken: true, moved: s => (s >= 20 && s < 80 ? 1 : 0) },
+  faultySteps: { label: 'A faulty release, one server first', broken: true, moved: s => (s >= 20 && s < 80 ? 0.05 : 0) },
 };
