@@ -31,14 +31,14 @@ console.log('\n== card paths with the delivery promise cached separately');
 const promise = m.trace.find(s => s.id === 'delivery').ms;
 const miss = m.LOOKUP + (m.BUILD - promise + m.LOOKUP) + m.LOOKUP;
 console.log('miss with promise cached', miss.toFixed(1), 'ms; mean at 90%', (0.9 * m.LOOKUP + 0.1 * miss).toFixed(2), 'ms; at', pct(h), (h * m.LOOKUP + (1 - h) * miss).toFixed(2), 'ms; without promise', (h * m.LOOKUP + (1 - h) * 20.8).toFixed(2));
-console.log('\n== changes (sales, reviews, price changes) as well as expiry');
-const C = m.CHANGES, NS = { stock: false };
-console.log('changes/s across the shop', m.totalChangeRate().toFixed(1), '; without stock on the card', m.totalChangeRate(NS).toFixed(1), '; mug', m.changeRate(1).toFixed(3), '/s; bowl one change every', (1 / m.changeRate(2500) / 60).toFixed(1), 'min');
-for (const [name, ch] of [['expiry only', null], ['with changes', C], ['stock off card', NS]]) {
+console.log('\n== changes (reviews, price and availability changes; and the rejected stock-level card, where every sale deletes it)');
+const C = m.CHANGES, NS = { stockLevel: true };
+console.log('changes/s across the shop', m.totalChangeRate().toFixed(1), '; with the stock level on the card', m.totalChangeRate(NS).toFixed(1), '; mug', m.changeRate(1).toFixed(3), '/s; bowl one change every', (1 / m.changeRate(2500) / 60).toFixed(1), 'min; mug: one review every', (1 / m.changeRate(1) ).toFixed(0), 's; share of mug copies ended early', pct(1 - Math.exp(-30 * m.changeRate(1))), '; mug mean copy life', m.copyLife(m.changeRate(1), 30).toFixed(1), 's');
+for (const [name, ch] of [['expiry only', null], ['with changes', C], ['stock level', NS]]) {
   const h = m.hitRatio(30, 1, ch);
   console.log(`${name.padEnd(15)} shared 30 s ${pct(h)} builds/s ${r(m.totalRate * (1 - h))} copies ${r(m.liveCopies(30, 1, ch))} | local x20 ${pct(m.hitRatio(30, 20, ch))} builds/s ${r(m.totalRate * (1 - m.hitRatio(30, 20, ch)))} copies ${r(m.liveCopies(30, 20, ch))} | local x40 ${pct(m.hitRatio(30, 40, ch))} | unweighted ${pct(m.unweightedHitRatio(30, ch))} | page of 24 ${pct(h ** 24)} | 5 s ${pct(m.hitRatio(5, 1, ch))} 60 s ${pct(m.hitRatio(60, 1, ch))} 300 s ${pct(m.hitRatio(300, 1, ch))}`);
 }
-for (const rank of [1, 2500]) for (const [name, ch] of [['expiry', null], ['changes', C], ['stock off', NS]]) {
+for (const rank of [1, 2500]) for (const [name, ch] of [['expiry', null], ['changes', C], ['stock level', NS]]) {
   const rr = m.rate(rank), h = m.keyHitRatio(rr, m.keyLife(rank, 30, ch));
   console.log(`rank ${rank} ${name.padEnd(9)} hit ${pct(h)} misses a minute ${(60 * rr * (1 - h)).toFixed(1)}`);
 }
@@ -49,6 +49,7 @@ const showC = (name, x) => console.log(`${name}: local ${pct(x.l1 / x.requests)}
 showC('replay with changes, shared 30 s', m.replay({ l1: 0, l2: 30, changes: C }));
 showC('replay with changes, local 30 s only', m.replay({ l1: 30, l2: 0, changes: C }));
 showC('replay with changes, local 5 s + shared 30 s', m.replay({ l1: 5, l2: 30, changes: C }));
+showC('replay with stock level on card, shared 30 s', m.replay({ l1: 0, l2: 30, changes: NS }));
 showC('replay with changes, a tenth of peak', m.replay({ l1: 0, l2: 30, scale: 0.1, changes: C }));
 const tenC = m.replay({ seconds: 10, warm: 0, l1: 0, l2: 30, changes: C });
 console.log('first 10 s from empty, with changes:', pct(tenC.l2 / tenC.requests));
@@ -59,7 +60,7 @@ console.log('mean card ms, local-only (lookup ~0) with changes', (0.422 * BD).to
 for (const a of [1, 0.83, 0.64]) { let z = 0; for (let i = 1; i <= m.PRODUCTS; i++) z += i ** -a; let h = 0; for (let i = 1; i <= m.PRODUCTS; i++) { const rr = m.totalRate * i ** -a / z; h += rr * m.keyHitRatio(rr, 30); } console.log(`Zipf exponent ${a}: top product ${(m.totalRate / z).toFixed(0)}/s, hit ${pct(h / m.totalRate)}, builds/s ${r(m.totalRate - h)}`); }
 
 console.log('\n== cold starts: database builds per second, first 40 s after each event (shared 30 s unless stated)');
-const ev = (name, opts) => { const x = m.replay({ seconds: 40, warm: 120, bin: 1, ...opts }); console.log(name.padEnd(36), x.builds.map(b => b).join(' ')); };
+const ev = (name, opts) => { const x = m.replay({ seconds: 40, warm: 120, bin: 1, changes: C, ...opts }); console.log(name.padEnd(36), x.builds.map(b => b).join(' ')); };
 ev('steady, shared only', { l1: 0, l2: 30 });
 ev('shared cache emptied at 0 s', { l1: 0, l2: 30, events: [{ at: 0, layer: 'shared' }] });
 ev('local only, one server restarts at 0 s', { l1: 30, l2: 0, events: [{ at: 0, layer: 'local', server: 0 }] });

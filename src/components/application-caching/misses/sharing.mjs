@@ -1,6 +1,6 @@
 // Sharing one fill: on one server (coalesce), with a deadline (deadline), across servers
-// with the fill token (lease), when the token runs out (leaseexpiry), and one token against a
-// separate lock (onetoken). Clocks illustrate order and proportion; the token sequences
+// with the fill token (lease), when the token runs out (leaseexpiry), and a change during a
+// shared fill (onetoken). Clocks illustrate order and proportion; the token sequences
 // follow evidence/lab-output.txt, section 3.
 import { laneScene } from './lanes.mjs';
 
@@ -187,44 +187,31 @@ export const leaseexpiry = laneScene({
   caption: 'A fill token is a right to fill that runs out by itself. If the holder stalls past it, a second fill starts; if the holder dies, waiters fall back until it lapses; if its read fails, it gives the token back and a waiter takes over.',
 });
 
-// ---- One token, or a separate lock -----------------------------------------------------
+// ---- A change during a shared fill --------------------------------------------------
+// The waiter reads the same token that guards the save. (Versioned cache fills runs the
+// separate-lock look-alike; this figure no longer repeats it.)
 export const onetoken = laneScene({
-  title: 'One token, or a separate lock',
-  lanes: [['key', 'card:north:mug'], ['lock', 'lock:card:north:mug'], ['A', 'Server A'], ['W', 'Price change'], ['B', 'Server B']],
+  title: 'A change during a shared fill',
+  lanes: [['key', 'card:north:mug'], ['A', 'Server A'], ['W', 'Price change'], ['B', 'Server B']],
   span: 100, axis: null, labelWidth: 200,
-  defaultVariant: 'lock',
-  actions: [{ value: 'lock', label: 'Separate lock' }, { value: 'token', label: 'One token' }],
+  defaultVariant: 'token',
   gap: { large: 74, small: 90 },
   variants: {
-    lock: {
-      items: [
-        { bar: 'lock', from: 8, to: 66, colour: '--c3', label: 'held by A' },
-        { mark: 'key', at: 20, label: 'empty' },
-        { bar: 'key', from: 66, to: 100, colour: BAD, label: '£20 for 30 s' },
-        { event: 'A', at: 8, label: 'locks', colour: '--c3' }, { event: 'A', at: 32, label: 'reads £20', colour: DB }, { event: 'A', at: 66, label: 'SET £20', colour: BAD },
-        { event: 'W', at: 38, label: 'commit £22', colour: DB }, { event: 'W', at: 60, label: 'DEL', colour: '--c1' },
-        { mark: 'key', at: 50, label: 'nothing to delete', phoneAt: 62, phoneAnchor: 'end' },
-        { event: 'B', at: 14, label: 'waits', colour: '--muted' }, { ticks: 'B', from: 24, to: 64, every: 8 }, { event: 'B', at: 86, label: 'hit: £20', colour: BAD },
-      ],
-      outcome: ['The lock saved a read, but £20 is back for 30 s', 'Lock: old £20 back for 30 s'],
-    },
     token: {
       items: [
         { bar: 'key', from: 8, to: 60, colour: TOKEN, label: 'filling:A' },
         { bar: 'key', from: 70, to: 80, colour: TOKEN, label: 'filling:B', phone: 'B' },
         { bar: 'key', from: 80, to: 100, colour: CARD, label: '£22', labelAt: 91, phone: '' },
-        { mark: 'lock', at: 50, label: 'no separate lock' },
         { event: 'A', at: 8, label: 'token', colour: TOKEN }, { event: 'A', at: 32, label: 'reads £20', colour: DB }, { event: 'A', at: 68, label: 'save refused', colour: BAD },
         { event: 'W', at: 38, label: 'commit £22', colour: DB }, { event: 'W', at: 60, label: 'DEL', colour: '--c1' },
         { event: 'B', at: 14, label: 'waits', colour: '--muted' }, { ticks: 'B', from: 24, to: 64, every: 8 }, { event: 'B', at: 84, label: 'reads £22, saves', phone: 'saves £22', colour: CARD },
       ],
-      outcome: ['One token: A’s £20 is refused and B saves £22', 'Token: £20 refused, £22 saved'],
+      outcome: ['A’s £20 is refused; B, which was waiting, saves £22', '£20 refused, £22 saved'],
     },
   },
   alts: {
-    lock: 'Server A takes a separate lock key and reads £20; server B finds the lock taken and waits. The price commits at £22 and the delete removes the card’s key, which is empty, leaving the lock alone. A then saves its £20 card with a plain SET, and B, looking again, hits the £20 card, which stays for 30 seconds.',
     token: 'Server A reserves the card’s own key with its fill token and reads £20; server B sees the token and waits. The price commits at £22 and the delete removes the key, token and all. A’s save is refused because its token has gone. B looks again, finds nothing, reserves the key with its own token, reads £22 and saves it.',
   },
-  textAlternative: 'Separate lock: the lock stops server B reading, but the delete after the price change finds nothing in the card’s key and leaves the lock alone, so server A’s plain save of £20 lands after it and stays for 30 seconds. One token: the token lives in the card’s key, so the delete removes it; A’s guarded save of £20 is refused, and B fills the key again with £22.',
-  caption: 'A fill reads £20 just before the price changes to £22. A separate stampede lock stops the second read but not the late save; a token in the card’s own key, removed by the delete, stops both.',
+  textAlternative: 'Server A holds the fill token and reads £20 while server B waits on that token. The price change commits £22 and deletes the key, which removes the token. A’s guarded save of £20 is refused, and B, finding the key empty, reserves it, reads £22 and saves it. The database is read twice, because the answer changed in between.',
+  caption: 'A fill reads £20 just before the price changes to £22, while another server waits on its token. The delete removes the token with the key, so the old card is refused and the waiter fills the new one.',
 });

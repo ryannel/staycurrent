@@ -32,7 +32,9 @@ RETURNING revision;   -- 2: carried to the invalidation`;
 ---
 <p>North raises the blue mug’s price from £20 to £22. As the overview of this collection set out, it commits the change to the database first and then deletes the cached card, <code>card:north:mug</code>. The next request misses, reads £22 and saves a new card. That is right nearly every time.</p>
 
-<p>The overview ended on the exception, the <strong>late save</strong>. A request reads £20 just before the commit, and saves its card just after the delete. <a href={hrefFor('freshness')}>Freshness and invalidation</a> placed it among the gaps around an update, and left closing it to this article.</p>
+<p>This article writes the mug’s card under the overview’s short key, <code>card:north:mug</code>, to keep the race easy to follow. <a href={hrefFor('freshness')}>Freshness and invalidation</a> has just shown that the mug really has eight cards, one for each locale, currency and audience, each under its own key. Everything here happens to each of those keys separately: each variant’s fill reserves its own key with its own token, and the update deletes all eight. Read <code>card:north:mug</code> as any one of them.</p>
+
+<p>The overview’s section on invalidation closed on the exception, the <strong>late save</strong>. A request reads £20 just before the commit, and saves its card just after the delete. <a href={hrefFor('freshness')}>Freshness and invalidation</a> placed it among the gaps around an update, and left closing it to this article.</p>
 
 <p>Here we build the guard the overview promised: a save that the cache refuses when the card was invalidated after the read began. First we slow the race down until each step is visible. We see why Redis’s atomic commands cannot stop it on their own, and build a <strong>fill token</strong> in Redis. Then we break the token in the ways it is usually broken, and compare it with the other design, which compares source revisions. We finish by testing the orders on purpose.</p>
 
@@ -56,9 +58,9 @@ RETURNING revision;   -- 2: carried to the invalidation`;
 
 <h2 id="when-it-matters">How often it happens, and whether you need a guard</h2>
 
-<p>The race needs a commit to land while a fill that read the old price is still running. For the mug, fills run only just after each expiry. The key is empty for about the 22 ms it takes the first card to land, once in every 30 seconds.</p>
+<p>The race needs a commit to land while a fill that read the old price is still running. For the mug, fills run only just after its copy ends. The key is empty for about the 22 ms it takes the first card to land, once each time a copy ends. Usually that is at its 30-second expiry. Sometimes a review deletes it a little sooner, as <a href={hrefFor('cache-benefits')}>Deciding what and where to cache</a> counts. On average, the key empties about once every 28 seconds.</p>
 
-<p>So only about one price change in 1,400 arrives while a fill is in flight, and the late save also needs that fill to finish after the delete. A slow fill makes both more likely, because it widens the window.</p>
+<p>So only about one price change in 1,300 arrives while a fill is in flight, and the late save also needs that fill to finish after the delete. A slow fill makes both more likely, because it widens the window.</p>
 
 <p>That is rare for one product. Across a shop with thousands of products and steady price changes, it happens. And when it does, the wrong price lasts the whole lifetime of the late copy, with no error anywhere.</p>
 
@@ -175,7 +177,9 @@ RETURNING revision;   -- 2: carried to the invalidation`;
 
 <p>Too long, and a crashed server blocks everyone. If Server A crashes while its token is in the key, nobody can save the mug’s card until the token expires. Every request in between misses and reads the database. At 250 a second, a 200 ms token costs about 50 extra reads. A 2-second one would cost about 500.</p>
 
-<p>North chooses 200 ms. <a href={hrefFor('redis')}>Caching with Redis</a> gives every card request a 100 ms deadline, and cuts its database read off at 50 ms. So no fill that is still allowed to finish keeps its token for longer than 100 ms. Twice that leaves room for a pause, without letting a dead server block the key for long. If your fills have no deadline, give them one first; the lifetime follows from it.</p>
+<p>North chooses 200 ms, from the collection’s two request limits: every card request has a 100 ms deadline, and its database read is cut off at 50 ms. <a href={hrefFor('cache-misses')}>Handling cache misses</a> explains why those limits are what they are, and <a href={hrefFor('redis')}>Caching with Redis</a> builds them into the read path.</p>
+
+<p>So no fill that is still allowed to finish keeps its token for longer than 100 ms. Twice that leaves room for a pause, without letting a dead server block the key for long. If your fills have no deadline, give them one first; the lifetime follows from it.</p>
 
 <p>A fill can also fail while its server is alive and well. The database read times out, or a limit on fill work turns it away. That fill must not leave its token to block the key for the rest of its lifetime. It gives the token back at once, with a third script that deletes the token only if it is still this attempt’s own.</p>
 
@@ -269,7 +273,7 @@ RETURNING revision;   -- 2: carried to the invalidation`;
 
 <p>With revisions it is worse. The publish compares a fill only with the newest revision heard. Suppose a writer saves the £22 card without recording revision 2. Then a late revision 1 fill passes the check and overwrites it.</p>
 
-<p>Meta describes the comparison that write-through needs. The cache compares the incoming card’s version with the version of the card it already holds, so older data never overwrites newer, whoever wrote it. Neither design in this article makes that comparison. A write-through shop can keep the token for its fills, but it needs that comparison as well, for its writers.</p>
+<p><a href={hrefFor('freshness')}>Freshness and invalidation</a> has already described, from Meta’s account, the comparison that write-through needs: a cache that compares versions, so older data never overwrites newer, whoever wrote it. Neither design in this article makes that comparison. A write-through shop can keep the token for its fills, but it needs that comparison as well, for its writers.</p>
 
 <h2 id="revision-source">Where the revision comes from</h2>
 
@@ -295,7 +299,7 @@ RETURNING revision;   -- 2: carried to the invalidation`;
 
 <p>That holds under PostgreSQL’s default isolation level, read committed. Under repeatable read or serializable, the second update fails with a serialisation error instead, and the application retries it.</p>
 
-<p>Three details keep the number honest. The revision must cover the whole card: if the card also shows stock from another table, a stock change must raise the mug’s revision in the same transaction. The fill must read the revision in the same statement as the card’s data, so the two describe the same moment. And the number must travel from the commit to the invalidation, for example in the outbox row, written in the same transaction as the change, that the worker later turns into a delete.</p>
+<p>Three details keep the number honest. The revision must cover the whole card: if the card also shows whether the mug is in stock, from another table, a change to that must raise the mug’s revision in the same transaction. The fill must read the revision in the same statement as the card’s data, so the two describe the same moment. And the number must travel from the commit to the invalidation, for example in the outbox row, written in the same transaction as the change, that the worker later turns into a delete.</p>
 
 <h2 id="choosing">Choosing between a token and revisions</h2>
 
@@ -324,7 +328,7 @@ RETURNING revision;   -- 2: carried to the invalidation`;
 
 <p>Running threads and hoping they collide will not do it: the gap is a few milliseconds, and most runs miss it. Instead, drive the steps yourself, in order, waiting for each reply before the next. Model the database as data the test controls, so “the price commits” is a step the test takes.</p>
 
-<p>The tests drive the token through one small class, <code>Fill</code>, which holds one attempt’s random value and sends the three scripts. Beside it is <code>guarded_card</code>, the guard in a whole read path. This version is deliberately bare: it has no time limits, and a Redis error fails the request. It also expects a client made with <code>decode_responses=True</code>, which returns text. redis-py’s default returns bytes, and <code>startswith("filling:")</code> would then fail on every hit.</p>
+<p>The tests drive the token through one small class, <code>Fill</code>, which holds one attempt’s random value and sends the three scripts. Beside it is <code>guarded_card</code>, the guard in a whole read path. This version is deliberately bare: it has no time limits, and a Redis error fails the request. Like the rest of the collection’s code, it uses redis-py’s default client, which returns bytes, so it tests for <code>b"filling:"</code>. It stores the bare card; <a href={hrefFor('cache-misses')}>Handling cache misses</a> adds the time the card was read, and <a href={hrefFor('redis')}>Caching with Redis</a> the full entry, with its format and context.</p>
 
 <Code code={fillClass} lang="python" theme="css-variables" />
 

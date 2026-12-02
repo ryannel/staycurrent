@@ -3,6 +3,7 @@
 //   node src/components/application-caching/operations/generate-data.mjs
 import { writeFileSync } from 'node:fs';
 import { CAPACITY, LIMIT, causes, coldRun, nodeLoad, schedules, totalRate } from './model.mjs';
+import { SHOP, emptyCache } from '../misses/model.mjs';
 
 const round = x => Math.round(x);
 const rolloutSeconds = 200;
@@ -10,11 +11,15 @@ const rolloutSeconds = 200;
 const rolloutRuns = Object.fromEntries(Object.entries(schedules).map(([id, s]) => [id, coldRun({ seconds: rolloutSeconds, moved: s.moved, limit: LIMIT, broken: !!s.broken })]));
 const rollout = Object.fromEntries(Object.entries(rolloutRuns).map(([id, r]) => [id, r.map(b => b.builds)]));
 const rolloutRefused = Object.fromEntries(Object.entries(rolloutRuns).map(([id, r]) => [id, r.map(b => b.refused)]));
-const refillRun = coldRun({ seconds: 60, limit: LIMIT, warmOld: false });
+// The cold refill is Handling cache misses' model of a restart, which owns it: the fill
+// token, at most 20 builds in flight across the shop, and a database that slows past 24.
+// Per second: usable hits (%), builds started, and requests given a reduced card.
+const refillRows = emptyCache({ limit: SHOP.limit, seconds: 60, show: 0, bucket: 1000 }).rows.filter(r => r.t >= 0);
+const missesUsual = emptyCache({ limit: SHOP.limit, seconds: 1, show: 0, bucket: 1000 }).usual;
 const refill = {
-  hit: refillRun.map(b => Math.round((100 * b.hits) / b.requests)),
-  refused: refillRun.map(b => b.refused),
-  builds: refillRun.map(b => b.builds),
+  hit: refillRows.map(r => Math.round(100 * r.hit)),
+  refused: refillRows.map(r => Math.round(r.reduced * SHOP.lookupsPerSecond)),
+  builds: refillRows.map(r => Math.round(r.load * missesUsual)),
 };
 const hot = {
   three: nodeLoad({ nodes: 3, mugScale: 100 }),

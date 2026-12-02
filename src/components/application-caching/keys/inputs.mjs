@@ -1,7 +1,7 @@
 // Figure 2: follow the build. A request for the mug's card brings seven things. Four
 // of them become the card's context; the rest are not used. The key is built from that
 // context and the format version in the code, and only on a miss does the build read
-// the same context to make the card. Its stock level and delivery day are read for the
+// the same context to make the card. Whether it is in stock and its delivery day are read for the
 // product alone, so they add no parts.
 import { chip, chipWidth, curve, makeScene, phase, pulse, server, svg, text, travel } from '../bounce/ink.mjs';
 import { keyRow } from './kit.mjs';
@@ -127,7 +127,7 @@ function draw(t, variant, small) {
 }
 
 const alts = {
-  fr: 'A reader in France asks for the mug’s card. The request brings seven things: the address north.example, the path /products/mug, the header Accept-Language: fr-FR,fr;q=0.9, a cookie currency=EUR, customer 4182, a tracking parameter utm_source=mail and a request ID. Four become the card’s context: shop north, product mug, locale fr-FR and currency EUR. The customer, the tracking parameter and the request ID are not used. The key is built from the context and the format version in the code, CARD_FORMAT = 1, before the cache is asked: card:v1:north:mug:fr-FR:EUR. Only on a miss does the card build run, reading the same context, and it makes the card “Mug bleu, €23”, in stock, delivered Thursday. The stock level and delivery day are read for the mug alone.',
+  fr: 'A reader in France asks for the mug’s card. The request brings seven things: the address north.example, the path /products/mug, the header Accept-Language: fr-FR,fr;q=0.9, a cookie currency=EUR, customer 4182, a tracking parameter utm_source=mail and a request ID. Four become the card’s context: shop north, product mug, locale fr-FR and currency EUR. The customer, the tracking parameter and the request ID are not used. The key is built from the context and the format version in the code, CARD_FORMAT = 1, before the cache is asked: card:v1:north:mug:fr-FR:EUR. Only on a miss does the card build run, reading the same context, and it makes the card “Mug bleu, €23”, in stock, delivered Thursday. Whether it is in stock and its delivery day are read for the mug alone.',
   gb: 'A reader in Britain asks for the mug’s card. The header says en-GB, there is no currency cookie so the context takes the default, GBP, and the customer is 977. The context is north, mug, en-GB and GBP; the customer, the tracking parameter and the request ID are not used. The key, built first, is card:v1:north:mug:en-GB:GBP. On a miss, the build reads the same context and makes “Blue mug, £20”, in stock, delivered Thursday.',
 };
 
@@ -140,5 +140,5 @@ export const inputs = makeScene({
   alt: alts.fr,
   altFor: v => alts[v] ?? alts.fr,
   textAlternative: `${alts.fr} ${alts.gb}`,
-  caption: 'The values the build uses become one context. The key is built from that context before the cache is asked, and on a miss the build reads the same context, so the two cannot disagree. The stock level and the delivery day are read for the product alone, so they add no parts; the customer, the tracking parameter and the request ID make no difference to the card.',
+  caption: 'The values the build uses become one context. The key is built from that context before the cache is asked, and on a miss the build reads the same context, so the two cannot disagree. Whether it is in stock and the delivery day are read for the product alone, so they add no parts; the customer, the tracking parameter and the request ID make no difference to the card.',
 });

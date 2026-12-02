@@ -21,21 +21,27 @@ export const totalRate = (() => { let s = 0; for (let i = 1; i <= PRODUCTS; i++)
 // five misses at each of the mug's expiries belong to Handling cache misses.
 export const keyHitRatio = (lambda, life) => (lambda * life) / (1 + lambda * life);
 
-// What deletes a card. North's card shows the price, the stock level and the rating, so a
-// copy is deleted whenever any of them changes (commit, then delete). About one card request
-// in a hundred ends in a sale of that product, which changes its stock; about one sale in
-// twenty brings a review; and prices change about twice a second across the shop at busy
-// times (as in Freshness and invalidation), spread evenly over the catalogue. Sales and
-// reviews follow popularity, so the busiest cards change most often.
+// What deletes a card. North's card shows the price, whether the product is in stock, and
+// its rating, so a copy is deleted whenever any of them changes (commit, then delete). The
+// card shows whether the product is in stock, not how many are left, so a sale changes the
+// card only when it sells the last one; availability changes are rare and spread over the
+// catalogue. About one card request in a hundred ends in a sale, and about one sale in 500
+// brings a review, which changes the rating, so reviews follow popularity: the mug gets one
+// about every three minutes at peak. Prices change about twice a second across the shop at
+// busy times (as in Freshness and invalidation), spread evenly over the catalogue.
 // Pass `changes` to the functions below to count these deletes: CHANGES is north's card;
-// { stock: false } is the same card with the stock level kept out of it. Without `changes`,
-// copies end only by expiry, as before, so callers that leave it out are unaffected.
+// { stockLevel: true } is the card Deciding what and where to cache rejects, which shows the
+// stock level, so that every sale deletes it. Without `changes`, copies end only by expiry.
 export const SALE_SHARE = 0.01;
-export const REVIEW_SHARE = SALE_SHARE / 20;
+export const REVIEW_SHARE = SALE_SHARE / 500;
 export const PRICE_CHANGES = 2; // a second, across the shop
-export const CHANGES = { stock: true };
-export const changeRate = (rank, { stock = true } = {}) =>
-  rate(rank) * ((stock ? SALE_SHARE : 0) + REVIEW_SHARE) + PRICE_CHANGES / PRODUCTS;
+export const AVAILABILITY_CHANGES = 0.05; // a second, across the shop: about three products a minute run out or come back
+export const CHANGES = { stockLevel: false };
+// Changes a second that follow a product's traffic (sales, when they show, and reviews), and
+// those spread evenly over the catalogue (prices and availability).
+export const followerShare = ({ stockLevel = false } = {}) => (stockLevel ? SALE_SHARE : 0) + REVIEW_SHARE;
+export const UNIFORM_CHANGES = PRICE_CHANGES + AVAILABILITY_CHANGES;
+export const changeRate = (rank, changes = CHANGES) => rate(rank) * followerShare(changes) + UNIFORM_CHANGES / PRODUCTS;
 export const totalChangeRate = (changes = CHANGES) => { let s = 0; for (let i = 1; i <= PRODUCTS; i++) s += changeRate(i, changes); return s; };
 // A copy ends at the earlier of its expiry and the next change. With changes arriving at
 // random at rate δ, a copy lives (1 − e^(−δT)) / δ on average, and the key's hit ratio is
@@ -89,7 +95,7 @@ export function pickProduct(u) {
 // none) in front of a shared cache (life l2, 0 for none). Counts where each request was
 // answered. Optional events empty a layer at a given second, and `bin` collects database
 // builds per bin of seconds for the cold-start figure. With `changes`, the log also holds
-// north's changes (sales, reviews and price changes, at `scale` times their peak rate, drawn
+// north's changes (reviews, price and availability changes, at `scale` times their peak rate, drawn
 // from a second seeded generator so the requests are the same as without them). Each
 // change deletes the shared copy; local copies are deleted too when there is no shared
 // layer (each server must hear of the change), and otherwise are left to expire, as a
@@ -104,8 +110,8 @@ export function replay({ seconds = 300, warm = 60, l1 = 0, l2 = 30, servers = SE
   const lambda = totalRate * scale;
   let t = 0, e = 0;
   const sorted = [...events].sort((a, b) => a.at - b.at);
-  const followers = changes ? totalRate * scale * ((changes.stock === false ? 0 : SALE_SHARE) + REVIEW_SHARE) : 0;
-  const changeTotal = followers + (changes ? PRICE_CHANGES * scale : 0);
+  const followers = changes ? totalRate * scale * followerShare(changes) : 0;
+  const changeTotal = followers + (changes ? UNIFORM_CHANGES * scale : 0);
   const changeRandom = changes ? rng(seed + 1000) : null;
   let nextChange = changes ? -Math.log(1 - changeRandom()) / changeTotal : Infinity;
   while (true) {
@@ -149,7 +155,7 @@ export function replay({ seconds = 300, warm = 60, l1 = 0, l2 = 30, servers = SE
 // The mug's card build, as north's trace shows it (milliseconds, illustrative).
 export const trace = [
   { id: 'row', label: 'Name and price', detail: 'one row by primary key', ms: 0.2, source: 'database' },
-  { id: 'stock', label: 'Stock level', detail: 'one row', ms: 0.8, source: 'database' },
+  { id: 'stock', label: 'Stock', detail: 'one row', ms: 0.8, source: 'database' },
   { id: 'rating', label: 'Rating summary', detail: 'average of the mug’s 3,112 reviews', ms: 6.5, source: 'database' },
   { id: 'delivery', label: 'Delivery promise', detail: 'a call to the delivery service', ms: 10.5, source: 'service' },
   { id: 'assemble', label: 'Assembling the card', detail: 'in the server', ms: 2.0, source: 'server' },

@@ -9,7 +9,7 @@ the same key, value, lifetime and scripts (check_token_design.py compares them):
     key       the card's own key, e.g. card:north:mug
     value     filling:<token>:<run_id>   (token: 20 random bytes as 40 hex characters)
     lifetime  200 ms, twice the card's 100 ms deadline
-    release   a holder whose fill fails or is refused deletes its own placeholder at once
+    release   a holder whose fill fails or is refused deletes its own token at once
 """
 import json
 import secrets
@@ -22,7 +22,7 @@ def plain_fill(cache, key, read_card):
 # </plain>
 
 # <publish-simple>
-PUBLISH = """
+PUBLISH_SIMPLE = """
 if redis.call('GET', KEYS[1]) ~= 'filling:' .. ARGV[1] then
   return 0                                  -- not our token any more
 end
@@ -46,7 +46,7 @@ end
 return 0
 """
 
-PUBLISH_ON_RUN = """
+PUBLISH = """
 local run = string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
 if redis.call('GET', KEYS[1]) ~= 'filling:' .. ARGV[1] .. ':' .. run then
   return 0              -- deleted, expired, evicted, replaced or restored
@@ -83,7 +83,7 @@ class Fill:
     def publish(self, card):
         if not self.reserved:
             return False        # someone else is filling: answer, but don't save
-        return self.cache.eval(PUBLISH_ON_RUN, 1, self.key, self.token,
+        return self.cache.eval(PUBLISH, 1, self.key, self.token,
                                json.dumps(card), CARD_MS) == 1
 
     def release(self):
@@ -93,11 +93,10 @@ class Fill:
 
 
 # Deliberately bare: no time limits, and a Redis error fails the request. Caching with
-# Redis adds both. The client must return str, not bytes:
-#     cache = redis.Redis(host="...", decode_responses=True)
+# Redis adds both. The client returns bytes, redis-py's default, as in the later articles.
 def guarded_card(cache, key, read_card):
     saved = cache.get(key)
-    if saved is not None and not saved.startswith("filling:"):
+    if saved is not None and not saved.startswith(b"filling:"):
         return json.loads(saved)        # a hit
     fill = Fill(cache, key)
     fill.reserve()                      # before the source read, never after

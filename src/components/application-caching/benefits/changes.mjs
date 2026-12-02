@@ -1,10 +1,13 @@
 // Figure: a copy lives until it expires or until something on the card changes, whichever
-// comes first. Three stretches of north's traffic: the mug for four seconds at peak with
-// stock on its card, the same four seconds with stock kept off the card, and the bowl for
-// a minute and a half. Rates and per-minute counts come from model.mjs; the event times
+// comes first. Three stretches of north's traffic: the mug for four seconds at peak on a
+// card that shows the stock level (the design north rejects), the same four seconds on
+// north's card, which shows only whether the mug is in stock, and the bowl for a minute and
+// a half. Rates and per-minute counts come from model.mjs; the event times
 // are one illustrative draw at those rates.
 import { bar, disc, ease, makeScene, path, phase, pulse, svg, text } from '../bounce/ink.mjs';
 import { CHANGES, changeRate, keyHitRatio, keyLife, rate } from './model.mjs';
+
+const LEVEL = { stockLevel: true };
 
 const D = 10, SWEEP = [0.6, 7.0];
 const perMinute = (rank, changes) => {
@@ -17,21 +20,21 @@ const BOWL = [3, 11, 24, 31, 44, 52, 57, 70, 83];
 
 // Each variant lists its window, the requests (or a stream), the changes and the copies.
 const variants = {
-  mug: {
+  level: {
     window: 4, ticks: [0, 1, 2, 3, 4], unit: 's',
     stream: '250 requests a second',
     changes: SALES.map(at => ({ at, label: 'sale', deletes: true })),
     copies: [0, ...SALES].map((from, i) => ({ from, to: [...SALES, 4][i], missAt: i ? from : null, endsBy: i < SALES.length ? 'change' : 'window' })),
-    stat: `About ${fmt(perMinute(1, CHANGES))} misses a minute, nearly all after sales`,
-    short: `About ${fmt(perMinute(1, CHANGES))} misses a minute`,
+    stat: `About ${fmt(perMinute(1, LEVEL))} misses a minute, nearly all after sales`,
+    short: `About ${fmt(perMinute(1, LEVEL))} misses a minute`,
   },
-  nostock: {
+  flag: {
     window: 4, ticks: [0, 1, 2, 3, 4], unit: 's',
     stream: '250 requests a second',
     changes: SALES.map(at => ({ at, label: 'sale', deletes: false })),
     copies: [{ from: 0, to: 4, missAt: null, endsBy: 'window' }],
-    stat: `About ${fmt(perMinute(1, { stock: false }))} misses a minute, after reviews`,
-    short: `About ${fmt(perMinute(1, { stock: false }))} misses a minute`,
+    stat: `About ${fmt(perMinute(1, CHANGES))} misses a minute, nearly all at expiry`,
+    short: `About ${fmt(perMinute(1, CHANGES))} misses a minute`,
   },
   bowl: {
     window: 90, ticks: [0, 30, 60, 90], unit: 's',
@@ -46,7 +49,7 @@ const bowlChangeMinutes = Math.round(1 / changeRate(2500, CHANGES) / 60);
 
 function draw(t, variant, small) {
   const now = t * D;
-  const v = variants[variant] ?? variants.mug;
+  const v = variants[variant] ?? variants.level;
   const W = small ? 440 : 760;
   const X0 = small ? 24 : 190, X1 = small ? 416 : 720;
   const x = s => X0 + (X1 - X0) * s / v.window;
@@ -97,7 +100,7 @@ function draw(t, variant, small) {
     if (!seen(c.at)) return;
     s += path(`M${x(c.at)} ${rows.change - 10}V${rows.copy + 9}`, { colour: c.deletes ? '--ink' : '--line', width: 1.2, dash: '2 3', opacity: c.deletes ? 1 : 0.6 });
     s += disc(x(c.at), rows.change, c.deletes ? '--c2' : '--line', 5);
-    if (i === 0) s += text(x(c.at) + (small ? 10 : 12), rows.change + 24, c.deletes ? 'each sale deletes the copy' : 'sales leave the card alone', { size: 15, colour: '--muted', anchor: 'start' });
+    if (i === 0) s += text(x(c.at) + (small ? 10 : 12), rows.change + 24, c.deletes ? 'each sale deletes the copy' : 'sales leave “in stock” alone', { size: 15, colour: '--muted', anchor: 'start' });
   });
   if (!v.changes.length && head > 0) s += text(X0, rows.change + 6, `none: the bowl changes about once every ${bowlChangeMinutes} minutes`, { size: 15, colour: '--muted', anchor: 'start' });
   // Time axis.
@@ -114,10 +117,10 @@ function draw(t, variant, small) {
   return svg(s, small, W, oy + (small ? 44 : 18));
 }
 
-const mugMisses = fmt(perMinute(1, CHANGES)), noStockMisses = fmt(perMinute(1, { stock: false })), bowlMisses = fmt(perMinute(2500, CHANGES));
+const mugMisses = fmt(perMinute(1, LEVEL)), flagMisses = fmt(perMinute(1, CHANGES)), bowlMisses = fmt(perMinute(2500, CHANGES));
 const alts = {
-  mug: `Four seconds of the mug at peak, with stock on its card. Its 250 requests a second find a copy almost every time, but ten sales in those four seconds each delete the copy, and the request after each sale misses and builds the card again. Over a minute that is about ${mugMisses} misses, nearly all of them after sales; expiry alone would cause 2.`,
-  nostock: `The same four seconds with the stock level kept off the card. The sales still happen, but they no longer change the card, so one copy serves every request. Over a minute the mug misses about ${noStockMisses} times, after reviews.`,
+  level: `Four seconds of the mug at peak, on a card that shows the stock level. Its 250 requests a second find a copy almost every time, but ten sales in those four seconds each delete the copy, and the request after each sale misses and builds the card again. Over a minute that is about ${mugMisses} misses, nearly all of them after sales; expiry alone would cause 2.`,
+  flag: `The same four seconds on north’s card, which shows only whether the mug is in stock. The sales still happen, but they do not change “in stock”, so one copy serves every request. Over a minute the mug has about ${flagMisses} misses, nearly all when a copy expires; a review ends about one copy in seven early.`,
   bowl: `A minute and a half of the bowl, asked for about every ten seconds. Nine requests: a miss at 3 seconds, hits until the copy expires at 33, a miss at 44, hits until 74, and a miss at 83. Nothing changes the bowl in that time; it changes about once every ${bowlChangeMinutes} minutes. Its misses come from expiry, about ${bowlMisses} a minute.`,
 };
 
@@ -127,11 +130,11 @@ export const changes = makeScene({
   // Plays only once most of it is in view: it sits close below Figure 4, whose tabs the
   // reader may still be using.
   visibilityThreshold: 0.85,
-  defaultVariant: 'mug',
-  actions: [{ value: 'mug', label: 'Mug, stock on card' }, { value: 'nostock', label: 'Mug, stock off card' }, { value: 'bowl', label: 'Bowl' }],
+  defaultVariant: 'level',
+  actions: [{ value: 'level', label: 'Mug, stock level shown' }, { value: 'flag', label: 'Mug, “in stock” shown' }, { value: 'bowl', label: 'Bowl' }],
   draw,
   alt: 'Copies of a card over time, ended by expiry or by a change.',
-  altFor: v => alts[v] ?? alts.mug,
-  textAlternative: `${alts.mug} ${alts.nostock} ${alts.bowl}`,
-  caption: 'A copy lasts until it expires or until something on the card changes, whichever comes first. For the busy mug, sales end almost every copy; for the quiet bowl, expiry does.',
+  altFor: v => alts[v] ?? alts.level,
+  textAlternative: `${alts.level} ${alts.flag} ${alts.bowl}`,
+  caption: 'A copy lasts until it expires or until something on the card changes, whichever comes first. Show the stock level and sales end almost every copy of the busy mug; show only whether it is in stock and expiry ends nearly all of them, as it does for the quiet bowl.',
 });

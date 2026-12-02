@@ -17,11 +17,11 @@ const kinds = {
   a: { word: 'cached absence', colour: GOOD },
   x: { word: 'unusable entry', colour: BAD },
   m: { word: 'miss', colour: BAD },
-  f: { word: 'placeholder: a fill under way', colour: CMD },
+  f: { word: 'fill token: a fill under way', colour: CMD },
   e: { word: 'timeout', colour: BAD },
 };
 const appRows = [['u', 'usable hit'], ['a', 'cached absence'], ['x', 'unusable entry'], ['m', 'miss'], ['f', 'fill under way'], ['e', 'cache error']];
-// Ordinary lookups go by at a steady pace; the placeholder and the timeout, which the lesson
+// Ordinary lookups go by at a steady pace; the fill token and the timeout, which the lesson
 // turns on, are held on screen longer.
 const START = 0.8, TRIP = 0.35;
 const dwell = k => (k === 'e' || k === 'f' ? 2.2 : 0.62);
@@ -83,7 +83,7 @@ function drawOutcomes(t, _v, small) {
   s += outcomeLine(now, done, W, H, [`Redis: ${ratio}% hits. The application: ${usable}% usable.`, `Redis ${ratio}% hits; ${usable}% usable`], small);
   return svg(s, small, W, H);
 }
-const outcomesText = 'One of north’s servers sends twenty lookups to Redis during a faulty release. Redis counts 17 hits and 2 misses, a hit ratio of 89%. The application sorts the same lookups into 7 usable hits, 1 cached absence, 8 unusable entries in a format it cannot read, 2 misses, 1 placeholder showing that another request is already filling the card, which Redis counted as a hit, and 1 timeout, which never reached Redis’s counters at all. Only 8 of the 20, 40%, gave the application an answer it could use.';
+const outcomesText = 'One of north’s servers sends twenty lookups to Redis during a faulty release. Redis counts 17 hits and 2 misses, a hit ratio of 89%. The application sorts the same lookups into 7 usable hits, 1 cached absence, 8 unusable entries in a format it cannot read, 2 misses, 1 fill token showing that another request is already filling the card, which Redis counted as a hit, and 1 timeout, which never reached Redis’s counters at all. Only 8 of the 20, 40%, gave the application an answer it could use.';
 export const outcomes = makeScene({
   title: 'Two counts of the same lookups', duration: OD * 1000, defaultVariant: 'story', draw: drawOutcomes,
   alt: outcomesText, textAlternative: outcomesText,

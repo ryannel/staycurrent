@@ -19,10 +19,10 @@ FILES = {
 }
 # The name each file gives the token's three scripts, and its lifetime constant.
 NAMES = {
-    "Versioned cache fills": ("RESERVE", "PUBLISH_ON_RUN", "RELEASE", "FILLING_MS", 1),
+    "Versioned cache fills": ("RESERVE", "PUBLISH", "RELEASE", "FILLING_MS", 1),
     "Handling cache misses": ("RESERVE", "PUBLISH", "RELEASE", "TOKEN_MS", 1),
     "Caching with Redis": ("RESERVE", "PUBLISH", "RELEASE", "TOKEN_LIFETIME", 1000),
-    "practice versioned_lab.py": ("RESERVE", "PUBLISH_ON_RUN", "RELEASE", "FILLING_MS", 1),
+    "practice versioned_lab.py": ("RESERVE", "PUBLISH", "RELEASE", "FILLING_MS", 1),
 }
 
 

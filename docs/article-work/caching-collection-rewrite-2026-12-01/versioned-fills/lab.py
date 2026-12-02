@@ -113,13 +113,13 @@ def cases(s):
     step(n, "A", "reads the source", "£20")
     step(n, "update", "commit £22", "ok")
     step(n, "update", f"DEL {KEY}", c.delete(KEY))
-    step(n, "A", "publish script", c.eval(ft.PUBLISH, 1, KEY, tok, CARD20, 30000))
+    step(n, "A", "publish script", c.eval(ft.PUBLISH_SIMPLE, 1, KEY, tok, CARD20, 30000))
     R[n] = outcome(n, c)
 
     # 3. Publish first, then the change.
     c = fresh(s); n = "fill token, publish before the delete"
     step(n, "A", "reserve", c.set(KEY, "filling:" + tok, nx=True, px=2000))
-    step(n, "A", "publish script", c.eval(ft.PUBLISH, 1, KEY, tok, CARD20, 30000))
+    step(n, "A", "publish script", c.eval(ft.PUBLISH_SIMPLE, 1, KEY, tok, CARD20, 30000))
     step(n, "update", "commit £22", "ok")
     step(n, "update", f"DEL {KEY}", c.delete(KEY))
     R[n] = outcome(n, c)
@@ -134,7 +134,7 @@ def cases(s):
     step(n, "B", "reserve", c.set(KEY, "filling:" + tb, nx=True, px=2000))
     step(n, "B", "reads the source", "£22")
     step(n, "A", "SET ... XX PX 30000", c.set(KEY, CARD20, xx=True, px=30000))
-    step(n, "B", "publish script", c.eval(ft.PUBLISH, 1, KEY, tb, CARD22, 30000))
+    step(n, "B", "publish script", c.eval(ft.PUBLISH_SIMPLE, 1, KEY, tb, CARD22, 30000))
     R[n] = outcome(n, c)
 
     # 5. Reserve after the read.
@@ -142,7 +142,7 @@ def cases(s):
     step(n, "A", "reads the source", "£20")
     step(n, "update", "commit £22; DEL", c.delete(KEY))
     step(n, "A", "reserve", c.set(KEY, "filling:" + tok, nx=True, px=2000))
-    step(n, "A", "publish script", c.eval(ft.PUBLISH, 1, KEY, tok, CARD20, 30000))
+    step(n, "A", "publish script", c.eval(ft.PUBLISH_SIMPLE, 1, KEY, tok, CARD20, 30000))
     R[n] = outcome(n, c)
 
     # 6. WATCH on the absent key.
@@ -191,15 +191,15 @@ redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3]) return 1"""
     step(n, "A", "reads £20, slowly (0.2 s)", time.sleep(0.2))
     step(n, "B", "reserve", c.set(KEY, "filling:" + tb, nx=True, px=2000))
     step(n, "B", "reads the source", "£20")
-    step(n, "A", "publish script", c.eval(ft.PUBLISH, 1, KEY, tok, CARD20, 30000))
-    step(n, "B", "publish script", c.eval(ft.PUBLISH, 1, KEY, tb, CARD20, 30000))
+    step(n, "A", "publish script", c.eval(ft.PUBLISH_SIMPLE, 1, KEY, tok, CARD20, 30000))
+    step(n, "B", "publish script", c.eval(ft.PUBLISH_SIMPLE, 1, KEY, tb, CARD20, 30000))
     R[n] = outcome(n, c)
 
     # 9. Publishing the same token twice.
     c = fresh(s); n = "duplicate publish"
     c.set(KEY, "filling:" + tok, nx=True, px=2000)
-    step(n, "A", "publish script", c.eval(ft.PUBLISH, 1, KEY, tok, CARD20, 30000))
-    step(n, "A", "publish script again", c.eval(ft.PUBLISH, 1, KEY, tok, CARD20, 30000))
+    step(n, "A", "publish script", c.eval(ft.PUBLISH_SIMPLE, 1, KEY, tok, CARD20, 30000))
+    step(n, "A", "publish script again", c.eval(ft.PUBLISH_SIMPLE, 1, KEY, tok, CARD20, 30000))
     R[n] = outcome(n, c)
 
     # 10. Eviction takes the placeholder: the publish is refused.
@@ -211,7 +211,7 @@ redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3]) return 1"""
         p.set(f"card:north:filler{i}", "x" * 50)
     p.execute()
     step(n, "others", "write 40,000 other cards into 2 MB", {"evicted_keys": c.info("stats")["evicted_keys"], "placeholder": c.get(KEY)})
-    step(n, "A", "publish script", c.eval(ft.PUBLISH, 1, KEY, tok, CARD20, 30000))
+    step(n, "A", "publish script", c.eval(ft.PUBLISH_SIMPLE, 1, KEY, tok, CARD20, 30000))
     c.config_set("maxmemory", "0"); c.config_set("maxmemory-policy", "noeviction")
     R[n] = c.get(KEY)
 
@@ -228,16 +228,16 @@ redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3]) return 1"""
     step(n, "B", "INCR -> token", t2)
     step(n, "B", "reserve", c.set(KEY, f"filling:{t2}", nx=True, px=2000))
     step(n, "B", "reads the source", "£22")
-    step(n, "A", "publish script", c.eval(ft.PUBLISH, 1, KEY, str(t), CARD20, 30000))
-    step(n, "B", "publish script", c.eval(ft.PUBLISH, 1, KEY, str(t2), CARD22, 30000))
+    step(n, "A", "publish script", c.eval(ft.PUBLISH_SIMPLE, 1, KEY, str(t), CARD20, 30000))
+    step(n, "B", "publish script", c.eval(ft.PUBLISH_SIMPLE, 1, KEY, str(t2), CARD22, 30000))
     R[n] = outcome(n, c)
     c = fresh(s); n = "random tokens after an empty restart"
     step(n, "A", "reserve", c.set(KEY, "filling:" + tok, nx=True, px=2000))
     step(n, "update", "commit £22; DEL", c.delete(KEY))
     s.restart(); c = s.client()
     step(n, "B", "reserve", c.set(KEY, "filling:" + tb, nx=True, px=2000))
-    step(n, "A", "publish script", c.eval(ft.PUBLISH, 1, KEY, tok, CARD20, 30000))
-    step(n, "B", "publish script", c.eval(ft.PUBLISH, 1, KEY, tb, CARD22, 30000))
+    step(n, "A", "publish script", c.eval(ft.PUBLISH_SIMPLE, 1, KEY, tok, CARD20, 30000))
+    step(n, "B", "publish script", c.eval(ft.PUBLISH_SIMPLE, 1, KEY, tb, CARD22, 30000))
     R[n] = outcome(n, c)
 
     # 12. Restore from a snapshot taken while A held its placeholder.
@@ -257,13 +257,13 @@ redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3]) return 1"""
             f.cache = c
             step(n, "A", "publish script (checks run_id)", f.publish(json.loads(CARD20)))
         else:
-            step(n, "A", "publish script", c.eval(ft.PUBLISH, 1, KEY, tok, CARD20, 30000))
+            step(n, "A", "publish script", c.eval(ft.PUBLISH_SIMPLE, 1, KEY, tok, CARD20, 30000))
         R[n] = outcome(n, c)
         os.remove(os.path.join(s.dir, "dump.rdb"))
 
     # 13. NOSCRIPT after a restart, for clients that send EVALSHA.
     c = fresh(s); n = "EVALSHA after a restart"
-    sha = c.script_load(ft.PUBLISH)
+    sha = c.script_load(ft.PUBLISH_SIMPLE)
     s.restart(); c = s.client()
     try:
         r = c.evalsha(sha, 1, KEY, tok, CARD20, 30000)
@@ -385,7 +385,7 @@ def failover_cases(R):
                     f.cache = r
                     step(n, "A", "publish on the promoted replica", f.publish(json.loads(CARD20)))
                 else:
-                    step(n, "A", "publish on the promoted replica", r.eval(ft.PUBLISH, 1, KEY, tok, CARD20, 30000))
+                    step(n, "A", "publish on the promoted replica", r.eval(ft.PUBLISH_SIMPLE, 1, KEY, tok, CARD20, 30000))
             else:
                 run = p.eval(ft.RUN_ID, 0)
                 step(n, "update", "invalidate revision 1 on the primary", p.eval(ft.INVALIDATE, 2, KEY, REV, 1))

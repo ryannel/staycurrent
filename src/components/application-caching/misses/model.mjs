@@ -50,7 +50,9 @@ export function xfetch({ rate, deltaMs, beta = 1, runs = 20000, seed = 7 }) {
 // The collection's shared traffic model (benefits/model.mjs, from Deciding what and where
 // to cache): 10,000 products whose popularity falls off as one over rank, the mug at 250
 // card requests a second, about 2,450 a second across the shop, 30-second copies, about
-// 90% hits, so about 245 fills a second with a warm cache.
+// 91% hits, so about 210 fills a second with a warm cache. North's changes (reviews, price
+// and availability changes) move that by less than one fill a second, so this model counts
+// expiry alone. Operating a cache draws its cold refill from emptyCache() below.
 export const SHOP = {
   products: 10000, lookupsPerSecond: 2450, ttl: 30, fillMs: 20,
   // The database can run 24 card builds at full speed at once (1,200 a second at 20 ms);

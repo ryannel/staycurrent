@@ -9,7 +9,7 @@ servers, replication, snapshots, eviction and cluster checks are real.
 
 The fill token is the collection's one design: the card's own key holds
 "filling:<token>:<run_id>" for at most 200 ms, and a fill that fails releases it.
-RESERVE, PUBLISH_ON_RUN and RELEASE are the article's scripts, byte for byte.
+RESERVE, PUBLISH and RELEASE are the article's scripts, byte for byte.
 """
 import argparse
 from contextlib import AbstractContextManager, contextmanager
@@ -40,7 +40,7 @@ PRODUCT = {'id': 'mug', 'name': 'Blue mug', 'price_pence': 2000,
 # The scripts, as printed in the article.
 
 # Fill token design: the simple publish, without the run_id.
-PUBLISH = """
+PUBLISH_SIMPLE = """
 if redis.call('GET', KEYS[1]) ~= 'filling:' .. ARGV[1] then
   return 0                                  -- not our placeholder any more
 end
@@ -66,7 +66,7 @@ end
 return 0
 """
 
-PUBLISH_ON_RUN = """
+PUBLISH = """
 local run = string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
 if redis.call('GET', KEYS[1]) ~= 'filling:' .. ARGV[1] .. ':' .. run then
   return 0              -- deleted, expired, evicted, replaced or restored
@@ -343,7 +343,7 @@ def reserve(redis, token, lifetime=FILLING_MS):
 
 
 def publish(redis, token, product, key=KEY):
-    return redis.eval(PUBLISH, [key], token, encoded(product), 30000)
+    return redis.eval(PUBLISH_SIMPLE, [key], token, encoded(product), 30000)
 
 
 def fresh_token():
@@ -561,7 +561,7 @@ def token_cases(redis):
     redis.command('DEL', KEY)
     assert reserve(redis, 'A')
     remaining = 30000 - lag_ms                         # allowance minus the observation's age
-    assert redis.eval(PUBLISH, [KEY], 'A', encoded(PRODUCT), remaining) == 1
+    assert redis.eval(PUBLISH_SIMPLE, [KEY], 'A', encoded(PRODUCT), remaining) == 1
     with_age = state(redis)
     assert without['revision'] == 1 and without['pttl'] > 29000
     assert with_age['revision'] == 1 and with_age['pttl'] <= remaining
@@ -777,7 +777,7 @@ def restart_cases(binary):
                 if script == 'plain':
                     replied = publish(redis, 'A', PRODUCT)
                 else:
-                    replied = redis.eval(PUBLISH_ON_RUN, [KEY], 'A', encoded(PRODUCT), 30000)
+                    replied = redis.eval(PUBLISH, [KEY], 'A', encoded(PRODUCT), 30000)
                 found[(lifetime, script)] = {'restored_record': back, 'publish': replied,
                                              'cached': cached_revision(redis)}
     assert found[(60000, 'plain')]['publish'] == 1 and found[(60000, 'plain')]['cached'] == 1
@@ -830,7 +830,7 @@ def failover_cases(binary):
             if script == 'plain':
                 replied = publish(r, 'A', PRODUCT)
             else:
-                replied = r.eval(PUBLISH_ON_RUN, [KEY], 'A', encoded(PRODUCT), 30000)
+                replied = r.eval(PUBLISH, [KEY], 'A', encoded(PRODUCT), 30000)
             outcomes[script] = {'wait_before': acknowledged, 'wait_after': lost,
                                 'publish': replied, 'cached': cached_revision(r),
                                 'primary_run_id': primary.run_id,

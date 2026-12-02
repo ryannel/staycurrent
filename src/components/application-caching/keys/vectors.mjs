@@ -2,7 +2,7 @@
 // price, £22, then deletes its cards. In the first variant it still builds the old key,
 // card:north:mug: Redis deletes 0 keys, the eight new cards stay, and the next
 // customer is shown £20. In the second, it builds every card key the servers use, from
-// the same key function and live formats (all_card_keys): 8 deleted, and the next read
+// the same key function and live formats (card_keys): 8 deleted, and the next read
 // refills at £22. The four roles sit at the corners of a square, so no paths cross, and
 // the delete the updater sent stays on screen beside Redis's reply.
 import { app, cache, chip, chipWidth, curve, database, makeScene, phase, pulse, server, svg, text, travel } from '../bounce/ink.mjs';

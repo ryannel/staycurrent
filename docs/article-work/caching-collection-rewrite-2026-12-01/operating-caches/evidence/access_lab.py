@@ -283,7 +283,7 @@ def new_rules(work, db, pg):
 
     # The outbox relay deletes too; monitoring reads counters and the slow log.
     relay, monitoring = plain(56427, "outbox-relay"), plain(56427, "monitoring")
-    check(try_cmd(relay, "DEL", *nc.card_keys_for("north", "mug")) != "", "outbox-relay may DEL every key of the mug")
+    check(try_cmd(relay, "DEL", *nc.card_keys("north", "mug")) != "", "outbox-relay may DEL every key of the mug")
     check("keyspace_hits" in monitoring.info("stats"), "monitoring may read INFO")
     check(isinstance(monitoring.slowlog_get(), list), "monitoring may read SLOWLOG GET")
     stop.set()

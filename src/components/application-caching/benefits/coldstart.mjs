@@ -77,9 +77,9 @@ function draw(t, variant, small) {
 }
 
 const alts = {
-  shared: 'When the shared cache restarts, local-only caches are unaffected at about 1,030 builds a second, close to the database’s limit of about 1,200. With a shared cache, builds jump from about 230 a second to about 1,000 in the first second, and its first quarter-second runs at about 1,400 a second, above the limit, even though the model fills each card instantly. Builds then fall away over half a minute, and rise again 30 seconds later when the first refills expire together. A local layer in front behaves the same, because its 5-second copies empty quickly.',
+  shared: 'When the shared cache restarts, local-only caches are unaffected at about 830 builds a second, more than two-thirds of the database’s limit of about 1,200. With a shared cache, builds jump from about 210 a second to about 1,000 in the first second, and its first quarter-second runs at about 1,400 a second, above the limit, even though the model fills each card instantly. Builds then fall away over half a minute, and rise again 30 seconds later when the first refills expire together. A local layer in front behaves the same, because its 5-second copies empty quickly.',
   server: 'When one server restarts, the shared-only cache is unaffected. Local-only caches rise slightly, by a few dozen builds a second, while that server refills. With a local layer in front of a shared cache, the database does not notice, because the server’s misses hit the shared cache.',
-  deploy: 'During a deploy that restarts all 20 servers, two seconds apart, local-only caches carry extra load throughout, on top of their usual 1,030 builds a second, and pass the database’s limit of about 1,200 at times. The shared cache, and a local layer in front of it, keep the database at about 230 builds a second.',
+  deploy: 'During a deploy that restarts all 20 servers, two seconds apart, local-only caches carry extra load throughout, up to about 150 builds a second on top of their usual 830, which brings them within a few hundred of the database’s limit of about 1,200. The shared cache, and a local layer in front of it, keep the database at about 210 builds a second.',
 };
 
 export const coldstart = makeScene({

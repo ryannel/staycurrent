@@ -92,13 +92,13 @@ def card_key(c, version=CARD_FORMAT):
 LOCALES = ("en-GB", "fr-FR")
 CURRENCIES = ("GBP", "EUR")
 AUDIENCES = ("public", "trade")
-CARD_VERSIONS = (1,)         # (1, 2) while a deploy changes the card's format
+LIVE_CARD_FORMATS = (1,)     # (1, 2) while a deploy changes the card's format
 
 
 def card_keys(shop, product):
     """Every key a card for this product may be cached under."""
     return [card_key(CardContext(shop, product, locale, currency, audience), version)
-            for version in CARD_VERSIONS
+            for version in LIVE_CARD_FORMATS
             for locale in LOCALES
             for currency in CURRENCIES
             for audience in AUDIENCES]
@@ -107,9 +107,13 @@ def card_keys(shop, product):
 def change_price(shop, product, price):
     with db.transaction() as tx:                       # one commit for both rows
         tx.update_price(shop, product, price)
-        tx.execute("insert into cache_outbox (shop, product) values (%s, %s)",
-                   [shop, product])                    # what changed, not which keys
+        card_changed(tx, shop, product)
     cache.delete(*card_keys(shop, product))            # the quick path, as before
+
+
+def card_changed(tx, shop, product):                   # in every write the card shows
+    tx.execute("insert into cache_outbox (shop, product) values (%s, %s)",
+               [shop, product])                        # what changed, not which keys
 
 
 def relay():                                           # runs in its own process
@@ -205,11 +209,11 @@ print('relay that knows only v1:')
 change_price('north', 'mug', 2300)
 print('left behind:', len(cached()), 'e.g.', cached()[0])
 fill_all([1, 2])
-CARD_VERSIONS = (1, 2)
-print('with CARD_VERSIONS = (1, 2):')
+LIVE_CARD_FORMATS = (1, 2)
+print('with LIVE_CARD_FORMATS = (1, 2):')
 change_price('north', 'mug', 2200)
 print('left behind:', len(cached()))
-CARD_VERSIONS = (1,)
+LIVE_CARD_FORMATS = (1,)
 r.flushall()
 
 # 4. The age limit: the TTL is whatever is left of the budget.

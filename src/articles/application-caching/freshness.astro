@@ -16,21 +16,24 @@ def build_and_save(c: CardContext):
 const cardKeys = `LOCALES = ("en-GB", "fr-FR")
 CURRENCIES = ("GBP", "EUR")
 AUDIENCES = ("public", "trade")
-CARD_VERSIONS = (1,)         # (1, 2) while a deploy changes the card's format
+LIVE_CARD_FORMATS = (1,)     # (1, 2) while a deploy changes the card's format
 
 def card_keys(shop, product):
     """Every key a card for this product may be cached under."""
     return [card_key(CardContext(shop, product, locale, currency, audience), version)
-            for version in CARD_VERSIONS
+            for version in LIVE_CARD_FORMATS
             for locale in LOCALES
             for currency in CURRENCIES
             for audience in AUDIENCES]`;
 const outbox = `def change_price(shop, product, price):
     with db.transaction() as tx:                       # one commit for both rows
         tx.update_price(shop, product, price)
-        tx.execute("insert into cache_outbox (shop, product) values (%s, %s)",
-                   [shop, product])                    # what changed, not which keys
+        card_changed(tx, shop, product)
     cache.delete(*card_keys(shop, product))            # the quick path, as before
+
+def card_changed(tx, shop, product):                   # in every write the card shows
+    tx.execute("insert into cache_outbox (shop, product) values (%s, %s)",
+               [shop, product])                        # what changed, not which keys
 
 def relay():                                           # runs in its own process
     for row in db.query("select id, shop, product from cache_outbox "
@@ -46,7 +49,7 @@ select pg_last_wal_replay_lsn() >= '0/3035DC8';  -- false: not yet, read elsewhe
 -- PostgreSQL 19 can wait instead, up to a limit, before the fill's transaction
 WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs out`;
 ---
-<p>At the end of the overview, north’s blue mug had a new price. The database said £22, the cached card had been deleted, and the next reader rebuilt it from the database. That is commit, then delete, with a 30-second lifetime on every card as a backstop for anything the delete misses.</p>
+<p>In the overview’s section on invalidation, north’s blue mug got a new price. The database said £22, the cached card had been deleted, and the next reader rebuilt it from the database. That is commit, then delete, with a 30-second lifetime on every card as a backstop for anything the delete misses.</p>
 
 <p>The overview also left some loose ends. A reader can still see £20 in the moment between the commit and the delete. A server can crash before it deletes. A slow fill can save £20 after the delete has run. The cheap-products list can go on offering the mug at a price it no longer has. And a refill from a read replica can bring the old price straight back.</p>
 
@@ -181,6 +184,10 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 
 <p>The fix is to make the delete part of the commit. Inside the same transaction that changes the price, the update also inserts a row into a small table, call it <code>cache_outbox</code>, recording what changed: north’s mug. Either both rows commit or neither does. So once the price has changed, the instruction to delete is safely recorded in the database too.</p>
 
+<p>Prices are not the only thing on the card. <a href={hrefFor('cache-benefits')}>Deciding what and where to cache</a> settled what else it shows. There is the rating, which changes with every new review. And there is whether the product is in stock, which changes when a sale takes the last one or a delivery brings it back.</p>
+
+<p>Each of those writes does what the price change does. It adds the same outbox row in its own transaction, and deletes the cards straight after its commit. In the code below, one small function, <code>card_changed</code>, writes that row, and every such write calls it. A sale that leaves the product in stock changes nothing the card shows, so it writes no row and deletes nothing.</p>
+
 <p>A separate process, the <strong>relay</strong>, reads rows that have not been done, deletes the cached answers each one names and marks the row done. If the relay crashes after deleting but before marking the row, it deletes them again when it restarts. Because a delete can be repeated safely, that costs nothing.</p>
 
 <h3 id="every-key">Deleting every key the servers use</h3>
@@ -199,7 +206,7 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 
 <p><strong>During a deploy.</strong> Recording what changed, rather than keys, pays off again when a deploy changes the card’s format. While the deploy runs, some servers read and fill <code>v1</code> cards and others <code>v2</code>. So a price change has sixteen cards to delete.</p>
 
-<p><code>card_keys</code> covers that by listing every version being read, <code>CARD_VERSIONS</code> in the code above. The relay has to learn about <code>v2</code> before the first server writes one. A row that stored key strings would instead have frozen the keys its writer knew at the commit, and could miss half of them, as Figure 5 shows.</p>
+<p><code>card_keys</code> covers that by listing every version being read, <code>LIVE_CARD_FORMATS</code> in the code above. The relay has to learn about <code>v2</code> before the first server writes one. A row that stored key strings would instead have frozen the keys its writer knew at the commit, and could miss half of them, as Figure 5 shows.</p>
 
 <FreshFigure kind="keys" number={5} />
 
@@ -213,7 +220,7 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 
 <p>The outbox covers every change made by code that writes the outbox row. It does not cover the price fixed by hand in the database, the overnight import or the migration. To catch those, read the changes from the database itself.</p>
 
-<p>PostgreSQL and MySQL both keep a log of committed changes: PostgreSQL’s write-ahead log and MySQL’s binary log. <strong>Change data capture</strong> means reading that log, through PostgreSQL’s logical decoding or a tool such as Debezium, and acting on each change. A consumer sees that the mug’s price row changed and deletes every one of the mug’s cards, with the same <code>card_keys</code>, whoever made the change.</p>
+<p>PostgreSQL and MySQL both keep a log of committed changes: PostgreSQL’s write-ahead log and MySQL’s binary log. <strong>Change data capture</strong> means reading that log, through PostgreSQL’s logical decoding or a tool such as Debezium, and acting on each change. A consumer sees that something on the mug’s card changed: its price, its rating, or whether it is in stock. It then deletes every one of the mug’s cards, with the same <code>card_keys</code>, whoever made the change.</p>
 
 <FreshFigure kind="outbox" number={6} />
 
@@ -297,6 +304,20 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 
 <p>Many systems combine them, as north does: deletes for the card, which promises a quick update, and expiry for the cheap-products list, which does not. If north ever promised the list a quick update, during a sale say, it would add the rule above.</p>
 
+<h3 id="cut-off">A change to every card: the dispatch cut-off</h3>
+
+<p>One change reaches every card at once. Each card promises a delivery day, “Delivery on Thursday”, and at north’s daily dispatch cut-off, say 2 pm, that becomes Friday for every product. Nothing in the database changes at that moment except the clock, so no write deletes anything. Every card cached before the cut-off would go on promising Thursday for up to 30 seconds. That breaks the card’s “usually within a second” budget every day, on every product.</p>
+
+<p>Deleting every card at the cut-off would keep the budget, but north has 10,000 products with eight cards each. Deleting them all at once empties the card cache, which is the cold start that <a href={hrefFor('cache-misses')}>Handling cache misses</a> spends a section on. Capping each card’s lifetime at the time left before the cut-off does the same thing more quietly: every copy ends in the same second.</p>
+
+<p>So north caches something that does not change at the cut-off. When a card is built, the build asks the delivery service for the next cut-off and the day on either side of it. The card carries all three: “Thursday until 14:00, then Friday”. Each time a server hands the card out, it picks the day from its own clock.</p>
+
+<p>A copy saved at 13:59:50 shows Friday at 14:00:01, without being deleted or rebuilt. A copy lives at most 30 seconds and the cut-off comes once a day, so a card only ever needs the next one.</p>
+
+<p>The general rule is this. An answer that changes with the clock should carry the rule, not a value frozen when it was built.</p>
+
+<p>North may later cache the delivery promise as an entry of its own, as <a href={hrefFor('cache-benefits')}>Deciding what and where to cache</a> suggests. That one entry can simply expire at the cut-off: one key, and one miss.</p>
+
 <h2 id="local-copies">Local copies on every server</h2>
 
 <p>Suppose north adds a local layer, of the kind <a href={hrefFor('cache-benefits')}>Deciding what and where to cache</a> weighs up. Each of its twenty servers keeps the hottest cards in its own memory for five seconds, in front of Redis. Now one price change has 21 places to reach: Redis, and each of the twenty servers.</p>
@@ -340,7 +361,7 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 <p>There are three ways out.</p>
 
 <ul>
-<li><strong>Fill from the primary.</strong> Fills are only the misses. North’s cache hits about nine lookups in ten, so at the peak of about 2,450 card requests a second, roughly 245 are fills, well inside the 1,200 builds a second the database can manage. Sending them to the primary costs much less than sending every read there. This is often the simplest answer.</li>
+<li><strong>Fill from the primary.</strong> Fills are only the misses. North’s cache hits about 91% of lookups, so at the peak of about 2,450 card requests a second, roughly 210 are fills, as Deciding what and where to cache counts them, well inside the 1,200 builds a second the database can manage. Sending them to the primary costs much less than sending every read there. This is often the simplest answer.</li>
 <li><strong>Delete when the replica has the change.</strong> If the deletes come from change data capture on the replica rather than the primary, each delete happens only after that replica has applied the change. A refill from that replica after it reads £22. It has a cost the other two answers do not: until the replica applies the change, readers go on hitting the old card, so the usual case stretches by the replica’s lag. The “Delete after the replica” tab of Figure 13 shows two seconds of £20. North promises about a second, so this answer fits only if its replicas stay well under a second behind. It also holds for one replica only. With several, a delete driven by one replica’s log says nothing about the others, so either send fills only to that replica, or delete only once every replica has the change.</li>
 <li><strong>Check the replica’s position.</strong> Record where the change sits in the database’s log. Before filling from a replica, check that the replica has applied that far. The person who made the change knows that position, so this suits read-your-writes, and its section shows the details. An ordinary reader’s fill does not know a change happened at all. To use positions there, the delete would have to leave the position behind for fills to find, for instance in a short-lived note beside the product’s cards. Most shops find one of the first two answers simpler.</li>
 </ul>
@@ -472,6 +493,7 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 <tbody>
 <tr><th scope="row">Checkout price</th><td>Current</td><td>Read the primary in the order’s transaction; never cached</td></tr>
 <tr><th scope="row">Product card, for everyone</th><td>Usually within a second; never over 30 seconds</td><td>Commit, then delete every cached variant, with an outbox or change data capture behind it; replay recent deletes after a Redis failover; fill from the primary or a checked replica; age carried in the entry and limited to 30 seconds; the fill guard from Versioned cache fills</td></tr>
+<tr><th scope="row">Delivery day on the card</th><td>Right from the cut-off</td><td>The card carries the next cut-off and the day either side; each server picks the day as it serves the card</td></tr>
 <tr><th scope="row">Product card, for the person who changed it</th><td>Their own change</td><td>A minimum revision on their next requests</td></tr>
 <tr><th scope="row">Cheap-products list</th><td>30 seconds</td><td>Expiry, with the lifetime set from the list’s own age; a rule on north’s price changes under £21 if it ever needs a quick update</td></tr>
 <tr><th scope="row">Local copies of hot cards</th><td>Five seconds behind Redis</td><td>Lifetime no longer than Redis has left; broadcast deletes; flush on a lost connection</td></tr>
@@ -486,7 +508,7 @@ WAIT FOR LSN '0/3035DC8' WITH (TIMEOUT '200ms'); -- an error if the time runs ou
 
 <section class="essay-sources" aria-labelledby="sources">
 <h2 id="sources">Sources and further reading</h2>
-<p id="numbers"><strong>About the numbers.</strong> North, its products and its prices are invented and shared across the collection, and so are its traffic, the 30-second lifetime and the 20 ms card build. So are the 90% hit ratio, the peak of about 2,450 card requests a second, the 0.4 ms Redis command and the database’s 1,200 builds a second. The budgets, the bowl’s prices, the five-second local lifetime, the two-second replica delay in the figures, the 300 lists, the two price changes a second, and the lists read 50 times a second and once every ten seconds are round values chosen for this article. The half-millisecond window between a commit and its delete is worked out from the 0.4 ms command, not measured. The arithmetic treats all of these as constants. The figures’ clocks illustrate order, not measured durations, except that Figure 4 is drawn to its own scale; the three log segments kept in Figure 7 stand for whatever the cap allows.</p>
+<p id="numbers"><strong>About the numbers.</strong> North, its products and its prices are invented and shared across the collection, and so are its traffic, the 30-second lifetime and the 20 ms card build. So are the hit ratio of about 91% and the roughly 210 fills a second that north’s traffic model gives, the peak of about 2,450 card requests a second, the 0.4 ms Redis command and the database’s 1,200 builds a second. The budgets, the bowl’s prices, the five-second local lifetime, the two-second replica delay in the figures, the 300 lists, the two price changes a second, and the lists read 50 times a second and once every ten seconds are round values chosen for this article. The half-millisecond window between a commit and its delete is worked out from the 0.4 ms command, not measured. The arithmetic treats all of these as constants. The figures’ clocks illustrate order, not measured durations, except that Figure 4 is drawn to its own scale; the three log segments kept in Figure 7 stand for whatever the cap allows.</p>
 <p>Results described as on the test machine are observed, from one run on 1 December 2026 on a shared virtual machine. It used a disposable PostgreSQL 16.15 primary with a streaming hot standby, whose <code>recovery_min_apply_delay</code> of two seconds stands in for replica lag, and Redis 7.0.15 with persistence off. That run covers the Redis expiry behaviour, the out-of-order writes, the crash before the delete, the outbox relay, the delayed double delete, the mixed snapshot, the replica refill with its LSNs and lag readings, and the client-side caching messages. The stalls in the double-delete runs were chosen, not measured.</p>
 <p>A second run on 2 December 2026, on the same kind of machine and the same versions, with the primary’s <code>wal_level</code> set to logical and <code>max_slot_wal_keep_size</code> to 1 MB, ran this article’s <code>card_keys</code>, <code>change_price</code>, <code>relay</code> and <code>build_and_save</code>. It covers the one-key delete against eight cards, the relay’s counts with one and two format versions, the age-limited lifetimes (the stalls were chosen), the LSNs taken inside and after the transaction, and the replication slot that was lost. The scripts and their output are kept with this article’s working files.</p>
 <ul>
