@@ -23,12 +23,41 @@ show('local 30 s only', m.replay({ l1: 30, l2: 0 }));
 show('local 5 s only', m.replay({ l1: 5, l2: 0 }));
 show('local 5 s + shared 30 s', m.replay({ l1: 5, l2: 30 }));
 show('test at a tenth of peak, shared 30 s', { ...m.replay({ l1: 0, l2: 30, scale: 0.1 }) });
-console.log('\n== saving by candidate');
-for (const c of m.candidates) { const s = m.saving(c); console.log(`${c.label}: rate ${c.rate}/s hit ${pct(c.hit)} hits/s ${s.hits.toFixed(1)} saved ${r(s.saved)} ms/s added ${r(s.added)} ms/s net ${r(s.net)} ms/s`); }
+console.log('\n== what hits spare, by candidate (Figure 6)');
+for (const c of m.candidates) { const v = m.saving(c); console.log(`${c.label}: rate ${c.rate}/s hit ${pct(c.hit)} hits/s ${v.hits.toFixed(1)} misses/s ${v.misses.toFixed(1)} wait spared per hit ${v.waitSpared.toFixed(1)} ms; wait added per miss ${v.waitAdded.toFixed(1)} ms`); }
+const cards = m.saving(m.candidates[2]);
+console.log('build parts (ms):', JSON.stringify(m.buildParts), '; card hits/s', cards.hits.toFixed(0), '; server work spared', (cards.hits * m.buildParts.server / 1000).toFixed(2), 's/s; customer wait spared', (cards.hits * cards.waitSpared / 1000).toFixed(1), 's/s (waiting, not work); database capacity', m.DB_CAPACITY, 'builds/s');
 console.log('\n== card paths with the delivery promise cached separately');
 const promise = m.trace.find(s => s.id === 'delivery').ms;
 const miss = m.LOOKUP + (m.BUILD - promise + m.LOOKUP) + m.LOOKUP;
 console.log('miss with promise cached', miss.toFixed(1), 'ms; mean at 90%', (0.9 * m.LOOKUP + 0.1 * miss).toFixed(2), 'ms; at', pct(h), (h * m.LOOKUP + (1 - h) * miss).toFixed(2), 'ms; without promise', (h * m.LOOKUP + (1 - h) * 20.8).toFixed(2));
+console.log('\n== changes (sales, reviews, price changes) as well as expiry');
+const C = m.CHANGES, NS = { stock: false };
+console.log('changes/s across the shop', m.totalChangeRate().toFixed(1), '; without stock on the card', m.totalChangeRate(NS).toFixed(1), '; mug', m.changeRate(1).toFixed(3), '/s; bowl one change every', (1 / m.changeRate(2500) / 60).toFixed(1), 'min');
+for (const [name, ch] of [['expiry only', null], ['with changes', C], ['stock off card', NS]]) {
+  const h = m.hitRatio(30, 1, ch);
+  console.log(`${name.padEnd(15)} shared 30 s ${pct(h)} builds/s ${r(m.totalRate * (1 - h))} copies ${r(m.liveCopies(30, 1, ch))} | local x20 ${pct(m.hitRatio(30, 20, ch))} builds/s ${r(m.totalRate * (1 - m.hitRatio(30, 20, ch)))} copies ${r(m.liveCopies(30, 20, ch))} | local x40 ${pct(m.hitRatio(30, 40, ch))} | unweighted ${pct(m.unweightedHitRatio(30, ch))} | page of 24 ${pct(h ** 24)} | 5 s ${pct(m.hitRatio(5, 1, ch))} 60 s ${pct(m.hitRatio(60, 1, ch))} 300 s ${pct(m.hitRatio(300, 1, ch))}`);
+}
+for (const rank of [1, 2500]) for (const [name, ch] of [['expiry', null], ['changes', C], ['stock off', NS]]) {
+  const rr = m.rate(rank), h = m.keyHitRatio(rr, m.keyLife(rank, 30, ch));
+  console.log(`rank ${rank} ${name.padEnd(9)} hit ${pct(h)} misses a minute ${(60 * rr * (1 - h)).toFixed(1)}`);
+}
+const bands = [10, 100, 1000, 10000], extra = [0, 0, 0, 0];
+for (let i = 1; i <= m.PRODUCTS; i++) extra[bands.findIndex(b => i <= b)] += m.rate(i) * (m.keyHitRatio(m.rate(i), m.keyLife(i, 30, C)) - m.keyHitRatio(m.rate(i) / 20, m.keyLife(i, 30, C)));
+console.log('extra builds/s of local x20 over shared, by rank band 1-10, 11-100, 101-1000, 1001-10000:', extra.map(x => x.toFixed(0)).join(', '));
+const showC = (name, x) => console.log(`${name}: local ${pct(x.l1 / x.requests)} shared ${pct(x.l2 / x.requests)} database ${pct(x.db / x.requests)} (${(x.db / 300).toFixed(0)}/s) shared hits ${pct(x.l2 / Math.max(1, x.requests - x.l1))} of what it sees; changes/s ${(x.changes / 300).toFixed(1)}`);
+showC('replay with changes, shared 30 s', m.replay({ l1: 0, l2: 30, changes: C }));
+showC('replay with changes, local 30 s only', m.replay({ l1: 30, l2: 0, changes: C }));
+showC('replay with changes, local 5 s + shared 30 s', m.replay({ l1: 5, l2: 30, changes: C }));
+showC('replay with changes, a tenth of peak', m.replay({ l1: 0, l2: 30, scale: 0.1, changes: C }));
+const tenC = m.replay({ seconds: 10, warm: 0, l1: 0, l2: 30, changes: C });
+console.log('first 10 s from empty, with changes:', pct(tenC.l2 / tenC.requests));
+const H = m.CARD_HIT, LK = m.LOOKUP, BD = m.BUILD;
+console.log('CARD_HIT', pct(H), '; mean card ms: shared', (H * LK + (1 - H) * (BD + 2 * LK)).toFixed(2), 'with promise cached', (H * LK + (1 - H) * 10.7).toFixed(2), '; percentiles', ['p50', 0.5, 'p95', 0.95, 'p99', 0.99].reduce((acc, v, i, a) => i % 2 ? acc : acc + `${v} ${m.percentile(a[i + 1], H).toFixed(1)} `, ''), '; p99 is build percentile', (100 * (1 - 0.01 / (1 - H))).toFixed(1));
+console.log('mean card ms, local-only (lookup ~0) with changes', (0.422 * BD).toFixed(2), '; layered', (0.426 * LK + 0.092 * (BD + 2 * LK)).toFixed(2));
+// Flatter popularity (Breslau et al. exponents), same total rate, expiry only.
+for (const a of [1, 0.83, 0.64]) { let z = 0; for (let i = 1; i <= m.PRODUCTS; i++) z += i ** -a; let h = 0; for (let i = 1; i <= m.PRODUCTS; i++) { const rr = m.totalRate * i ** -a / z; h += rr * m.keyHitRatio(rr, 30); } console.log(`Zipf exponent ${a}: top product ${(m.totalRate / z).toFixed(0)}/s, hit ${pct(h / m.totalRate)}, builds/s ${r(m.totalRate - h)}`); }
+
 console.log('\n== cold starts: database builds per second, first 40 s after each event (shared 30 s unless stated)');
 const ev = (name, opts) => { const x = m.replay({ seconds: 40, warm: 120, bin: 1, ...opts }); console.log(name.padEnd(36), x.builds.map(b => b).join(' ')); };
 ev('steady, shared only', { l1: 0, l2: 30 });

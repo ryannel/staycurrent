@@ -1,15 +1,15 @@
 // Figure 11. The hit ratio different load tests would report for the same cache design,
 // against what north's real traffic gives. Values from model.mjs (see model-numbers.mjs).
 import { bar, ease, makeScene, path, phase, svg, text } from '../bounce/ink.mjs';
-import { hitRatio, keyHitRatio, totalRate, PRODUCTS } from './model.mjs';
+import { CARD_HIT, keyHitRatio, totalRate, PRODUCTS } from './model.mjs';
 
 const D = 8;
-const REAL = hitRatio(30);
+const REAL = CARD_HIT;
 export const tests = [
   { label: 'The same card, over and over', short: 'Same card', hit: 1 },
   { label: 'Random products, a tenth of peak', short: 'Random, 1/10 rate', hit: keyHitRatio(totalRate / 10 / PRODUCTS, 30) },
-  { label: 'Real mix, a tenth of peak', short: 'Real mix, 1/10 rate', hit: 0.727 },
-  { label: 'Real log at peak, first 10 s', short: 'Real log, first 10 s', hit: 0.803 },
+  { label: 'Real mix, a tenth of peak', short: 'Real mix, 1/10 rate', hit: 0.723 },
+  { label: 'Real log at peak, first 10 s', short: 'Real log, first 10 s', hit: 0.796 },
   { label: 'Real log replayed at peak', short: 'Real log at peak', hit: REAL, real: true },
 ];
 
@@ -45,7 +45,7 @@ export const loadtest = makeScene({
   title: 'What load tests report',
   duration: D * 1000,
   draw,
-  alt: 'Hit ratios reported by five load tests: the same card over and over 100%; random products at a tenth of peak 42%; the real mix at a tenth of peak 73%; the real log at peak, first 10 seconds from empty, 80%; the real log replayed at peak 91%.',
-  textAlternative: 'Five load tests of the same cache design report different hit ratios. Asking for the same card over and over reports 100%. Random products at a tenth of peak traffic report 42%. The real mix of products at a tenth of peak reports 73%. Replaying the real log at peak reports 80% in its first ten seconds from an empty cache and settles at 91%, which is what service will see.',
+  alt: 'Hit ratios reported by five load tests: the same card over and over 100%; random products at a tenth of peak 42%; the real mix at a tenth of peak 72%; the real log at peak, first 10 seconds from empty, 80%; the real log replayed at peak 91%.',
+  textAlternative: 'Five load tests of the same cache design report different hit ratios. Asking for the same card over and over reports 100%. Random products at a tenth of peak traffic report 42%. The real mix of products at a tenth of peak reports 72%. Replaying the real log at peak, with its sales and price changes, reports 80% in its first ten seconds from an empty cache and settles at 91%, which is what service will see.',
   caption: 'The same cache, tested five ways. A test’s hit ratio depends on its mix of keys and its rate, so only a replay of real traffic at the real rate tells you what to expect.',
 });

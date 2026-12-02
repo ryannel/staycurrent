@@ -1,19 +1,36 @@
-// Figure 5. North's three candidates ranked by hits a second, then by the work their hits
-// save each second (net of what the misses add). Values from model.mjs.
+// Figure 6. North's three candidates, first ranked by hits a second, then by what their
+// hits spare each service, in that service's own units. Waiting and work are kept apart:
+// a hit spares the customer the wait, and spares each service the part of the build it
+// does. Values from model.mjs and the trace.
 import { bar, ease, makeScene, path, phase, svg, text } from '../bounce/ink.mjs';
-import { candidates, saving } from './model.mjs';
+import { candidates, saving, buildParts, DB_CAPACITY } from './model.mjs';
 
 const D = 8;
 const rows = candidates.map(c => ({ ...c, ...saving(c) }));
 const measures = {
   hits: { label: 'Hits a second', value: r => r.hits, max: 3000, fmt: v => Math.round(v).toLocaleString('en-GB'), ticks: [0, 1000, 2000, 3000], tick: v => v.toLocaleString('en-GB') },
-  work: { label: 'Work saved a second', value: r => r.net / 1000, max: 4, fmt: v => `${v < 1 ? v.toFixed(1) : v.toFixed(1)} s`, ticks: [0, 1, 2, 3, 4], tick: v => `${v} s` },
+};
+const n = v => (Math.round(v / 10) * 10).toLocaleString('en-GB');
+const card = rows.find(r => r.id === 'cards'), menu = rows.find(r => r.id === 'menu'), search = rows.find(r => r.id === 'search');
+const cardCores = card.hits * buildParts.server / 1000;
+// What each candidate's hits spare, by where the saving lands.
+const columns = [
+  { head: 'Database', sub: 'a second' },
+  { head: 'Other services', sub: 'a second' },
+  { head: 'Server work', sub: 'a second' },
+  { head: 'Customer’s wait', sub: 'each hit' },
+];
+const spared = {
+  menu: [`${n(menu.hits)} queries`, '–', '–', `${(menu.cost - 0.4).toFixed(1)} ms`],
+  search: ['–', `${Math.round(search.hits)} searches`, '–', `${Math.round(search.waitSpared)} ms`],
+  cards: [`${n(card.hits)} builds`, `${n(card.hits)} calls`, `${cardCores.toFixed(1)} s`, `${card.waitSpared.toFixed(1)} ms`],
 };
 const colours = { menu: '--c2', search: '--c1', cards: '--c0' };
 
 function draw(t, variant, small) {
+  if (variant === 'spared') return drawSpared(t * D, small);
   const now = t * D;
-  const m = measures[variant] ?? measures.hits;
+  const m = measures.hits;
   const W = small ? 440 : 760;
   const X0 = small ? 24 : 200, X1 = small ? 330 : 600;
   const x = v => X0 + (X1 - X0) * Math.min(v, m.max) / m.max;
@@ -42,25 +59,76 @@ function draw(t, variant, small) {
   });
   const oy = top + rows.length * rowH + (small ? 36 : 34);
   if (now >= 5.6) {
-    const line = variant === 'work' ? (small ? 'Search saves ten times the menu' : 'Search saves ten times the menu’s work, from 1/80 of its hits') : (small ? 'By hits, the menu comes first' : 'Counted by hits, the menu comes first');
+    const line = small ? 'By hits, the menu comes first' : 'Counted by hits, the menu comes first';
     s += text(small ? 24 : 30, oy, line, { size: small ? 19 : 20, weight: 600, anchor: 'start' });
   }
   return svg(s, small, W, oy + 16);
 }
 
+// The same candidates by what their hits spare: one column per resource, filled in turn,
+// then the database column marked as the one that is short.
+function drawSpared(now, small) {
+  const W = small ? 440 : 760;
+  let s = '';
+  const show = i => ease(phase(now, 0.6 + i * 0.9, 1.2 + i * 0.9));
+  const order = ['cards', 'search', 'menu'];
+  const mark = ease(phase(now, 4.6, 5.3)), done = ease(phase(now, 5.8, 6.4));
+  if (!small) {
+    const X = [270, 410, 545, 670], top = 104, rowH = 74;
+    columns.forEach((c, i) => {
+      s += text(X[i], 34, c.head, { size: 17, weight: 600, opacity: Math.max(0.35, show(i)) });
+      s += text(X[i], 56, c.sub, { size: 14, colour: '--muted', opacity: Math.max(0.35, show(i)) });
+    });
+    order.forEach((id, j) => {
+      const r = rows.find(x => x.id === id), y = top + j * rowH;
+      s += text(30, y + 6, r.label, { size: 18, weight: 600, anchor: 'start' });
+      s += text(30, y + 28, `${r.hits >= 100 ? n(r.hits) : Math.round(r.hits)} hits a second`, { size: 14, colour: '--muted', anchor: 'start' });
+      spared[id].forEach((v, i) => { if (show(i) > 0) s += text(X[i], y + 6, v, { size: 18, weight: v === '–' ? 400 : 600, colour: v === '–' ? '--muted' : '--ink', opacity: show(i) }); });
+      if (j < order.length - 1) s += path(`M30 ${y + rowH / 2 + 8}H730`, { colour: '--line', width: 1, opacity: 0.5 });
+    });
+    const by = top + order.length * rowH - 22;
+    if (mark > 0) {
+      s += path(`M${X[0] - 68} ${70}V${by}M${X[0] + 68} ${70}V${by}`, { colour: '--db', width: 1.4, dash: '3 4', opacity: mark });
+      s += text(X[0], by + 22, `can build about ${DB_CAPACITY.toLocaleString('en-GB')} a second`, { size: 14, colour: '--db', opacity: mark });
+    }
+    const oy = by + 62;
+    if (done > 0) s += text(30, oy, 'The cards spare the database more builds than it can make', { size: 20, weight: 600, anchor: 'start', opacity: done });
+    return svg(s, small, W, oy + 16);
+  }
+  // Phone: one block per candidate, a line per resource.
+  let y = 34;
+  order.forEach(id => {
+    const r = rows.find(x => x.id === id);
+    s += text(24, y, r.label, { size: 18, weight: 600, anchor: 'start' });
+    s += text(416, y, `${r.hits >= 100 ? n(r.hits) : Math.round(r.hits)} hits/s`, { size: 14, colour: '--muted', anchor: 'end' });
+    y += 30;
+    columns.forEach((c, i) => {
+      const v = spared[id][i];
+      s += text(36, y, `${c.head}, ${c.sub}`, { size: 15, colour: '--muted', anchor: 'start', opacity: Math.max(0.35, show(i)) });
+      if (show(i) > 0) s += text(416, y, v, { size: 16, weight: v === '–' ? 400 : 600, colour: id === 'cards' && i === 0 && mark > 0 ? '--db' : v === '–' ? '--muted' : '--ink', anchor: 'end', opacity: show(i) });
+      y += 26;
+    });
+    y += 18;
+  });
+  if (mark > 0) { s += text(24, y, `The database can build about ${DB_CAPACITY.toLocaleString('en-GB')} a second`, { size: 15, colour: '--db', anchor: 'start', opacity: mark }); }
+  y += 34;
+  if (done > 0) s += text(24, y, 'The cards spare more than it can run', { size: 19, weight: 600, anchor: 'start', opacity: done });
+  return svg(s, small, W, y + 16);
+}
+
 const alts = {
-  hits: 'Ranked by hits a second: the category menu 3,000, product cards 2,235 and search results 37.',
-  work: 'Ranked by work saved a second, net of the misses: product cards 43.6 seconds, off the end of the scale, search results 2.9 seconds and the category menu 0.3 seconds.',
+  hits: `Ranked by hits a second: the category menu ${n(menu.hits)}, product cards ${n(card.hits)} and search results ${Math.round(search.hits)}.`,
+  spared: `What each candidate’s hits spare. Product cards: about ${n(card.hits)} card builds a second off the database, which can build about ${DB_CAPACITY.toLocaleString('en-GB')}; as many calls to the delivery service; ${cardCores.toFixed(1)} seconds of the servers’ own work a second; and ${card.waitSpared.toFixed(1)} ms of waiting on each hit. Search results: ${Math.round(search.hits)} of the search service’s 150 searches a second, and about ${Math.round(search.waitSpared)} ms of waiting on each hit. The category menu: ${n(menu.hits)} small database queries a second, and ${(menu.cost - 0.4).toFixed(1)} ms of waiting on each hit.`,
 };
 
 export const work = makeScene({
-  title: 'Hits against work saved',
+  title: 'Hits against what they spare',
   duration: D * 1000,
   defaultVariant: 'hits',
-  actions: [{ value: 'hits', label: 'Hits a second' }, { value: 'work', label: 'Work saved a second' }],
+  actions: [{ value: 'hits', label: 'Hits a second' }, { value: 'spared', label: 'What the hits spare' }],
   draw,
-  alt: 'North’s three candidates ranked two ways.',
+  alt: 'North’s three candidates, counted by hits and by what their hits spare.',
   altFor: v => alts[v] ?? alts.hits,
-  textAlternative: `${alts.hits} ${alts.work} The menu hits almost every time but each hit saves only 0.1 ms; search hits a quarter of the time, but each hit saves nearly 80 ms.`,
-  caption: 'The same three candidates, counted two ways. Switch to work saved and the order changes: a hit is worth what it avoids.',
+  textAlternative: `${alts.hits} ${alts.spared}`,
+  caption: 'The same three candidates, counted two ways. By hits, the menu leads. By what the hits spare, and where, the cards are the only candidate that takes load off the database.',
 });

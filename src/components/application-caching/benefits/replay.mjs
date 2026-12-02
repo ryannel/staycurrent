@@ -1,14 +1,16 @@
-// Figure 3. Replaying a short stretch of the request log through an imaginary cache with
-// a 30-second life. Each line is checked against the table of expiry times.
+// Figure 3. Replaying a short stretch of the request log, with the changes from the same
+// period, through an imaginary cache with a 30-second life. Each request is checked
+// against the table of expiry times; a change deletes its key's copy.
 import { chip, ease, makeScene, path, phase, pulse, svg, text } from '../bounce/ink.mjs';
 
 const D = 13, LIFE = 30;
 const colours = { mug: '--c0', bowl: '--c1', vase: '--c3' };
-export const log = [[0, 'mug'], [4, 'bowl'], [5, 'mug'], [12, 'bowl'], [21, 'mug'], [31, 'mug'], [33, 'bowl'], [40, 'bowl'], [48, 'vase'], [52, 'mug']];
+export const log = [[0, 'request', 'mug'], [4, 'request', 'bowl'], [5, 'request', 'mug'], [12, 'request', 'bowl'], [14, 'change', 'mug'], [21, 'request', 'mug'], [31, 'request', 'mug'], [33, 'request', 'bowl'], [40, 'request', 'bowl'], [48, 'request', 'vase'], [52, 'request', 'mug']];
 // The replay itself, as in the article's code.
 export function outcomes(entries = log, life = LIFE) {
   const expires = {};
-  return entries.map(([at, key]) => {
+  return entries.map(([at, kind, key]) => {
+    if (kind === 'change') { delete expires[key]; return { at, key, change: true, expires: { ...expires } }; }
     const hit = (expires[key] ?? -1) > at;
     if (!hit) expires[key] = at + life;
     return { at, key, hit, expires: { ...expires } };
@@ -36,10 +38,12 @@ function draw(t, _v, small) {
     const p = ease(phase(now, at, at + 0.35));
     const active = showing && i === current && done <= i;
     s += text(small ? 24 : 40, y + 6, clock(r.at), { size: 17, colour: '--muted', anchor: 'start', opacity: p });
-    s += text(small ? 80 : 100, y + 6, `card:north:${r.key}`, { size: 17, weight: active ? 600 : 400, anchor: 'start', opacity: p });
+    s += text(small ? 80 : 100, y + 6, r.change ? `sale of the ${r.key}` : `card:north:${r.key}`, { size: 17, weight: active ? 600 : 400, anchor: 'start', opacity: p, colour: r.change ? '--muted' : '--ink' });
     if (now >= at + 0.5) {
-      s += chip(small ? 300 : 330, y, r.hit ? 'hit' : 'miss', r.hit ? '--cache' : '--miss', { size: 15, anchor: 'start' });
-      s += pulse(now, at + 0.5, small ? 318 : 350, y, r.hit ? '--cache' : '--miss', 10, 0.5);
+      const label = r.change ? 'delete' : r.hit ? 'hit' : 'miss';
+      const colour = r.change ? '--ink' : r.hit ? '--cache' : '--miss';
+      s += chip(small ? 300 : 330, y, label, colour, { size: 15, anchor: 'start', dash: r.change ? '3 4' : '' });
+      s += pulse(now, at + 0.5, small ? 318 : 350, y, colour, 10, 0.5);
     }
   });
   // The table of expiry times, as it stands after the latest line was checked.
@@ -53,17 +57,18 @@ function draw(t, _v, small) {
       const alive = until > nowAt;
       s += chip(TX + (small ? 64 : 70), y, `until ${clock(until)}`, alive ? '--cache' : '--muted', { size: 15, anchor: 'start', dash: alive ? '' : '3 4' });
       if (!alive) s += text(TX + (small ? 198 : 206), y + 6, 'expired', { size: 15, colour: '--muted', anchor: 'start' });
-    } else s += text(TX + (small ? 64 : 70), y + 6, 'no copy', { size: 15, colour: '--muted', anchor: 'start' });
+    } else s += text(TX + (small ? 64 : 70), y + 6, state?.change && state.key === key ? 'deleted' : 'no copy', { size: 15, colour: '--muted', anchor: 'start' });
   });
   if (state) s += text(TX, (small ? TY : TY + 34) + 3 * (small ? 40 : 46) + 4, `now ${clock(nowAt)}`, { size: 16, colour: '--muted', anchor: 'start' });
   if (!small && showing && done < rows.length) {
     const y = top + current * lineH;
     s += path(`M${420} ${y}Q${445} ${y} ${TX - 8} ${TY + 34 + ['mug', 'bowl', 'vase'].indexOf(rows[current].key) * 46}`, { colour: '--line', width: 1.2, dash: '3 4' });
   }
-  const hits = rows.slice(0, done).filter(r => r.hit).length;
+  const seen = rows.slice(0, done).filter(r => !r.change);
+  const hits = seen.filter(r => r.hit).length;
   const ty = small ? TY + 3 * 40 + 52 : top + rows.length * lineH + 30;
-  if (done) s += text(small ? 24 : 40, ty, `${hits} ${hits === 1 ? 'hit' : 'hits'} in ${done} ${done === 1 ? 'request' : 'requests'}`, { size: small ? 19 : 20, weight: 600, anchor: 'start' });
-  if (done === rows.length) s += text(small ? 24 : TX, small ? ty + 30 : ty, 'a hit ratio of 50%', { size: small ? 17 : 18, colour: '--muted', anchor: 'start' });
+  if (seen.length) s += text(small ? 24 : 40, ty, `${hits} ${hits === 1 ? 'hit' : 'hits'} in ${seen.length} ${seen.length === 1 ? 'request' : 'requests'}`, { size: small ? 19 : 20, weight: 600, anchor: 'start' });
+  if (done === rows.length) s += text(small ? 24 : TX, small ? ty + 30 : ty, `a hit ratio of ${Math.round(100 * hits / seen.length)}%`, { size: small ? 17 : 18, colour: '--muted', anchor: 'start' });
   return svg(s, small, W, ty + (small ? 50 : 26));
 }
 
@@ -71,7 +76,7 @@ export const replay = makeScene({
   title: 'Replaying the log',
   duration: D * 1000,
   draw,
-  alt: 'Ten log lines replayed through a cache with a 30-second life. Five hit and five miss.',
-  textAlternative: 'The log lists ten requests. At 0:00 the mug misses and its copy is kept until 0:30. At 0:04 the bowl misses, kept until 0:34. At 0:05 and 0:21 the mug hits. At 0:12 the bowl hits. At 0:31 the mug misses, because its copy expired at 0:30, and a new copy is kept until 1:01. At 0:33 the bowl hits, just before its copy expires. At 0:40 the bowl misses and is kept until 1:10. At 0:48 the vase misses on its first request. At 0:52 the mug hits. Five hits in ten requests, a hit ratio of 50%.',
-  caption: 'Each request in the log is checked against when its key’s copy would expire. The mug misses once its copy is 30 seconds old; the bowl just catches its copy at 0:33 and misses at 0:40.',
+  alt: 'Ten requests and one sale replayed through a cache with a 30-second life. Four requests hit and six miss.',
+  textAlternative: 'The log lists ten requests and one sale. At 0:00 the mug misses and its copy is kept until 0:30. At 0:04 the bowl misses, kept until 0:34. At 0:05 the mug hits. At 0:12 the bowl hits. At 0:14 a mug is sold, which changes the stock on its card, so the mug’s copy is deleted. At 0:21 the mug misses, because it has no copy, and a new copy is kept until 0:51. At 0:31 the mug hits. At 0:33 the bowl hits, just before its copy expires. At 0:40 the bowl misses and is kept until 1:10. At 0:48 the vase misses on its first request. At 0:52 the mug misses, because its copy expired at 0:51. Four hits in ten requests, a hit ratio of 40%.',
+  caption: 'Each request is checked against when its key’s copy would expire, and each change deletes a copy. The sale at 0:14 ends the mug’s first copy early; the bowl just catches its copy at 0:33 and misses at 0:40.',
 });
