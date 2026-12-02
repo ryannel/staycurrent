@@ -42,3 +42,7 @@ All eight merged into `claude/focused-cerf-opp432`. Collection read (strongest m
 - Sonnet writers rarely added animations; the only new figure came from the pilot.
 - Writers often could not retrieve the voice guide's reference essay in full and worked
   from its description.
+
+## The overview (added after publication)
+
+The owner, reading the live overview, found it still read poorly: it had been left out of this round. It went through the same cycle: a Sonnet rewrite, a reader review and an Opus accuracy review (no Critical or Medium findings; L1, a claim credited to the wrong source, was taken), two repairs and two confirmations. The second confirmation found it a pleasure to read as one piece. Records are in `index/`.
