@@ -29,3 +29,4 @@ Every repairer applies these, as well as the findings in their article's own rev
   The overview names it at the collection's boundary; no child covers it.
 - Freshness and invalidation and Operating a cache are not split; length is not a concern.
 - Low findings are the repairer's judgement.
+- Deciding's repair added sales, reviews and price changes to the shared model as an optional setting: with them the card cache hits about 90.7% and builds about 230 a second; Operating a cache's 'about 210 builds a second' is the expiry-only figure and its repair should use the figure with changes.
