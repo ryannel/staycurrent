@@ -30,3 +30,4 @@ Every repairer applies these, as well as the findings in their article's own rev
 - Freshness and invalidation and Operating a cache are not split; length is not a concern.
 - Low findings are the repairer's judgement.
 - Deciding's repair added sales, reviews and price changes to the shared model as an optional setting: with them the card cache hits about 90.7% and builds about 230 a second; Operating a cache's 'about 210 builds a second' is the expiry-only figure and its repair should use the figure with changes.
+- Cache memory's repair found that Operating a cache's figure for room for 3,000 cards (84%, about 390 builds a second) counts cards allowed rather than places in memory; with room for 3,000 the shared model gives about 82% and 440. Operating's repair corrects it. Cache memory's card is 843 bytes, its working set about 6,350 cards and north's budget maxmemory 32mb.
