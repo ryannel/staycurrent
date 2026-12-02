@@ -157,7 +157,7 @@ const settle = async (fig, page, extra = 400) => {
     await steps.screenshot({ path: path.join(out, `${tag}-steps-plain-5.png`) });
     (await overlaps(steps)).forEach(h => problem(`${tag} steps plain 5`, `overlap ${h}`));
     const plainSay = await steps.locator('[data-explanation]').textContent();
-    if (!plainSay.includes('test fails')) problem(`${tag} steps`, 'plain run did not reach its failing step');
+    if (!plainSay.includes('the cache says £20')) problem(`${tag} steps`, 'plain run did not reach its failing step');
     await steps.locator('[data-reset]').click();
     await steps.locator('[data-play]').click();
     await page.waitForTimeout(4500);

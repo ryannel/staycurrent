@@ -6,7 +6,7 @@ asyncio, with redis-py 8.2.0's asyncio client and psycopg 3 (psycopg-pool 3.3) a
 The fill token is the collection's one design, from Versioned cache fills: the card's own
 key holds "filling:<token>:<run_id>" for at most 200 ms. RESERVE, PUBLISH and RELEASE are
 that article's scripts, byte for byte (check_token_design.py compares them). Here the
-token is also the lease that other callers wait on.
+token is also what other callers wait on: memcache calls such a token a lease.
 """
 import asyncio
 import json
@@ -20,10 +20,11 @@ import time
 import psycopg
 
 # ---- The collection's one fill token (Versioned cache fills) ----------------------------
+# <scripts>
 RESERVE = """
 local run = string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
-local placeholder = 'filling:' .. ARGV[1] .. ':' .. run
-if redis.call('SET', KEYS[1], placeholder, 'NX', 'PX', ARGV[2]) then
+local token = 'filling:' .. ARGV[1] .. ':' .. run
+if redis.call('SET', KEYS[1], token, 'NX', 'PX', ARGV[2]) then
   return 1
 end
 return 0
@@ -46,23 +47,27 @@ end
 redis.call('DEL', KEYS[1])
 return 1
 """
+# </scripts>
 
 # <numbers>
 CARD_DEADLINE = 0.100     # the most a page waits for its card
 DB_LIMIT = 0.050          # the most one database read may take
-TOKEN_MS = 200            # the token lapses if its holder dies: twice the deadline
+TOKEN_MS = 200            # a fill token lapses if its holder dies: twice the deadline
 POLL = 0.005              # how often a waiting caller looks again
 CARD_AGE = 30             # no card older than 30 s, counted from its database read
 SOFT_AGE = 20             # past this, one reader refreshes while others get the old card
 # </numbers>
 
 
+# <errors>
 class Unavailable(Exception):
     """No card in time: the caller shows its fallback."""
 
 
 class Refused(Unavailable):
-    """The fill limit turned this build away."""
+    """The fill limit turned this build away. A kind of Unavailable, so whatever
+    catches Unavailable also catches a refusal."""
+# </errors>
 
 
 def stored(card, observed_at):
@@ -75,6 +80,7 @@ def ttl_ms(observed_at):
 
 
 # ---- The database read, with a limit the client enforces ---------------------------------
+# <db-read>
 def cut_off(conn):
     """Shut the connection's socket, so a read stuck on a stopped server fails at once."""
     try:
@@ -84,7 +90,6 @@ def cut_off(conn):
         pass
 
 
-# <db-read>
 async def read_card_within(db, query, params, limit):
     """Run one read, giving up after `limit` seconds even if PostgreSQL has stopped.
     asyncio.timeout alone is not enough: on a timeout psycopg asks the server to cancel
@@ -160,7 +165,7 @@ class Server:
 
     # <lease>
     async def fill(self, key):
-        """One fill per key across every server: the fill token is the lease."""
+        """One fill per key across every server: other callers wait on the fill token."""
         deadline = time.monotonic() + CARD_DEADLINE    # the fill's own, not a caller's
         while time.monotonic() + POLL < deadline:
             saved = await self.cache.get(key)
@@ -239,7 +244,7 @@ return 1
 async def card_for_page(server, key, fallback):
     try:
         return await asyncio.wait_for(server.card(key), CARD_DEADLINE)
-    except (TimeoutError, Unavailable):      # too slow, refused or failed
+    except (TimeoutError, Unavailable):      # too slow, or failed (Refused included)
         return fallback(key)                 # an old copy if allowed, else a reduced card
 # </page>
 

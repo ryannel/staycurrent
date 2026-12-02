@@ -59,8 +59,8 @@ end
 # the node it was made on, and the publish and the release require the same node.
 RESERVE = """
 local run = string.match(redis.call('INFO', 'server'), 'run_id:(%x+)')
-local placeholder = 'filling:' .. ARGV[1] .. ':' .. run
-if redis.call('SET', KEYS[1], placeholder, 'NX', 'PX', ARGV[2]) then
+local token = 'filling:' .. ARGV[1] .. ':' .. run
+if redis.call('SET', KEYS[1], token, 'NX', 'PX', ARGV[2]) then
   return 1
 end
 return 0

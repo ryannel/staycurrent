@@ -32,7 +32,7 @@ export const serveold = laneScene({
       items: [
         { bar: 'card', from: 0, to: 20.4, colour: CARD, label: '£20 card' },
         { vline: 20, label: 'soft limit', anchor: 'end' },
-        { vline: 30, label: 'hard limit', anchor: 'start' },
+        { vline: 30, label: 'old card’s hard limit', anchor: 'start' },
         { bar: 'card', from: 20.4, to: 45, colour: CARD, label: 'new card' },
         ...readers(0.75, 19.25), ...readers(21, 44.5),
         { dot: 'readers', at: 20.2, colour: TOKEN, r: 8 }, { mark: 'readers', at: 20.2, label: 'one claims the refresh', colour: '--ink' },
@@ -69,11 +69,11 @@ function drawEarly(t, variant, small) {
   let s = '';
   s += text(small ? X0 : X0 - 16, small ? dbY - 26 : dbY + 6, 'Database', { size: 17, colour: '--muted', anchor: small ? 'start' : 'end' });
   s += path(`M${X0} ${dbY}H${X1}`, { colour: '--line', width: 1, opacity: 0.5 });
-  if (!small) s += text(X0 - 16, row0 + 6, 'Requests', { size: 17, colour: '--muted', anchor: 'end' });
+  if (!small) s += text(X0 - 16, row0 + 6, 'Requests,', { size: 17, colour: '--muted', anchor: 'end' }) + text(X0 - 16, row0 + 28, 'head starts', { size: 15, colour: '--muted', anchor: 'end' });
   else s += text(X0, row0 - 30, 'Requests and their head starts', { size: 17, colour: '--muted', anchor: 'start' });
   // The old card's expiry.
-  s += path(`M${x(0)} ${dbY - 26}V${base}`, { colour: BAD, width: 1.4, dash: '5 5' });
-  s += text(x(0) + 6, dbY - 30, small ? 'old expiry' : 'old card would expire', { size: 15, colour: BAD, anchor: 'start' });
+  s += path(`M${x(0)} ${dbY - 26}V${base}`, { colour: '--muted', width: 1.4, dash: '5 5' });
+  s += text(x(0) + 6, dbY - 30, small ? 'old expiry' : 'old card would expire', { size: 15, colour: '--muted', anchor: 'start' });
   // The refresh build.
   if (ms >= WIN) {
     s += `<rect x="${x(WIN).toFixed(1)}" y="${dbY - 5}" width="${(x(Math.min(ms, SAVED)) - x(WIN)).toFixed(1)}" height="10" rx="5" fill="var(${DB})"/>`;
@@ -91,7 +91,7 @@ function drawEarly(t, variant, small) {
       if (i === 8) s += text(x(at) + 12, y + 5, small ? 'new card: hit' : 'new card: plenty of time left', { size: 14, colour: CARD, anchor: 'start' });
       return;
     }
-    s += disc(x(at), y, '--c0', 5);
+    s += disc(x(at), y, '--ink', 5);
     const p = phase(now, clock(at), clock(at) + 0.5);
     const tip = at + head * p;
     const wins = at + head >= 0;
@@ -139,7 +139,7 @@ function drawJitter(t, variant, small) {
   counts.forEach((n, sec) => {
     if (sec > sweep || !n) return;
     const h = Math.max(1.5, base - y(n));
-    s += `<rect x="${(x(sec) + 0.1 * bw).toFixed(1)}" y="${(base - h).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="var(${n > 1000 ? BAD : DB})"/>`;
+    s += `<rect x="${(x(sec) + 0.1 * bw).toFixed(1)}" y="${(base - h).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="var(${DB})"/>`;
   });
   s += axis(X0, X1, base, [0, 30, 60, 90], x, v => v ? `${v} s` : '0', { size: small ? 15 : 16 });
   const peak = Math.max(...counts);

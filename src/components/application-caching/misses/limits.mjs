@@ -4,7 +4,9 @@ import { axis, bar, chip, makeScene, path, svg, text } from '../bounce/ink.mjs';
 import { SHOP } from './model.mjs';
 import { recovery } from './recovery-data.mjs';
 
-const DB = '--db', TOKEN = '--c2', CARD = '--cache', BAD = '--miss';
+// Builds are the database's colour, a reduced card blue, a cut-off build red. The limit's
+// and the database's reference lines keep their colours, with labels in ink.
+const DB = '--db', TOKEN = '--c2', CARD = '--cache', BAD = '--miss', REDUCED = '--c1';
 const outcome = (now, at, W, H, lines, small) => now >= at ? text(W / 2, H - 18, lines[small ? 1 : 0], { size: small ? 19 : 20, weight: 600 }) : '';
 
 // ---- Builds in flight against a burst of different misses -------------------------------
@@ -50,27 +52,27 @@ function drawAdmission(t, variant, small) {
   const shown = Math.min(f.n, per * rows);
   for (let i = 0; i < per * rows; i++) {
     const x = gx + (i % per) * step, y = gy + Math.floor(i / per) * step;
-    if (i < shown) s += `<rect x="${x}" y="${y}" width="${sq}" height="${sq}" rx="3" fill="var(${f.n > SHOP.capacity ? BAD : DB})" opacity="0.85"/>`;
+    if (i < shown) s += `<rect x="${x}" y="${y}" width="${sq}" height="${sq}" rx="3" fill="var(${DB})" opacity="0.85"/>`;
     else if (i < SHOP.capacity) s += `<rect x="${x + 0.9}" y="${y + 0.9}" width="${sq - 1.8}" height="${sq - 1.8}" rx="3" fill="none" stroke="var(--muted)" stroke-width="1.2" stroke-dasharray="3 3"/>`;
   }
   // The database's full-speed places: one row on a desktop, two on a phone.
   const capRows = SHOP.capacity / per;
   s += path(`M${gx - 8} ${gy}V${gy + capRows * step - gapq}`, { colour: DB, width: 2 });
-  s += text(gx, gy - 14, small ? 'first 24: full speed' : 'first row: the 24 the database runs at full speed', { size: 15, colour: DB, anchor: 'start' });
+  s += text(gx, gy - 14, small ? 'first 24: full speed' : 'first row: the 24 the database runs at full speed', { size: 15, colour: '--muted', anchor: 'start' });
   if (variant === 'limit') {
     const row = Math.floor(SHOP.limit / per), col = SHOP.limit % per;
     const lx = gx + col * step - gapq / 2, ly = gy + row * step;
     s += path(`M${lx} ${ly - 6}V${ly + sq + 6}`, { colour: TOKEN, width: 2.4, dash: '4 3' });
-    s += text(small ? gx + gridW : lx + 8, small ? gy + 2 * step + 18 : ly + sq + 24, small ? 'fill limit: 20' : '← fill limit: 20', { size: 15, weight: 600, colour: TOKEN, anchor: small ? 'end' : 'start' });
+    s += text(small ? gx + gridW : lx + 8, small ? gy + 2 * step + 18 : ly + sq + 24, small ? 'fill limit: 20' : '← fill limit: 20', { size: 15, weight: 600, colour: '--ink', anchor: small ? 'end' : 'start' });
   }
-  if (f.n > per * rows) s += text(gx + gridW, gy + gridH + 22, `+${f.n - per * rows} more`, { size: 15, colour: BAD, anchor: 'end' });
+  if (f.n > per * rows) s += text(gx + gridW, gy + gridH + 22, `+${f.n - per * rows} more`, { size: 15, colour: '--ink', anchor: 'end' });
   // Counters.
   const cx = small ? gx : gx, cy = small ? gy + gridH + 56 : gy + gridH + 50;
   const each = Math.round(SHOP.fillMs * f.slow);
   const rowsC = [
-    [`each build now takes ${each} ms`, f.slow > 1 ? BAD : '--muted'],
+    [f.slow > 1 ? `building: each would take ${each} ms` : `building: ${each} ms each`, DB],
     [`saved: ${f.done}`, CARD],
-    [`refused, reduced card: ${f.refused}`, TOKEN],
+    [`refused, reduced card: ${f.refused}`, REDUCED],
     [`cut off at ${SHOP.timeoutMs} ms: ${f.cancelled}`, BAD],
   ];
   rowsC.forEach(([label, colour], i) => {
@@ -89,7 +91,7 @@ function drawAdmission(t, variant, small) {
 }
 const lastNone = bursts.none[SPAN], lastLimit = bursts.limit[SPAN];
 const admissionAlts = {
-  none: `Misses for different cards arrive about two and a half a millisecond. With no limit every one starts a build. Past 24 at once the database shares itself among them and each build slows; after 120 ms, ${lastNone.n} builds are in flight, each taking about ${Math.round(SHOP.fillMs * lastNone.slow)} ms, only ${lastNone.done} have been saved and ${lastNone.cancelled} have been cut off at their ${SHOP.timeoutMs} ms limit.`,
+  none: `Misses for different cards arrive about two and a half a millisecond. With no limit every one starts a build. Past 24 at once the database shares itself among them and each build slows; after 120 ms, ${lastNone.n} builds are in flight, each of which would take about ${Math.round(SHOP.fillMs * lastNone.slow)} ms, only ${lastNone.done} have been saved and ${lastNone.cancelled} have been cut off at their ${SHOP.timeoutMs} ms limit.`,
   limit: `The same misses with a limit of 20 builds at once. The database never slows; builds finish in 20 ms and are saved, ${lastLimit.done} in 120 ms, and the ${lastLimit.refused} misses that find all 20 places taken are refused at once and given a reduced card. None is cut off.`,
 };
 export const admission = makeScene({
@@ -123,10 +125,12 @@ function chart(rows, { event, limit }, t, small, lines) {
   for (const m of [0, 5, 10]) s += text(X0 - 10, y(m) + 6, m ? `${m}×` : '0', { size: 15, colour: '--muted', anchor: 'end' }) + path(`M${X0 - 6} ${y(m)}H${X0}`, { colour: '--muted', width: 1.2 });
   s += text(X0, top - 30, small ? 'builds, × usual' : 'card builds started, × the warm cache’s load', { size: 15, colour: '--muted', anchor: 'start' });
   s += path(`M${X0} ${y(CAP)}H${X1}`, { colour: DB, width: 1.6, dash: '8 6' });
-  s += text(X1, y(CAP) - 8, small ? 'full speed' : 'database at full speed', { size: 15, colour: DB, weight: 600, anchor: 'end' });
+  // Reference labels sit at the left, before time 0, where the line of builds stays low.
+  if (!small) s += text(X0 + 8, y(CAP) - 26, 'database at', { size: 15, colour: '--ink', weight: 600, anchor: 'start' });
+  s += text(X0 + (small ? 4 : 8), y(CAP) - 8, 'full speed', { size: small ? 14 : 15, colour: '--ink', weight: 600, anchor: 'start' });
   if (limit) {
     s += path(`M${X0} ${y(LIM)}H${X1}`, { colour: TOKEN, width: 1.6, dash: '3 4' });
-    s += text(X1, y(LIM) + 20, 'fill limit', { size: 15, colour: TOKEN, weight: 600, anchor: 'end' });
+    s += text(X0 + (small ? 4 : 8), y(LIM) + 20, 'fill limit', { size: small ? 14 : 15, colour: '--ink', weight: 600, anchor: 'start' });
   }
   let d = '';
   rows.forEach(([sec, load], i) => { if (sec <= sweep) d += `${d ? 'L' : 'M'}${x(sec + 0.125).toFixed(1)} ${y(Math.min(10, load)).toFixed(1)}`; });
@@ -138,7 +142,7 @@ function chart(rows, { event, limit }, t, small, lines) {
     if (sec > sweep) break;
     const total = Math.max(1, full + reduced + late);
     let yy = b1;
-    for (const [v, c] of [[full / total, CARD], [reduced / total, TOKEN], [late / total, BAD]]) {
+    for (const [v, c] of [[full / total, CARD], [reduced / total, REDUCED], [late / total, BAD]]) {
       const h = (b1 - b0) * v;
       if (h > 0.3) s += `<rect x="${x(sec).toFixed(1)}" y="${(yy - h).toFixed(1)}" width="${(bw + 0.4).toFixed(1)}" height="${h.toFixed(1)}" fill="var(${c})" opacity="0.85"/>`;
       yy -= h;
@@ -151,7 +155,7 @@ function chart(rows, { event, limit }, t, small, lines) {
   s += axis(X0, X1, axisY, [-5, 0, 5, 10, 15, 20], x, v => v ? `${v} s` : '0', { size: 15 });
   // Key.
   const kx = small ? X0 : X0, ky = axisY + 52;
-  [['full card', CARD], ['reduced card', TOKEN], ['nothing in time', BAD]].forEach(([label, c], i) => {
+  [['full card', CARD], ['reduced card', REDUCED], ['nothing in time', BAD]].forEach(([label, c], i) => {
     const xx = kx + i * (small ? 124 : 170);
     s += `<rect x="${xx}" y="${ky - 11}" width="12" height="12" fill="var(${c})" opacity="0.85"/>` + text(xx + 18, ky, label, { size: small ? 14 : 15, anchor: 'start' });
   });

@@ -231,8 +231,16 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
         held = plain.get(k)
         return held is not None and held.startswith(b"filling:")
 
-    # 1. Miss, guarded fill, hit, with every command Redis received.
+    # 1. Miss, guarded fill, hit, with every command Redis received. MONITOR does not show
+    # a connection's handshake, so Redis's own counts check that none was sent: no HELLO,
+    # and no CLIENT SETINFO (an error on Redis 7.0, a counted call from 7.2).
+    def handshakes():
+        stats, errors = plain.info("commandstats"), plain.info("errorstats")
+        return (stats.get("cmdstat_client|setinfo", {}).get("calls", 0),
+                stats.get("cmdstat_hello", {}).get("calls", 0),
+                sum(v.get("count", 0) for v in errors.values() if isinstance(v, dict)))
     fresh()
+    before = handshakes()
     monitor = subprocess.Popen(["redis-cli", "-p", str(r.port), "monitor"],
                                stdout=subprocess.PIPE, text=True) if shutil.which("redis-cli") else None
     time.sleep(0.2)
@@ -256,6 +264,7 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
         reserve = next(line for line in trace if '"filling:' in line)
         assert '"PX" "200"' in reserve, reserve                  # the 200 ms token
         assert not any('"HELLO"' in line or '"SCRIPT"' in line for line in trace), trace
+    assert handshakes() == before, (before, handshakes())   # nothing before the first GET
     report("miss, fill and hit", f"miss filled £20.00 in {first_ms:.1f} ms, then a hit in "
            f"{second_ms:.2f} ms; saved for {pttl / 1000:.1f} s", trace=trace,
            stored=plain.get(key).decode())
