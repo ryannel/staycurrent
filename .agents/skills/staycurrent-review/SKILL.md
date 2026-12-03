@@ -31,6 +31,12 @@ announcements of what is coming, references to sibling articles, provenance in t
 and sentences that only reconcile one article with another are each defensible and
 together make the reading heavy. Treat that weight as a problem in its own right.
 
+After the next round, every reviewer found the collection a pleasure to read, and the
+owner found it hard to read because it sounded like a language model. The reviewers were
+models, and a model does not hear its own accent. The voice guide's "Sounding like a
+person" (`.claude/skills/staycurrent-write/references/voice.md`) describes what the owner heard; listen for it deliberately, quote the sentences
+that have it, and don't let fluency stand in for a human voice.
+
 ## The perspectives
 
 A new or substantially rewritten article is read from each of these perspectives, each
@@ -38,8 +44,8 @@ by a separate reviewer, because each one hides what the others look for. The coo
 starts the reviewers, and may combine perspectives for a small article or change.
 
 **A reader.** Someone curious and new to the subject reads the built article, prose and
-animations, as a reader would. Was it comfortable, and did it read as one piece by one
-writer? Where did they stall, reread, hold a
+animations, as a reader would. Was it comfortable, did it read as one piece by one
+writer, and did that writer sound like a person? Where did they stall, reread, hold a
 fact they didn't yet need, or lose the thread, and where did it carry them along? Their
 first impressions are the evidence, so they read without the plan or any notes about how
 the article was made.
