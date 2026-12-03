@@ -26,17 +26,13 @@ are built with.
 
 Each article should read as if one person sat down and wrote it for the reader in front
 of them. That reader may arrive from a search, knowing nothing of the plan, the other
-articles or how this one was made, and wants to get into the subject.
-
-The rewritten caching collection showed how that gets lost. Its prose was clear and
-correct, but articles opened with paragraphs recapping the overview and announcing what
-they would do, cited their siblings by title throughout, explained where their numbers
-came from in the body, and carried sentences that existed only to reconcile one article
-with another. Each of those was reasonable on its own; together they made a careful
-engineer's filing system rather than a pleasure to read. The collection holds together
-through its shared example and its navigation, so the prose doesn't have to keep saying
-so. Point to another article where the reader would want to go there, and keep the
-paperwork of provenance for the sources and the notes on the numbers.
+articles or how this one was made. A collection holds together through its shared
+example and its navigation, so the prose doesn't have to keep saying so. Recaps of the
+overview, announcements of what is coming, citations of sibling articles, the
+provenance of numbers in the body and sentences that reconcile one article with another
+each seem reasonable, and together they turn an article into a filing system. Point to
+another article where the reader would want to go there, and keep provenance for the
+sources and the notes on the numbers.
 
 ## What the owner requires
 
