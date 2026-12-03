@@ -8,7 +8,8 @@ The owner's model for this is Randall Munroe's "What If?" essays, which take a r
 through a hard idea so easily that nothing has to be taken on faith. Read
 [Relativistic Baseball](https://what-if.xkcd.com/1/) in full before drafting: its own
 text, not a search snippet or a tool's summary. If it can't be retrieved, say so rather
-than claiming to have read it. Take the craft, not the subject, premise or jokes; its
+than claiming to have read it. Web-fetch tools that summarise pages won't do; fetching the page
+with `curl` and stripping the tags gives the whole essay. Take the craft, not the subject, premise or jokes; its
 drawings don't set our figure style.
 
 Write in plain British English, and be fair to engineers who choose differently.
