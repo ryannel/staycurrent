@@ -27,6 +27,14 @@ The plan records:
   use, so that the same shop has the same mug in every article. It goes in
   `docs/coverage/<collection>-example.md`.
 
+The example's names are read hundreds of times, so choose them as carefully as the
+ground. The caching collection called its two shops "north" and "south", always in lower
+case. The owner found that confusing: they don't read as shop names, and in a subject
+where data centres and regions are real, they read as places. A good name is understood
+at first sight as what it names, doesn't collide with a term the subject uses, and is
+written as readers expect, with a capital for a proper name; in code and keys it can take
+the form code would give it.
+
 A collection's plan goes in `docs/coverage/<collection>.yaml`, in the
 [tree format](references/tree.md). A standalone article only needs its brief, settled
 against the articles it sits beside, in `docs/article-work/<slug>/`.

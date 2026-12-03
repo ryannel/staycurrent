@@ -13,6 +13,9 @@ with `curl` and stripping the tags gives the whole essay. Take the craft, not th
 drawings don't set our figure style.
 
 Write in plain British English, and be fair to engineers who choose differently.
+Names in examples are read as often as anything else in the article: if one makes a
+reader stop, because it reads as something else or breaks the way such names are
+usually written, choose a better one.
 Headings name their subject, in the field's searchable terms where those fit. Collect
 references under "Sources and further reading".
 
