@@ -20,16 +20,20 @@ and what it is judging against. Leave out the author's view of the work, its kno
 weaknesses and earlier verdicts, because a reviewer handed a conclusion tends to come
 back agreeing with it.
 
-Model reviewers also tend to approve prose that is fluent and correct. The caching
-collection passed every review and was still a poor read, because it opened with a list
-of facts and read like a specification. Judge the article as a reader would feel it.
+Model reviewers also tend to approve prose that is fluent and correct. Three problems
+got past every model review of the caching collection and were found by the owner:
 
-After the rewrite, the collection was correct and consistent and still not a comfortable
-read. Every review had checked for errors, every finding had been fixed by adding
-something, and nobody's job was whether the result was a pleasure to read. Recaps,
-announcements of what is coming, references to sibling articles, provenance in the body
-and sentences that only reconcile one article with another are each defensible and
-together make the reading heavy. Treat that weight as a problem in its own right.
+- Articles opened on a list of facts and read like a specification.
+- Weight: recaps, announcements of what is coming, references to sibling articles,
+  provenance in the body, and sentences that only reconcile one article with another.
+  Each is defensible, together they make reading heavy, and each round of fixes tended
+  to add more.
+- A model's register, which the voice guide describes under "A person's voice"
+  ([voice](../staycurrent-write/references/voice.md)). A model doesn't hear its own
+  accent, so listen for it on purpose, and quote the sentences where you hear it.
+
+Judge the article as a reader would feel it, and treat these as problems in their own
+right.
 
 ## The perspectives
 
@@ -38,8 +42,8 @@ by a separate reviewer, because each one hides what the others look for. The coo
 starts the reviewers, and may combine perspectives for a small article or change.
 
 **A reader.** Someone curious and new to the subject reads the built article, prose and
-animations, as a reader would. Was it comfortable, and did it read as one piece by one
-writer? Where did they stall, reread, hold a
+animations, as a reader would. Was it comfortable, did it read as one piece by one
+writer, and did that writer sound like a person? Where did they stall, reread, hold a
 fact they didn't yet need, or lose the thread, and where did it carry them along? Their
 first impressions are the evidence, so they read without the plan or any notes about how
 the article was made.

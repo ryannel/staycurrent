@@ -41,10 +41,13 @@ what it wrote, because every reply lands in your context. Give reviewers the wor
 what they judge it against, but not your own view of it; the review skill explains why.
 If the `prompting-agents` skill is available, it covers writing briefs in more depth.
 
-The owner's choice of models: Sonnet writes well, so it writes and repairs articles and
-takes the reader and animation reviews, which judge the writing and the experience of
-reading. The strongest model available takes the senior practitioner and teach-back
-reviews, because those judge whether what the article teaches is true and complete.
+Opus, the strongest model available, at its default (medium) effort writes and repairs
+the articles and takes every review, including confirmations. The owner chose this after
+side-by-side tests on *Cache keys*. Sonnet treated a rewrite as a light edit and kept
+the model register the voice guide describes, and as a reader it rated that register a
+minor point. Opus at low effort missed the register altogether and skimmed the figures.
+Opus at medium effort retold the prose, and as a reader it heard the register and found
+two figure errors that every earlier review had missed.
 
 ## Done
 

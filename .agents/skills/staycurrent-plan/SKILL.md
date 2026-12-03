@@ -1,6 +1,6 @@
 ---
 name: staycurrent-plan
-description: Plan a Stay Current collection or standalone article: decide what ground the articles cover and how they fit together. Use before writing new articles, or when replanning existing ones.
+description: Plans a Stay Current collection or standalone article, deciding what ground the articles cover, how they fit together and the example they share. Use before writing new articles, or when replanning existing ones.
 ---
 
 # Plan articles
@@ -26,6 +26,13 @@ The plan records:
 - **A shared example,** for a collection: the people, products and names the articles
   use, so that the same shop has the same mug in every article. It goes in
   `docs/coverage/<collection>-example.md`.
+
+The example's names are read hundreds of times, so they deserve the same care as the
+ground. A good name is understood at first sight as what it names, doesn't collide with
+a term the subject uses, and is written as readers expect, with a capital for a proper
+name. A caching collection that called its two shops "north" and "south", in lower
+case, failed on all three: in a subject where regions and data centres are real, they
+read as places.
 
 A collection's plan goes in `docs/coverage/<collection>.yaml`, in the
 [tree format](references/tree.md). A standalone article only needs its brief, settled
