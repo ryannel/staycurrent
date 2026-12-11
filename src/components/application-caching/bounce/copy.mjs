@@ -56,7 +56,9 @@ function checkout(now, small) {
   s += cache(...C, { filled: true, stale: true, label: '' });
   s += text(C[0], C[1] - 52, 'Cache', { size: 21 });
   s += chip(C[0], C[1], 'mug £20', '--miss', { size: 17 });
-  s += text(small ? W - 16 : C[0], C[1] + 66, 'copy made before the change', { size: small ? 17 : 16, colour: '--muted', anchor: small ? 'end' : 'middle' });
+  // On a phone the note takes two lines at the right edge, clear of the server's path.
+  if (small) s += text(W - 12, C[1] + 70, 'copy made', { size: 16, colour: '--muted', anchor: 'end' }) + text(W - 12, C[1] + 90, 'before the change', { size: 16, colour: '--muted', anchor: 'end' });
+  else s += text(C[0], C[1] + 66, 'copy made before the change', { size: 16, colour: '--muted' });
   s += database(...DB, 'Database', '', now >= legs.down[1] && now < legs.up[1]);
   s += chip(DB[0], DB[1] + 4, 'mug £22', '--db', { size: 17 });
   // Browsing: a hit on the old copy.
@@ -75,7 +77,7 @@ function checkout(now, small) {
   s += travel(now, ...legs.out2, S, A2, '£22', '--c1', { bend: 20 });
   if (now >= legs.out2[1]) {
     s += chip(A2[0] - (small ? 36 : 54), A2[1] + 92, 'charges £22', '--c1', { size: small ? 17 : 15, anchor: 'start' });
-    s += text(W / 2, H - 22, small ? 'The card may lag; the charge cannot' : 'The card may lag behind; the charge never does', { size: small ? 20 : 22, weight: 600 });
+    s += text(W / 2, H - 22, small ? 'Card showed £20, charged £22' : 'The card showed £20 and checkout charged £22', { size: small ? 20 : 22, weight: 600 });
   }
   return svg(s, small, W, H);
 }
