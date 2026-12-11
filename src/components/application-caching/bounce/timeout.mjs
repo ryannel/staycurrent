@@ -49,7 +49,7 @@ function draw(t, _v, small) {
   s += key(small ? 24 : X0, bar(small ? 24 : X0, (small ? 24 : X0) + 22, ky, '--cache', 10), 'cache');
   s += key((small ? 24 : X0) + 100, bar((small ? 24 : X0) + 100, (small ? 24 : X0) + 122, ky, '--db', 10), 'build');
   s += key((small ? 24 : X0) + 196, path(`M${(small ? 24 : X0) + 196} ${ky}H${(small ? 24 : X0) + 218}`, { colour: '--miss', width: 3, dash: '3 5' }), 'waiting');
-  if (ms >= T) s += text(W / 2, ky + 52, small ? 'A timeout costs its limit, then the build' : 'A timeout costs its whole limit, then the whole build', { size: small ? 19 : 21, weight: 600 });
+  if (ms >= T) s += text(W / 2, ky + 52, small ? 'Timeout: 10 ms lost, then the build' : 'The timeout waits 10 ms, then builds anyway: 30 ms', { size: small ? 19 : 21, weight: 600 });
   return svg(s, small, W, ky + 70);
 }
 
@@ -60,5 +60,5 @@ export const timeout = makeScene({
   draw,
   alt: 'Four requests for the mug’s card on one time axis: a hit, a miss, a timeout and a cache with no time limit.',
   textAlternative: 'A hit takes the 0.4 ms lookup. A miss takes the lookup, the 20 ms build and a 0.4 ms save: 20.8 ms. When the cache is slow and the code waits at most 10 ms, the request spends those 10 ms learning nothing, then builds the card from the database and skips the save: 30 ms. With no time limit, the request is still waiting for the cache when the axis ends at 45 ms.',
-  caption: 'A miss answers quickly that the card is not there. A slow cache answers nothing: the request pays the whole time limit before it starts the same 20 ms build, and without a limit it simply waits.',
+  caption: 'A miss comes back quickly to say the card isn’t there. A slow cache says nothing, so the request waits out the whole 10 ms limit before it starts the same 20 ms build. With no limit, it waits as long as the cache takes.',
 });

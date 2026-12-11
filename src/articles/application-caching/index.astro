@@ -22,11 +22,11 @@ const changePrice = `def change_price(shop, product, price):
 
 <p>The obvious thing to do is to work the card out once, write it down, and hand out what you wrote. That’s what an <strong>application cache</strong> is. The application keeps a copy of an answer it has already worked out, somewhere it can read it back quickly, and hands out the copy for as long as it’s good enough.</p>
 
-<p>Reading the copy is far cheaper than making the original, which is the whole attraction. But it is still a copy. The database goes on owning the mug’s price, and when the price changes, the copy can fall behind. Keeping a copy also costs something: the memory it takes up, and a little extra work every time it turns out not to be there.</p>
+<p>Reading the copy back is far quicker than building the card again, but the database still owns the mug’s price, and when the price changes the copy can fall behind. Keeping copies costs something as well: the memory they take up, and a little extra work each time one turns out not to be there.</p>
 
-<p>Glaze keeps its copies in Redis, an in-memory store that all its servers reach over the network. Valkey or Memcached would do the same job, and so would a library that keeps the copies in each server’s own memory. What follows applies to all of them.</p>
+<p>Glaze keeps its copies in Redis, an in-memory store that all its servers reach over the network.</p>
 
-<h2 id="cache-aside">Cache-aside: reading through a copy</h2>
+<h2 id="cache-aside">The cache-aside read</h2>
 
 <p>A cache stores values under names, called <strong>keys</strong>. Glaze saves the mug’s card under the key <code>card:glaze:mug</code>, and the card itself is the <strong>value</strong>.</p>
 
@@ -42,27 +42,25 @@ const changePrice = `def change_price(shop, product, price):
 
 <Code code={cacheAside} lang="python" theme="css-variables" />
 
-<p>In Redis, <code>cache.get</code> is the <code>GET</code> command, and the save is <code>SET</code> with its <code>EX</code> option, which stores the value and its expiry in one go. It’s worth doing both in one command. If you sent <code>SET</code> and then <code>EXPIRE</code>, there would be a moment when the card had no expiry, and if the server crashed in that moment the card would stay for good. A plain <code>SET</code> on a key that already has an expiry also throws that expiry away.</p>
-
-<p>This sketch leaves a lot out on purpose. For one thing, it has nothing to say about a cache that is slow or unreachable, which is a different thing from a miss. <a href={hrefFor('redis')}>Caching with Redis</a> builds the version you would actually run.</p>
+<p>In Redis, <code>cache.get</code> is the <code>GET</code> command, and the save is <code>SET</code> with its <code>EX</code> option, which stores the card and its 30-second expiry in one command.</p>
 
 <h2 id="source-of-truth">The source of truth and a disposable copy</h2>
 
 <p>The mug’s real price lives in the database. That makes the database the <strong>source of truth</strong>, and if the cache and the database ever disagree, the database is right.</p>
 
-<p>It also makes the copy disposable. Suppose Redis restarts and loses every card. The next request for the mug misses, reads the database and saves a fresh copy, and the only cost is that one request was slower. Nothing was lost, because nothing lived only in the cache.</p>
+<p>It also makes the copy disposable. Suppose Redis restarts and loses every card. The next request for the mug misses, reads the database and saves a fresh copy. That request is a little slower, and that’s all that happens, since every card can be built again from the database.</p>
 
-<p>That’s worth protecting, because it means you can restart, empty or resize a cache without planning a migration. As soon as a design writes some data only to the cache, the cache has become a database, and it needs backups and a way to recover like any other.</p>
+<p>That’s worth protecting. It means you can restart, empty or resize the cache without planning a migration. If a design ever writes some data only to the cache, you lose that freedom, and the cache needs backups and a way to recover like any database.</p>
 
-<p>The copy can also be out of date, and whether that matters depends on who is reading it. A customer browsing the shop who sees a price a few seconds old has been mildly misled. A customer who is charged a price a few seconds old is owed a refund. So Glaze’s checkout never reads the cached card. It reads the price from the database at the moment someone buys.</p>
+<p>The copy can also be out of date, and whether that matters depends on who is reading it. Someone browsing the shop who sees a price a few seconds old has only been shown the wrong number for a moment. At checkout the wrong number would be charged, and either the customer or the shop would be out of pocket. So Glaze’s checkout never reads the cached card. It reads the price from the database at the moment someone buys.</p>
 
 <BounceFigure kind="copy" number={3} />
 
-<h2 id="invalidation">Invalidation: commit, then delete</h2>
+<h2 id="invalidation">Invalidating the copy when the price changes</h2>
 
 <p>Now Glaze puts the mug’s price up to £22, and the database commits the change. The cache still holds the £20 card. That card was right when it was saved, but the price on it no longer exists, and a copy in that state is called <strong>stale</strong>.</p>
 
-<p>There are two ways to stop a stale card being served. One is <strong>expiry</strong>. Every card is saved with a <strong>time to live</strong>, or TTL, and once that runs out the next lookup misses and the card is rebuilt. The other is <strong>invalidation</strong>, where the code that changes the price also deletes the cached card, so the very next lookup misses. </p>
+<p>There are two ways to stop a stale card being served. One is <strong>expiry</strong>. Every card is saved with a <strong>time to live</strong>, or TTL, and once that runs out the next lookup misses and the card is rebuilt. The other is <strong>invalidation</strong>, where the code that changes the price also deletes the cached card, so the very next lookup misses.</p>
 
 <p>Glaze uses both. The delete deals with the ordinary case straight away. The TTL is there for changes the code never sees, such as a price someone corrects by hand in the database, or a delete that failed.</p>
 
@@ -82,15 +80,17 @@ const changePrice = `def change_price(shop, product, price):
 
 <BounceFigure kind="change" number={4} />
 
-<p>That late card gets a full 30 seconds from the moment it was saved, so customers can be shown the old price for more than 30 seconds after it changed. The TTL limits how long one copy is reused. It says nothing about how old the data was when it went in. There is a standard guard against the late save, which refuses a save if the entry was invalidated after the read began, and <a href={hrefFor('versioned-fills')}>Versioned cache fills</a> builds it.</p>
+<p>That late card gets a full 30 seconds from the moment it was saved, and its price was already out of date when it went in, so customers can see £20 for more than 30 seconds after the change.</p>
 
-<h2 id="hit-ratio">Hit ratio: what a hit saves and a miss costs</h2>
+<p>The usual guard is a <strong>fill token</strong>. On a miss, before reading the database, the server puts a placeholder of its own in the key. The delete removes whatever the key holds, placeholder included. When the server comes to save its card, it replaces the placeholder only if its own is still there, so a card read before the delete is thrown away instead of saved. <a href={hrefFor('versioned-fills')}>Versioned cache fills</a> builds this in Redis.</p>
+
+<h2 id="hit-ratio">Hit ratio and when a cache pays</h2>
 
 <p>Is the copy worth having? You can put numbers on both paths. A lookup in Redis takes about 0.4 ms, most of it the trip across the network, and saving a card takes about the same. Building the card takes 20 ms.</p>
 
-<p>A hit costs only the lookup, so the card arrives in 0.4 ms instead of 20. A miss pays for everything. There’s the lookup that found nothing, then the build, then the save, about 20.8 ms in all, which is slightly worse than having no cache. Only hits make anything faster, so a cache is worth having when most lookups hit.</p>
+<p>A hit costs only the lookup, so the card arrives in 0.4 ms instead of 20. A miss pays for everything. There’s the lookup that found nothing, then the build, then the save, about 20.8 ms in all, which is slightly worse than having no cache.</p>
 
-<p>The share of lookups that hit is the <strong>hit ratio</strong>, and it depends more on the traffic than on the cache. A lookup can only hit if someone asked for the same card earlier, while the current copy was alive. So for each card, what you want to know is how often it’s asked for again within its 30 seconds.</p>
+<p>So everything depends on the share of lookups that hit, the <strong>hit ratio</strong>, and that depends more on the traffic than on the cache. A lookup can only hit if someone asked for the same card earlier, while the current copy was alive. So for each card, what you want to know is how often it’s asked for again within its 30 seconds.</p>
 
 <p>For the mug, it’s asked for all the time. At 250 requests a second, each copy is looked up about 7,500 times before it expires. The only lookups that miss are the few that arrive while the next copy is being built, about five, which puts the mug’s hit ratio at about 99.9%. The database now builds the mug’s card about ten times a minute, where before it built it 250 times a second.</p>
 
@@ -108,17 +108,15 @@ const changePrice = `def change_price(shop, product, price):
 
 <p>That average hides something, though. The misses are just as slow as they always were, so at 90% one request in ten still takes 20.8 ms. A cache brings down the average and the database’s load well before it does anything for the slowest requests.</p>
 
-<p>The same numbers tell you when a cache stops paying for itself. A miss costs 0.8 ms more than having no cache, for the lookup that found nothing and for the save. A hit saves 19.6 ms. With that much to gain and that little to lose, the card cache comes out ahead once about one lookup in 25 hits, a hit ratio of about 4%.</p>
+<p>The same numbers tell you when a cache stops paying for itself. Each miss costs 0.8 ms more than having no cache, and each hit saves 19.6 ms, so the card cache comes out ahead once about one lookup in 25 hits.</p>
 
-<p>A cheaper answer has far less to gain. If what you’re caching is a 3 ms query, about a quarter of lookups have to hit before the cache is any faster. For a 0.5 ms query it takes nearly nine in ten, and even if every lookup hit, you would save a tenth of a millisecond a request.</p>
+<p>A cheaper answer has much less to gain. For a 3 ms query, about a quarter of lookups have to hit before the cache is any faster. For a 0.5 ms query it’s nearly nine in ten, and even if every lookup hit, the saving would be a tenth of a millisecond a request.</p>
 
 <BounceFigure kind="breakeven" number={7} />
 
-<p>So it matters what the 20 ms is made of. Glaze’s card is expensive by nature. It takes several queries, some work to put their results together, and a call to another service that works out the delivery date.</p>
+<p>So it matters what the 20 ms is made of. Glaze’s card is expensive by nature. It takes several queries, some work to put their results together, and a call to another service that works out the delivery date. Reading just the mug’s name and price would be one quick query, and with the trip to the database it comes to about the 0.5 ms case, where a shared cache gains very little.</p>
 
-<p>Reading only the mug’s name and price is quick. On a copy of the shop’s database that read took 0.16 ms. Add the trip from the server to the database and you’re close to the 0.5 ms query, where a shared cache gains very little and can easily make things slower.</p>
-
-<p>The answers worth caching, then, are the ones that are expensive to make and get asked for again while the copy is alive. Search results often fail the second test. When people rarely type exactly the same search, nearly every lookup misses and pays the extra 0.8 ms, and the copy sits in memory until it expires without anyone asking for it again. <a href={hrefFor('cache-benefits')}>Deciding what and where to cache</a> shows how to measure the saving on a real request path.</p>
+<p>The answers worth caching are the ones that are expensive to make and get asked for again while the copy is alive. Search results often fail the second test. People rarely type exactly the same search, so nearly every lookup misses and pays the extra 0.8 ms, and the copy sits in memory unused until it expires.</p>
 
 <h2 id="buffer-cache">Application cache or the database’s buffer cache</h2>
 
@@ -128,7 +126,7 @@ const changePrice = `def change_price(shop, product, price):
 
 <p>The database had to work through every one of those pages, join three tables, sort the matching products and keep the first 24. An application cache keeps the finished list, so a hit costs one lookup however much work went into the query behind it.</p>
 
-<p>The two also differ in who keeps the copy correct. The buffer cache is part of the database, so when a price changes, the page in memory changes with it, and it can never show you an old price. An application cache is a separate copy, and keeping it up to date is the application’s job. You get the speed of a finished answer, and in return you have to notice when it’s wrong.</p>
+<p>The two also differ in who keeps the copy correct. The buffer cache is part of the database, so when a price changes, the page in memory changes with it, and it can never show you an old price. An application cache is a separate copy, and keeping it up to date is the application’s job.</p>
 
 <h2 id="fix-the-source">When to fix the source instead</h2>
 
@@ -140,53 +138,37 @@ const changePrice = `def change_price(shop, product, price):
 
 <p>So before you copy an expensive answer, find out why it’s expensive. The database will tell you if you ask. <code>EXPLAIN ANALYZE</code> shows what a query read and where its time went, and if the cause is a missing index or a badly written query, fix that first.</p>
 
-<p>Glaze does still cache the list after the fix, because the home page is its busiest and the query would otherwise run on every visit. The difference is that the cache is now there because it saves work, and isn’t covering for a slow query.</p>
+<p>Glaze does still cache the list after the fix, because the home page is its busiest and the query would otherwise run on every visit. But now, if the cache empties, the query it falls back on takes under a millisecond.</p>
 
-<p>A cache earns its place when the work is costly by nature, as the card’s is, and the same answer is wanted again. It’s the wrong tool when the answer is cheap, rarely asked for twice, or has to be current every time, like the price checkout charges.</p>
+<p>So a cache is worth adding when the work behind an answer is costly by nature, as the card’s is, and the same answer is wanted again. It’s the wrong tool when the answer is cheap, rarely asked for twice, or has to be current every time, like the price checkout charges.</p>
 
-<h2 id="patterns">Read and write patterns: read-through, write-through, write-behind</h2>
+<h2 id="patterns">Read-through, write-through and write-behind</h2>
 
-<p>Cache-aside is the most common arrangement, but caching guides use several other names, and it helps to know what they mean. Each one answers one of two separate questions, and a system picks an answer to each. The first question is who fills the cache when a read misses. The second is where a change gets written first.</p>
+<p>Caching guides name several other arrangements besides cache-aside, and the names make more sense once you see that they answer two separate questions. Who fills the cache when a read misses? And where does a change get written first?</p>
 
-<p>For reads, there are three common answers.</p>
+<p>For reads, cache-aside’s answer is that the application fills it, as Glaze’s servers do. In <strong>read-through</strong>, the application only ever talks to the cache, and on a miss the cache’s own loader reads the database and saves the result. The steps are the same, but a library such as Caffeine in Java runs them instead of your code. In <strong>refresh-ahead</strong>, the cache reloads a popular entry shortly before it expires, so the next reader finds a fresh copy instead of a miss.</p>
 
-<ul>
-<li><strong>Cache-aside.</strong> The application looks in the cache, reads the database itself on a miss, and saves what it read. This is what Glaze does.</li>
-<li><strong>Read-through.</strong> The application only ever asks the cache. On a miss, the cache’s own loader reads the source and saves the result. The steps are the same as cache-aside’s, but a library runs them, such as Caffeine in Java, which also lets callers waiting on the same key share a single load.</li>
-<li><strong>Refresh-ahead.</strong> The cache reloads popular entries shortly before they expire, so readers seldom meet a miss.</li>
-</ul>
+<p>For writes, Glaze’s price change writes only to the database and deletes the old copy, which some guides call <strong>write-around</strong>. In <strong>write-through</strong>, the update writes the database and then writes the new card into the cache, so the next reader hits. It runs into the same races as the price change did. Two updates at once, or a failure between the two writes, can leave the cache holding the wrong price, so the entry still needs an expiry.</p>
 
-<p>For writes, there are three more.</p>
-
-<ul>
-<li><strong>Write-around.</strong> An update writes only to the database and leaves the cache alone. On its own that leaves the old copy in place until it expires, so it’s usually paired with a delete, as in Glaze’s commit-then-delete. Microsoft counts that delete as part of cache-aside itself.</li>
-<li><strong>Write-through.</strong> An update writes to the database and then to the cache, one after the other, so the next reader hits instead of missing. Some guides say data written this way is never stale. That’s only true while one writer runs at a time, nothing fails between the two writes, and no read overlaps them. The cache write needs an expiry too, or the entry will stay for ever.</li>
-<li><strong>Write-behind</strong>, or write-back. The cache accepts the update and writes it to the database later. Until it does, the cache holds the only copy of the change, so the cache is no longer disposable.</li>
-</ul>
-
-<p>So Glaze reads with cache-aside, and when a price changes it writes around the cache and deletes the old copy.</p>
+<p>In <strong>write-behind</strong>, or write-back, the cache takes the update and writes it to the database later. Until it does, the change exists only in the cache, and the cache is no longer a copy you can throw away. Glaze keeps to cache-aside and deletes.</p>
 
 <BounceFigure kind="patterns" number={9} />
 
-<p>Write-behind is the odd one out. For a while the cache is the only place some data lives, so the cache needs the same planning for durability as a database, and Glaze sticks to disposable copies. None of these patterns decides what to cache, under which key, for how long, or what to do when the cache fails, and Glaze still has to decide every one of those.</p>
-
 <h2 id="commitments">What a cache commits you to</h2>
 
-<p>The cache saves Glaze a great deal of work, but from now on the shop has something to look after, and some questions to answer that it never had to ask before.</p>
+<p>The cache saves Glaze a great deal of work, but it also gives the shop some questions it never had to answer before.</p>
 
 <h3 id="where-the-copy-lives">Whether and where to keep the copy</h3>
 
-<p>Glaze runs twenty servers, so the first question is where the copy should live. It could sit in each server’s own memory, as a <strong>local</strong> or in-process cache, or in a <strong>shared</strong> service such as Redis that every server reaches.</p>
+<p>Glaze runs twenty servers, so the first question is where the copy should live. It could sit in each server’s own memory, as a <strong>local</strong> or in-process cache, usually a library such as Caffeine. Or it could sit in a <strong>shared</strong> service that every server reaches, such as Redis, or Valkey or Memcached, which are used the same way.</p>
 
 <p>A local lookup doesn’t cross the network. It takes around a microsecond or less, hundreds of times quicker than the 0.4 ms trip to Redis, and there’s no network to fail. The catch is that every server keeps its own copy. Each one has to fill it, and each one has to hear about a price change.</p>
 
 <BounceFigure kind="placement" number={10} />
 
-<p>A shared cache adds a network trip to every lookup and is one more service to run, but one fill and one delete serve every server. For the mug’s card that makes a shared cache the sensible place to start. A small local cache in front of it can suit data that is small, very popular and rarely changes, and the way to find out is to measure. <a href={hrefFor('cache-benefits')}>Deciding what and where to cache</a> works through the choice.</p>
+<p>A shared cache adds a network trip to every lookup and is one more service to run, but one fill and one delete serve every server. For the mug’s card that makes a shared cache the sensible place to start. A small local cache in front of it can suit data that is small, very popular and rarely changes, and the way to find out is to measure.</p>
 
-<p>There’s also a layer in front of the application. The mug’s page is public and the same for everyone. That means the customer’s browser can keep a copy of the whole page, following HTTP’s <code>Cache-Control</code> header, and so can a content delivery network or reverse proxy in front of the shop.</p>
-
-<p>Requests answered there never reach Glaze’s servers, so for a page like this it’s the first place to look. Its rules are in RFC 9111. These articles are about the copies an application keeps for itself.</p>
+<p>There’s also a layer in front of the application. The mug’s page is public and the same for everyone. That means the customer’s browser can keep a copy of the whole page, following HTTP’s <code>Cache-Control</code> header, and so can a content delivery network or reverse proxy in front of the shop. Requests answered there never reach Glaze’s servers, so for a page like this it’s the first place to look, and its rules are in RFC 9111. This article is about the copies the application keeps for itself.</p>
 
 <h3 id="keys">Which requests may share a copy</h3>
 
@@ -194,13 +176,13 @@ const changePrice = `def change_price(shop, product, price):
 
 <BounceFigure kind="identity" number={11} />
 
-<p>The key decides which requests get the same answer, so it has to name everything that changes the answer and nothing that doesn’t. Put the shop in the key and Trove gets its own card. Put the customer’s ID in the key for a public card, and every customer gets a private copy that nobody else can reuse. The harder cases involve query options, permissions, and remembering that something doesn’t exist, and <a href={hrefFor('cache-keys')}>Cache keys</a> works through them.</p>
+<p>The key decides which requests get the same answer, so it has to name everything that changes the answer and nothing that doesn’t. Put the shop in the key and Trove gets its own card. Put the customer’s ID in the key for a public card, and every customer gets a private copy that nobody else can reuse.</p>
 
 <h3 id="freshness">How long a copy may be trusted</h3>
 
 <p>The price change showed that every copy runs a little behind its source. So for each answer you decide how far behind it’s allowed to be, perhaps a few seconds for the price on a product page, and not at all for the price at checkout. Expiry, deletes and the choice of where to read are then how you keep each answer within its limit.</p>
 
-<p>For the mug, the delete keeps an ordinary price change well within a few seconds, and the 30-second TTL is only the backstop. The cached list of cheap products is harder. A price change can change which products belong on the list, and nothing about the change points to the list’s key. <a href={hrefFor('freshness')}>Freshness and invalidation</a> deals with answers like that.</p>
+<p>For the mug, the delete keeps an ordinary price change well within a few seconds, and the 30-second TTL is only the backstop. The cached list of cheap products is harder. A price change can change which products belong on the list, and nothing about the change points to the list’s key.</p>
 
 <h3 id="misses-together">When many requests miss at once</h3>
 
@@ -214,9 +196,7 @@ const changePrice = `def change_price(shop, product, price):
 
 <p>A cache that restarts empty is worse, because every lookup misses at once. At a 90% hit ratio the database normally builds one card in ten. With the cache empty it builds all ten, ten times its usual load, at exactly the moment the cache can’t help.</p>
 
-<p>Bronson and his colleagues describe how that overload can keep itself going. The overloaded database answers slowly, so fills time out before they can be saved, so the cache stays empty, and the system stays overloaded long after whatever emptied the cache has gone.</p>
-
-<p>So either the database has to be able to carry the load of having no cache, or the application has to limit how much fill work it lets through. <a href={hrefFor('cache-misses')}>Handling cache misses</a> covers both.</p>
+<p>The overload can also keep itself going. While the database is answering slowly, fills time out before they can be saved, so the cache stays empty, and the database stays overloaded long after whatever emptied the cache has gone. So either the database has to be able to carry the load of having no cache, or the application has to limit how much fill work it lets through.</p>
 
 <h3 id="memory">When the cache runs out of room</h3>
 
@@ -226,42 +206,36 @@ const changePrice = `def change_price(shop, product, price):
 
 <BounceFigure kind="evict" number={13} />
 
-<p>A Redis you run yourself isn’t set up as a cache until you give it a memory limit and say what should happen when it reaches it. A fresh install of Redis 7 had no limit at all, so it would grow until the machine ran short of memory. Once you set a limit, the default policy refuses new writes instead of evicting anything.</p>
-
-<p>Managed services usually set a limit for you, with a different default policy. So when you use Redis as a cache, choose both on purpose, a limit and an eviction policy such as least recently used. <a href={hrefFor('cache-memory')}>Cache memory and eviction</a> covers how to choose them.</p>
+<p>A Redis you run yourself isn’t set up as a cache until you give it a memory limit and say what should happen when it reaches it. A fresh install of Redis 7 had no limit at all, so it would grow until the machine ran short of memory. Once you set a limit, the default policy refuses new writes instead of evicting anything. Managed services usually set a limit for you, with a different default policy. So when you use Redis as a cache, choose both on purpose, a limit and an eviction policy such as least recently used.</p>
 
 <h3 id="failures">Code that copes when the cache fails</h3>
 
-<p>Then one evening the cache itself starts answering slowly. A miss and a failure are different things, and it pays to keep them apart. A miss is a quick, definite answer that the key isn’t there. A timeout is no answer at all. It tells you nothing about the key, and it has already used up part of the request’s time.</p>
+<p>Then one evening the cache itself starts answering slowly. That isn’t the same as a miss. A miss comes back quickly and tells you the key isn’t there. A request that times out has learnt nothing about the key, and has already used up part of its time.</p>
 
 <p>Say the shop waits up to 10 ms for the cache. A request that times out spends those 10 ms learning nothing, then does the 20 ms build, and finishes at 30 ms, later than a miss would have. With no limit at all, it waits for as long as the cache takes to answer, which might be for ever.</p>
 
 <BounceFigure kind="timeout" number={14} />
 
-<p>It’s tempting to treat every cache error as a miss and carry on, but that sends every request to the database at once, which is the empty cache all over again. The real read path needs time limits on its cache calls, separate counts for errors and for misses, and a save that is allowed to fail without failing the request. <a href={hrefFor('redis')}>Caching with Redis</a> builds it.</p>
+<p>It’s tempting to treat every cache error as a miss and carry on, but that sends every request to the database at once, which is the empty cache all over again. The real read path needs time limits on its cache calls, separate counts for errors and for misses, and a save that is allowed to fail without failing the request.</p>
 
 <h3 id="operating">Running and changing a cache</h3>
 
-<p>There’s one more risk, and it comes from the cache working well. A steady hit ratio can hide trouble. If traffic doubles and the hit ratio stays at 90%, the database is doing twice as many fills, and nothing on a graph of the hit ratio shows it. So watch the rate of fills and the database’s own latency alongside the hit ratio.</p>
+<p>Once the cache is working, its hit ratio is the number people watch, and it can stay steady while things get worse. If traffic doubles and the hit ratio stays at 90%, the database is doing twice as many fills, and nothing on a graph of the hit ratio shows it. So watch the rate of fills and the database’s own latency alongside the hit ratio.</p>
 
-<p>Amazon’s engineers describe a related trap. Once a cache is working, the database behind it gets scaled down to match, because it only builds one card in ten and seems to need a fraction of its old capacity. Then a restart, a failure or a change in traffic drops it into a mode it was never sized for. As with any empty cache, the overload can then stop the cache refilling.</p>
+<p>It’s also tempting, once a cache is working, to scale the database down to match, since it now builds only one card in ten. Then a restart, a failure or a change in traffic puts the whole load back on a database that was never sized for it, and as with any empty cache, the overload can stop the cache refilling.</p>
 
 <BounceFigure kind="coldstart" number={15} />
 
-<p>Glaze has ended up in the same place by a different route. Its traffic has grown past what its database could build without the cache. Amazon’s advice is to test with the cache switched off, so that you know what your service does without it. <a href={hrefFor('operating-caches')}>Operating a cache</a> covers that test and the rest of running a cache in service.</p>
+<p>Glaze is already there by a different route. Its traffic has grown past what its database can build without the cache. The way to know where you stand is to test, now and then, with the cache switched off.</p>
 
-<h2 id="summary">What the cache gives Glaze, and what it asks in return</h2>
+<h2 id="next">Where to go next</h2>
 
-<p>With the cache in front of the database, nearly every request for the mug’s card is answered in under half a millisecond. The database builds the card about ten times a minute instead of 250 times a second. Across the whole shop, where quieter products miss more often, the database builds about one card in ten. The database still owns the price, and checkout still reads it there.</p>
-
-<p>In return the shop has a copy to look after. It needs a key that names the right answer, a limit on how old that answer may get, an update that commits and then deletes, and a plan for misses that arrive together. It needs memory to hold the copies, and code that copes when the cache doesn’t answer.</p>
-
-<p>Which article to read next depends on what you’re doing. If you’re deciding whether and where to cache, read <a href={hrefFor('cache-benefits')}>Deciding what and where to cache</a>. If you’re writing the code, start with <a href={hrefFor('cache-keys')}>Cache keys</a> and then <a href={hrefFor('redis')}>Caching with Redis</a>. If a cache is already running and misbehaving, <a href={hrefFor('operating-caches')}>Operating a cache</a> is the one to read. The others each take one of these commitments further: <a href={hrefFor('freshness')}>Freshness and invalidation</a>, <a href={hrefFor('cache-misses')}>Handling cache misses</a> and <a href={hrefFor('cache-memory')}>Cache memory and eviction</a>.</p>
+<p>Each of those questions has an article of its own. If you’re deciding whether and where to cache, read <a href={hrefFor('cache-benefits')}>Deciding what and where to cache</a>. If you’re writing the code, start with <a href={hrefFor('cache-keys')}>Cache keys</a> and then <a href={hrefFor('redis')}>Caching with Redis</a>, which builds a read path that copes when the cache fails. If a cache is already running and misbehaving, read <a href={hrefFor('operating-caches')}>Operating a cache</a>. <a href={hrefFor('freshness')}>Freshness and invalidation</a> takes on stale answers like the cheap-products list, <a href={hrefFor('cache-misses')}>Handling cache misses</a> takes on stampedes and empty caches, and <a href={hrefFor('cache-memory')}>Cache memory and eviction</a> takes on limits and policies.</p>
 
 <section class="essay-sources" aria-labelledby="sources">
 <h2 id="sources">Sources and further reading</h2>
 <p id="numbers"><strong>About the numbers.</strong> Glaze and its products are invented, and every article in this collection shares them. Most numbers are round values at a realistic scale, not measurements: the card build, the lookup and save, the traffic and the TTL, the 3 ms and 0.5 ms queries, the 90% hit ratio, the bowl’s and the vase’s traffic, and the 10 ms time limit. The mug’s 99.9% follows from its own numbers, about five misses in the 7,500 lookups of each 30-second copy. The curves in the empty-cache figure show a shape, not a measurement.</p>
-<p>The 0.4 ms lookup allows for a network trip within one data centre. Observed, on one shared virtual machine on 1 December 2026 with PostgreSQL 16.15 and Redis 7.0.15 at default settings: a <code>GET</code> of a 1,000-byte value on the same host took a median of 0.04 ms; the list query ran against 50,000 products, timed as <code>EXPLAIN ANALYZE</code> execution times over five runs after a warm-up, with page counts from <code>BUFFERS</code>; the mug’s 0.16 ms read, which joins one row from each of three tables, is the median execution time of three runs on the same data, and leaves out the trip between server and database; and a fresh Redis reported <code>maxmemory</code> as 0 and <code>maxmemory-policy</code> as <code>noeviction</code>. On one machine these show orders of magnitude, not what a production system would give.</p>
+<p>The 0.4 ms lookup allows for a network trip within one data centre. Observed, on one shared virtual machine on 1 December 2026 with PostgreSQL 16.15 and Redis 7.0.15 at default settings: a <code>GET</code> of a 1,000-byte value on the same host took a median of 0.04 ms; the list query ran against 50,000 products, timed as <code>EXPLAIN ANALYZE</code> execution times over five runs after a warm-up, with page counts from <code>BUFFERS</code>; reading the mug’s name and price alone, which joins one row from each of three tables, took a median execution time of 0.16 ms over three runs on the same data, not counting the trip between server and database; and a fresh Redis reported <code>maxmemory</code> as 0 and <code>maxmemory-policy</code> as <code>noeviction</code>. On one machine these show orders of magnitude, not what a production system would give.</p>
 <ul>
 <li>Microsoft, <a href="https://learn.microsoft.com/en-us/azure/architecture/patterns/cache-aside">Cache-Aside pattern</a>: the read and update steps, updating the data store before removing the cached item and why, and when the pattern does not fit.</li>
 <li>Nishtala et al., <a href="https://www.usenix.org/system/files/conference/nsdi13/nsdi13-final170_update.pdf">Scaling Memcache at Facebook</a>, NSDI 2013: memcache as a demand-filled look-aside cache, deleting cached data rather than updating it because deletes are idempotent, and remote markers, which stop a refill from caching stale data read from a lagging replica.</li>
@@ -271,7 +245,7 @@ const changePrice = `def change_price(shop, product, price):
 <li>Amazon Builders’ Library, <a href="https://aws.amazon.com/builders-library/caching-challenges-and-strategies/">Caching challenges and strategies</a>: local and shared caches, load that grows with fleet size, cold starts, modal behaviour, scaled-down dependencies and testing with caching disabled.</li>
 <li>Bronson et al., <a href="https://sigops.org/s/conferences/hotos/2021/papers/hotos21-s11-bronson.pdf">Metastable Failures in Distributed Systems</a>, HotOS 2021: a look-aside cache at a 90% hit ratio whose loss multiplies database queries tenfold, and how slow database answers then stop the cache refilling, so the overload outlasts its trigger.</li>
 <li>PostgreSQL 16, <a href="https://www.postgresql.org/docs/16/runtime-config-resource.html">shared_buffers</a> and <a href="https://www.postgresql.org/docs/16/sql-explain.html">EXPLAIN</a> with <code>BUFFERS</code>: the database’s page cache, its reliance on the operating system cache, and how a query reports the pages it read.</li>
-<li>Redis documentation: <a href="https://redis.io/docs/latest/commands/get/">GET</a>, <a href="https://redis.io/docs/latest/commands/set/">SET</a> (including how a plain <code>SET</code> discards an existing expiry), <a href="https://redis.io/docs/latest/commands/expire/">EXPIRE</a>, <a href="https://redis.io/docs/latest/commands/del/">DEL</a> and <a href="https://redis.io/docs/latest/develop/reference/eviction/">key eviction</a>, including <code>maxmemory</code> and <code>maxmemory-policy</code>.</li>
+<li>Redis documentation: <a href="https://redis.io/docs/latest/commands/get/">GET</a>, <a href="https://redis.io/docs/latest/commands/set/">SET</a>, <a href="https://redis.io/docs/latest/commands/expire/">EXPIRE</a>, <a href="https://redis.io/docs/latest/commands/del/">DEL</a> and <a href="https://redis.io/docs/latest/develop/reference/eviction/">key eviction</a>, including <code>maxmemory</code> and <code>maxmemory-policy</code>.</li>
 <li>Fielding, Nottingham and Reschke, <a href="https://www.rfc-editor.org/rfc/rfc9111">RFC 9111: HTTP Caching</a>: shared and private HTTP caches, freshness and <code>Cache-Control</code>, the layer before the application that this collection leaves out.</li>
 <li><a href="https://valkey.io/">Valkey</a> and <a href="https://memcached.org/">Memcached</a>: other shared in-memory stores used the same way.</li>
 <li>Hennessy and Patterson, <em>Computer Architecture: A Quantitative Approach</em>: average access time as hit time plus miss rate times miss penalty, the model behind the average-cost and break-even arithmetic.</li>

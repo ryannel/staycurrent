@@ -27,7 +27,7 @@ export function outcomes(times, life) {
 const mugMisses = life => Array.from({ length: Math.ceil(SPAN / life) }, (_, i) => i * life);
 
 const tallies = {
-  '30': { mug: ['99.9% hit', 'about 5 misses in 7,500'], bowl: ['5 of 8 hit', '3 misses'], vase: ['0 of 2 hit', 'its copy dies unused'] },
+  '30': { mug: ['99.9% hit', 'about 5 misses in 7,500'], bowl: ['5 of 8 hit', '3 misses'], vase: ['0 of 2 hit', 'both copies die unused'] },
   '300': { mug: ['99.99% hit', 'about 5 in 75,000'], bowl: ['7 of 8 hit', '1 miss'], vase: ['1 of 2 hit', '1 miss'] },
 };
 
@@ -101,8 +101,8 @@ function draw(t, variant, small) {
   s += key(X0 + 80, path(`M${X0 + 84} ${ky - 9}V${ky + 7}`, { colour: '--cache', width: 2.4 }), 'hit');
   s += key(X0 + 150, bar(X0 + 146, X0 + 162, ky, '--cache', 7, 0.55), small ? 'copy alive' : 'a copy’s lifetime');
   if (sweep >= SPAN) s += text(W / 2, ky + (small ? 50 : 48), variant === '300'
-    ? (small ? 'Longer life: more hits, older copies' : 'A longer life buys hits, and older copies')
-    : (small ? 'Hits need a repeat within the life' : 'A hit needs the same question again while the copy lives'), { size: small ? 19 : 21, weight: 600 });
+    ? (small ? 'More hits, but older copies' : 'More hits, but copies up to 5 minutes old')
+    : (small ? 'A hit needs a repeat in time' : 'A lookup hits only if the copy is still alive'), { size: small ? 19 : 21, weight: 600 });
   return svg(s, small, W, ky + (small ? 70 : 66));
 }
 
@@ -120,5 +120,5 @@ export const lifetime = makeScene({
   alt: 'Lookups for the mug, the bowl and the vase over ninety seconds.',
   altFor: v => alts[v] ?? alts['30'],
   textAlternative: `${alts['30']} ${alts['300']}`,
-  caption: 'A lookup hits only when the same card was asked for earlier in the same copy’s lifetime. The busy mug almost always hits; the rarely viewed vase almost never does.',
+  caption: 'A lookup hits only if the same card was asked for while the current copy was alive. The mug is asked for constantly and nearly always hits. The vase is asked for twice, 45 seconds apart, so with a 30-second life it never hits.',
 });

@@ -84,5 +84,5 @@ export const coldstart = makeScene({
   alt: 'Card work at the database before and after the cache restarts empty.',
   altFor: v => alts[v] ?? alts.headroom,
   textAlternative: `${alts.headroom} ${alts.scaled}`,
-  caption: 'At a 90% hit ratio, an empty cache sends ten times the usual card work to the database. A database sized for that carries it; one scaled down to match the cache can stay overloaded after the restart is over. The shape of each curve is illustrative.',
+  caption: 'Card work at the database when a cache with a 90% hit ratio restarts empty. A database with room for ten times its usual card work gets through it while the cache refills. One that was scaled down to match the cache stays overloaded after the restart is over.',
 });
