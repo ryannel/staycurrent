@@ -96,5 +96,5 @@ export const popularity = makeScene({
   alt: 'Requests a second and hit ratio for each of Glaze’s 10,000 products, by rank.',
   altFor: v => alts[v] ?? alts[30],
   textAlternative: `The upper curve shows requests a second for each product, from the most popular to the least, on logarithmic scales: it falls in a straight line, as a Zipf distribution does. The lower curve shows the hit ratio each product reaches. ${alts[5]} ${alts[30]} ${alts[300]}`,
-  caption: 'Glaze’s products, most popular first. Popular products hit almost every time; the long tail hits less, and how much less depends on how long each copy lives. Choose a lifetime.',
+  caption: 'Glaze’s products, most popular first, with the hit ratio each gets. Choose a lifetime to see how far down the list the hits reach.',
 });

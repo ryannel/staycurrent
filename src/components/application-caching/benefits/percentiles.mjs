@@ -61,7 +61,7 @@ function draw(t, variant, small) {
   // Outcome and key.
   const oy = base + (small ? 72 : 70);
   const mean = hit ? hit * LOOKUP + (1 - hit) * (BUILD + 2 * LOOKUP) : BUILD;
-  if (now >= 7.4) s += text(small ? 24 : X0, oy, `Mean ${mean.toFixed(1)} ms${hit ? ', a time almost no request takes' : ''}`, { size: small ? 17 : 19, weight: 600, anchor: 'start' });
+  if (now >= 7.4) s += text(small ? 24 : X0, oy, `Mean ${mean.toFixed(1)} ms${hit ? ', between the two clumps' : ''}`, { size: small ? 17 : 19, weight: 600, anchor: 'start' });
   const ky = oy + 34;
   if (hit) s += disc((small ? 24 : X0) + 6, ky - 5, '--cache', 6) + text((small ? 24 : X0) + 18, ky, 'hit', { size: 15, colour: '--muted', anchor: 'start' }) + disc((small ? 24 : X0) + 70, ky - 5, '--miss', 6) + text((small ? 24 : X0) + 82, ky, 'miss', { size: 15, colour: '--muted', anchor: 'start' });
   else s += disc((small ? 24 : X0) + 6, ky - 5, '--db', 6) + text((small ? 24 : X0) + 18, ky, 'built every time', { size: 15, colour: '--muted', anchor: 'start' });
@@ -71,7 +71,7 @@ function draw(t, variant, small) {
 
 const alts = {
   none: 'With no cache, a hundred requests spread from about 5 to 64 ms: p50 18 ms, p95 40 ms, p99 56 ms, mean 20 ms.',
-  cached: 'With the card cache at 91% hits, 91 requests cluster around 0.4 ms and 9 spread from about 10 to 40 ms: p50 0.4 ms, p95 17 ms, p99 33 ms. The mean, 2.2 ms, falls in the gap between the two clumps.',
+  cached: 'With the card cache at 91% hits, 91 requests cluster around 0.4 ms and 9 spread from about 7 to 40 ms: p50 0.4 ms, p95 17 ms, p99 33 ms. The mean, 2.2 ms, falls in the gap between the two clumps.',
 };
 
 export const percentiles = makeScene({
@@ -83,5 +83,5 @@ export const percentiles = makeScene({
   alt: 'A hundred card requests drawn by how long each took.',
   altFor: v => alts[v] ?? alts.cached,
   textAlternative: `Each dot is one request, placed by its time on a logarithmic axis. ${alts.none} ${alts.cached}`,
-  caption: 'A hundred requests for cards, placed by how long each took. With the cache, the times split into two clumps; the median moves to the hits, while the p99 is still a miss.',
+  caption: 'A hundred requests for cards, placed by how long each took. With the cache, the times split into two clumps. The median is a hit and the p99 is a miss.',
 });
