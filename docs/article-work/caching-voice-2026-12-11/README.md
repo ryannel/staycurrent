@@ -32,8 +32,8 @@ with a preview, for the owner to read before anything is published.
 | Reviews: reader, accuracy, animations (Opus, medium) | done, 27 reviews in `<key>/` |
 | Repairs and confirmations (Opus, medium) | done; see below |
 | Merged into the working branch | done; `pnpm build` and `pnpm test` pass |
-| Collection read | in progress |
-| Preview for the owner | to do |
+| Collection read | done (`collection.md`); two Mediums repaired |
+| Preview for the owner | done: private preview page; draft PR #12 |
 
 ## Repairs and confirmations
 
