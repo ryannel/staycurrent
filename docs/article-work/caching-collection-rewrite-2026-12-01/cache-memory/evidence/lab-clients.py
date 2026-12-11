@@ -9,6 +9,8 @@ does; a 40,000-card argument fills it instead, as J2 did.
 Run by lab-clients.sh against a disposable Redis 7.0.15 with persistence off.
 Usage: python lab-clients.py <port> <work dir> <cap[:cards saved[:slow readers]]> ...
 Output: lab-clients-output.txt, from: bash lab-clients.sh <work dir> <python> 5%:10000:8 0:10000:24 25%:10000:8 25%:10000:24
+and lab-clients-output-2.txt (same day, second run), from:
+  bash lab-clients.sh <work dir> <python> 25%:10000:0:230 50%:10000:8 50%:10000:24 50%:10000:0:400 50%:10000:0:460
 """
 import json, socket, sys, time
 import redis
@@ -64,18 +66,18 @@ def report(label, extra=""):
           f"cards held {r.dbsize()} evicted_keys {st['evicted_keys']} evicted_clients {st.get('evicted_clients')} "
           f"connected_clients {cl['connected_clients']}{extra}", flush=True)
 
-def run(cap, readers=8, per=4000, fill=40000):
+def run(cap, readers=8, per=4000, fill=40000, pool_size=200):
     r.flushall()
     r.config_set("maxmemory", "32mb"); r.config_set("maxmemory-policy", "allkeys-lru")
     r.config_set("maxmemory-clients", cap)
     r.config_resetstat()
-    print(f"\n== maxmemory-clients {cap} (maxmemory 32mb, allkeys-lru), {fill:,} cards saved, {readers} slow readers", flush=True)
+    print(f"\n== maxmemory-clients {cap} (maxmemory 32mb, allkeys-lru), {fill:,} cards saved, {readers} slow readers, {pool_size} pooled connections", flush=True)
     base = r.info("memory")["used_memory"]
-    pool = open_pool()
+    pool = open_pool(pool_size)
     time.sleep(0.5)
-    report("200 pooled connections opened", f" pool answering {pool_alive(pool)}/200 (used_memory +{r.info('memory')['used_memory'] - base})")
+    report(f"{pool_size} pooled connections opened", f" pool answering {pool_alive(pool)}/{pool_size} (used_memory +{r.info('memory')['used_memory'] - base})")
     time.sleep(3)
-    report("3 s later", f" pool answering {pool_alive(pool)}/200")
+    report("3 s later", f" pool answering {pool_alive(pool)}/{pool_size}")
     saved = [key(f"p{n:05d}") for n in range(1, fill + 1)]
     bulk(saved, CARD, ex=3600)                         # 40,000 is more than fits, so the cache is at its limit
     p = r.pipeline(transaction=False)
@@ -83,7 +85,7 @@ def run(cap, readers=8, per=4000, fill=40000):
     keys = [k for k, e in zip(saved, p.execute()) if e]
     time.sleep(0.5)
     r.config_resetstat()
-    report("cards saved", f" pool answering {pool_alive(pool)}/200")
+    report("cards saved", f" pool answering {pool_alive(pool)}/{pool_size}")
     held0 = r.dbsize()
     socks = []
     for c in range(readers):
@@ -95,11 +97,12 @@ def run(cap, readers=8, per=4000, fill=40000):
         time.sleep(0.3)
         report(f"reader {c + 1}")
     time.sleep(1.0)
-    report(f"{readers} slow readers waiting, nothing saved", f" (were {held0} cards) pool answering {pool_alive(pool)}/200")
+    report(f"{readers} slow readers waiting, nothing saved", f" (were {held0} cards) pool answering {pool_alive(pool)}/{pool_size}")
     for s in socks + pool: s.close()
     time.sleep(0.5)
 
-# Arguments: cap[:cards saved[:slow readers]], e.g. 5% or 25%:10000:24
+# Arguments: cap[:cards saved[:slow readers[:pooled connections]]], e.g. 5% or 25%:10000:24
 for arg in sys.argv[3:]:
     cap, *rest = arg.split(":")
-    run(cap, fill=int(rest[0]) if rest else 40000, readers=int(rest[1]) if len(rest) > 1 else 8)
+    run(cap, fill=int(rest[0]) if rest else 40000, readers=int(rest[1]) if len(rest) > 1 else 8,
+        pool_size=int(rest[2]) if len(rest) > 2 else 200)

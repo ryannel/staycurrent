@@ -210,115 +210,136 @@ export const headroom = makeScene({
 
 // ---- Large replies --------------------------------------------------------------
 // The data register: 128 places of a quarter of a MiB each, which is maxmemory 32 MiB.
-// Grey is Redis's own memory, blue the cards, amber the slow readers' reply buffers.
-// `full`: a full cache. Each reader's reply first lands past the limit; before the next
-// command Redis evicts cards to get back under it. Counts from lab-output-repair2.txt, J2.
-// `glaze`: Glaze's own budget, with room to spare and Glaze's 200 connections (counted in
-// grey) open, under maxmemory-clients 25%. The first reply waits in a free place; from the
-// second on, client buffers pass the cap and Redis disconnects a reader. Counts from
-// lab-clients-output.txt. The squares round every count to a quarter of a MiB.
+// `full`: a full cache. Grey is Redis's own memory, blue the cards, amber the slow readers'
+// reply buffers. Each reply first lands past the limit; before the next command Redis
+// evicts cards to get back under it. Counts from lab-output-repair2.txt, J2.
+// `glaze`: Glaze's own budget, with room to spare, under maxmemory-clients 50%. Client
+// memory, Glaze's 200 connections (plum) and the readers' buffers (amber), fills from the
+// bottom, so the 16 MiB cap is the bottom half of the grid, drawn as a dashed line. Each
+// reply counts in full while Redis builds it (computed, model.mjs replyBytes), then shrinks
+// to what stays in Redis once most of it has gone to the network (measured). The eighth
+// would take client memory over the cap, so Redis disconnects that reader. Counts from
+// lab-clients-output-2.txt. The squares round every count to a quarter of a MiB.
 const R = M.replies, G = R.glaze, SQ = 262144, PLACES = Math.round(M.replica.maxmemory / SQ), OWN = 4;
 const GLAZE_CARDS = Math.round(G.full.cards * M.perCardWithExpiry / SQ);
-const replyRuns = {
-  full: { full: R.full, readers: R.readers, waiting: R.waiting, own: OWN,
-    squares: ([buf, used]) => { const b = Math.round(buf / SQ), total = Math.min(PLACES, Math.round(used / SQ)); return { b, c: total - OWN - b }; } },
-  glaze: { full: G.full, readers: G.readers, waiting: G.waiting, own: Math.round(G.full.used / SQ) - GLAZE_CARDS, roomy: true, capped: true,
-    squares: ([buf, , , held]) => ({ b: Math.round(buf / SQ), c: Math.round(held * M.perCardWithExpiry / SQ) }) },
-};
+const GLAZE_POOL = Math.round(G.full.clients / SQ), GLAZE_OWN = Math.round((G.full.used - G.full.clients) / SQ) - GLAZE_CARDS;
+const CAP = Math.round(G.capBytes / SQ), REPLY = Math.round(G.replyBytes / SQ);
+const fullSquares = ([buf, used]) => { const b = Math.round(buf / SQ), total = Math.min(PLACES, Math.round(used / SQ)); return { b, c: total - OWN - b }; };
+const square = (X0, Y0, step, i) => [X0 + (i % 16) * step, Y0 + Math.floor(i / 16) * step];
 function drawReplies(t, variant, small) {
-  const run = replyRuns[variant] ?? replyRuns.full, { capped, roomy, own } = run;
+  const glaze = variant === 'glaze';
+  const run = glaze ? G : R;
   const W = small ? 440 : 760;
   const cols = 16, cell = small ? 18 : 19, gap = small ? 4 : 5, step = cell + gap;
-  const X0 = small ? 26 : 40, Y0 = small ? 96 : 96;
+  const X0 = small ? 26 : 40, Y0 = 96;
   const gridW = cols * step - gap, gridH = (PLACES / cols) * step - gap;
   const n = run.readers.length;
   const at = n * phase(t, 0.06, 0.86);                  // readers so far, fractional
   const k = Math.min(n, Math.floor(at)), f = at - k;    // reader k+1 is arriving, f through it
-  const states = [{ b: 0, c: roomy ? GLAZE_CARDS : PLACES - OWN }, ...run.readers.map(run.squares)];
-  const before = states[k], after = states[Math.min(n, k + 1)];
   const arriving = k < n;
-  // Reader k+1. In a full cache its reply squares land past the limit (0-0.35), cards go
-  // (0.35-0.65), and the reply moves into the freed places (0.65-1). With room to spare the
-  // reply waits in free places (from 0.15); when that passes the client cap, the reader is
-  // disconnected and its reply goes (0.35-0.6).
-  const capHit = capped && arriving && run.readers[k][4] > (k ? run.readers[k - 1][4] : 0);
-  const reply = arriving ? (capHit ? states[1].b : Math.max(0, after.b - before.b)) : 0;
-  const landed = arriving && f >= (roomy ? 0.15 : 0.65);
-  const evicting = arriving && !capHit ? Math.round((before.c - after.c) * phase(f, 0.35, 0.65)) : 0;
-  const cards = landed && !capHit ? after.c : before.c - evicting;
-  const buffers = landed && !capHit ? after.b : before.b;
-  const emptyFrom = own + cards;                        // empty places between cards and buffers
-  let marks = '', labels = '';
+  const prevR = k ? run.readers[k - 1] : [0, 0, 0, run.full.cards, 0], curR = arriving ? run.readers[k] : prevR;
+  const capHit = glaze && arriving && curR[4] > prevR[4];
+  let marks = '', labels = '', note = null, cards, buffers, transient = 0, own, pool = 0;
+  if (glaze) {
+    // Reader k+1: its whole reply counts (0.15-0.5); then most of it is sent and what stays
+    // settles (0.5-0.8), or, over the cap, the reader is disconnected and it goes (0.5-0.7).
+    own = GLAZE_OWN; pool = GLAZE_POOL; cards = GLAZE_CARDS;
+    const settledBefore = Math.round(prevR[0] / SQ), settledAfter = Math.round(curR[0] / SQ);
+    buffers = settledBefore;
+    if (arriving && f >= 0.15) {
+      if (capHit) {
+        transient = f < 0.5 ? REPLY : Math.round(REPLY * (1 - phase(f, 0.5, 0.7)));
+        note = f < 0.5 ? ['reply counted in full: over the cap', '--miss'] : ['reader disconnected', '--miss'];
+      } else if (f < 0.5) { transient = REPLY; note = ['reply counted in full while it is built', '--ink']; }
+      else { const s2 = phase(f, 0.5, 0.8); buffers = settledAfter; transient = Math.round((REPLY - (settledAfter - settledBefore)) * (1 - s2)); note = ['most of it sent; the rest waits', '--ink']; }
+    }
+  } else {
+    own = OWN;
+    const states = [{ b: 0, c: PLACES - OWN }, ...R.readers.map(fullSquares)];
+    const before = states[k], after = states[Math.min(n, k + 1)];
+    const reply = arriving ? Math.max(0, after.b - before.b) : 0;
+    const landed = arriving && f >= 0.65;
+    const evicting = arriving ? Math.round((before.c - after.c) * phase(f, 0.35, 0.65)) : 0;
+    cards = landed ? after.c : before.c - evicting;
+    buffers = landed ? after.b : before.b;
+    if (reply > 0 && f < 0.95) {
+      const oy = Y0 + gridH + 26;
+      for (let j = 0; j < reply; j++) marks += `<rect x="${X0 + gridW - (j + 1) * step + gap}" y="${oy}" width="${cell}" height="${cell}" rx="3" fill="var(--c2)"/>`;
+      labels += text(X0 + gridW - reply * step - 6, oy + cell - 4, 'reply lands past the limit', { size: 15, anchor: 'end', weight: 600 });
+    }
+  }
+  // Places: Redis's own and the cards from the top; client memory from the bottom.
   for (let i = 0; i < PLACES; i++) {
-    const x = X0 + (i % cols) * step, y = Y0 + Math.floor(i / cols) * step;
-    const kind = i < own ? '--muted' : i < emptyFrom ? '--c1' : i >= PLACES - buffers ? '--c2' : null;
-    marks += kind ? `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="3" fill="var(${kind})"/>`
+    const [x, y] = square(X0, Y0, step, i), fromEnd = PLACES - 1 - i;
+    const kind = i < own ? '--muted' : i < own + cards ? '--c1' : fromEnd < pool ? '--c3' : fromEnd < pool + buffers ? '--c2' : fromEnd < pool + buffers + transient ? '--c2' : null;
+    const faint = kind === '--c2' && fromEnd >= pool + buffers;
+    marks += kind ? `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="3" fill="var(${kind})"${faint ? ' opacity="0.55"' : ''}/>`
       : `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="3" fill="none" stroke="var(--muted)" stroke-width="1.2" stroke-dasharray="3 3"/>`;
   }
-  // The limit: maxmemory drawn round the places.
+  // The limit: maxmemory drawn round the places, and in Glaze's tab the client cap.
   marks += `<rect x="${X0 - 7}" y="${Y0 - 7}" width="${gridW + 14}" height="${gridH + 14}" rx="6" fill="none" stroke="var(--cache)" stroke-width="1.6" stroke-dasharray="6 4"/>`;
   labels += text(X0 - 7, Y0 - 22, small ? 'maxmemory 32 MiB: ¼ MiB a square' : 'maxmemory 32 MiB, a quarter of a MiB to each square', { size: 15, colour: '--cache', anchor: 'start', weight: 600 });
+  const capY = Y0 + (PLACES - CAP) / cols * step - gap / 2;
+  if (glaze) marks += path(`M${X0 - 7} ${capY}H${X0 + gridW + 7}`, { colour: '--miss', width: 1.8, dash: '5 4' });
   const oy = Y0 + gridH + 26;
-  if (roomy && capHit && f >= 0.15 && f < 0.6) {
-    // The cut-off reader's reply, briefly in free places before the reader is disconnected.
-    const fade = f >= 0.35 ? 1 - phase(f, 0.35, 0.6) : 1;
-    for (let j = 0; j < reply; j++) {
-      const i = PLACES - buffers - 1 - j, x = X0 + (i % cols) * step, y = Y0 + Math.floor(i / cols) * step;
-      marks += `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="3" fill="var(--c2)" opacity="${fade.toFixed(2)}"/>`;
-    }
-    labels += text(X0 + gridW, oy + cell - 4, f >= 0.35 ? 'over the client cap: reader disconnected' : 'reply waits in Redis', { size: 15, anchor: 'end', colour: f >= 0.35 ? '--miss' : '--ink', weight: 600 });
-  } else if (!roomy && reply > 0 && f < 0.95) {
-    // Past the limit: the arriving reply, below the drawn limit.
-    for (let j = 0; j < reply; j++) {
-      const x = X0 + gridW - (j + 1) * step + gap;
-      marks += `<rect x="${x}" y="${oy}" width="${cell}" height="${cell}" rx="3" fill="var(--c2)"/>`;
-    }
-    labels += text(X0 + gridW - reply * step - 6, oy + cell - 4, 'reply lands past the limit', { size: 15, anchor: 'end', weight: 600 });
-  }
-  // Counters: the reader and its buffers count once its reply lands (f >= 0.15); evictions
-  // and disconnections run on from 0.35, as the squares do.
-  const prevR = k ? run.readers[k - 1] : [0, 0, 0, run.full.cards, 0], curR = arriving ? run.readers[k] : prevR;
+  if (note) labels += text(X0 + gridW, oy + cell - 4, note[0], { size: 15, anchor: 'end', colour: note[1], weight: 600 });
+  // Counters.
   const seen = arriving && f >= 0.15 ? k + 1 : k;
-  const shownR = arriving && f >= 0.15 && !capHit ? curR : prevR;
   const evictedNow = Math.round(prevR[2] + (curR[2] - prevR[2]) * (arriving ? phase(f, 0.35, 0.65) : 1));
-  const cutNow = arriving && f >= 0.35 ? curR[4] : prevR[4];
-  const rows = [
-    [`slow readers so far: ${seen}`, '--ink', 400],
-    [`their reply buffers: ${MiB(shownR[0]).toFixed(1)} MiB`, '--ink', 400],
-    [`cards saved: 0`, '--ink', 400],
-    [`cards evicted: ${fmt(evictedNow)}`, '--ink', 600],
-    [`cards held: ${fmt(run.full.cards - evictedNow)}`, '--ink', 400],
-  ];
-  if (capped) rows.push([`readers disconnected: ${cutNow}`, cutNow ? '--miss' : '--ink', cutNow ? 600 : 400], [`Glaze’s connections open: ${G.poolKept}`, '--ink', 400]);
+  let rows;
+  if (glaze) {
+    const clientMiB = MiB((pool + buffers + transient) * SQ), over = pool + buffers + transient > CAP;
+    const cutNow = arriving && f >= 0.5 ? curR[4] : prevR[4];
+    rows = [
+      [`slow readers so far: ${seen}`, '--ink', 400],
+      [`client memory: ${clientMiB.toFixed(1)} of 16 MiB`, over ? '--miss' : '--ink', 600],
+      [`readers disconnected: ${cutNow}`, cutNow ? '--miss' : '--ink', cutNow ? 600 : 400],
+      [`cards evicted: ${fmt(evictedNow)}`, '--ink', 600],
+      [`Glaze’s connections open: ${G.poolKept}`, '--ink', 400],
+    ];
+  } else {
+    const shownR = arriving && f >= 0.15 ? curR : prevR;
+    rows = [
+      [`slow readers so far: ${seen}`, '--ink', 400],
+      [`their reply buffers: ${MiB(shownR[0]).toFixed(1)} MiB`, '--ink', 400],
+      [`cards saved: 0`, '--ink', 400],
+      [`cards evicted: ${fmt(evictedNow)}`, '--ink', 600],
+      [`cards held: ${fmt(run.full.cards - evictedNow)}`, '--ink', 400],
+    ];
+  }
   const tx = small ? X0 : X0 + gridW + 44, ty = small ? oy + 70 : Y0 + 8;
   rows.forEach(([s, c, w], i) => { labels += text(tx, ty + i * (small ? 28 : 34), s, { size: small ? 16 : 17, colour: c, weight: w, anchor: 'start' }); });
   // Key.
   const ky = small ? ty + rows.length * 28 + 22 : oy + cell + 40;
-  const ownLabel = roomy ? 'Redis’s own and 200 connections' : 'Redis’s own';
-  const keyAt = small ? (roomy ? [[0, 0], [0, 30], [140, 30]] : [[0, 0], [140, 0], [0, 30]]) : (roomy ? [[0, 0], [290, 0], [400, 0]] : [[0, 0], [150, 0], [260, 0]]);
-  [['--muted', ownLabel], ['--c1', 'cards'], ['--c2', 'reply buffers (counted)']].forEach(([colour, label], i) => {
+  const keyItems = glaze
+    ? [['--muted', 'Redis’s own'], ['--c1', 'cards'], ['--c3', 'Glaze’s 200 connections'], ['--c2', 'reply buffers'], ['--miss', 'client cap, 16 MiB', 'line']]
+    : [['--muted', 'Redis’s own'], ['--c1', 'cards'], ['--c2', 'reply buffers (counted)']];
+  const keyAt = glaze
+    ? (small ? [[0, 0], [150, 0], [0, 30], [230, 30], [0, 60]] : [[0, 0], [140, 0], [240, 0], [470, 0], [0, 30]])
+    : (small ? [[0, 0], [140, 0], [0, 30]] : [[0, 0], [150, 0], [260, 0]]);
+  keyItems.forEach(([colour, label, kind], i) => {
     const kx = X0 + keyAt[i][0], kyy = ky + keyAt[i][1];
-    marks += `<rect x="${kx}" y="${kyy - 13}" width="18" height="18" rx="3" fill="var(${colour})"/>`;
+    marks += kind === 'line' ? path(`M${kx} ${kyy - 4}h18`, { colour, width: 1.8, dash: '5 4' }) : `<rect x="${kx}" y="${kyy - 13}" width="18" height="18" rx="3" fill="var(${colour})"/>`;
     labels += text(kx + 28, kyy + 2, label, { size: 15, anchor: 'start', colour: '--muted' });
   });
-  const H = small ? ky + 100 : 470;
-  if (t >= 0.9) labels += outcomeLine(W, H, capped
-    ? [`${run.waiting.clientsEvicted} readers cut off, no cards evicted, all ${G.poolKept} connections kept`, `${run.waiting.clientsEvicted} cut off, no cards evicted`]
+  const H = small ? ky + (glaze ? 130 : 100) : (glaze ? 500 : 470);
+  if (t >= 0.9) labels += outcomeLine(W, H, glaze
+    ? [`${run.waiting.clientsEvicted} reader cut off, no cards evicted, all ${G.poolKept} connections kept`, `${run.waiting.clientsEvicted} reader cut off, no cards evicted`]
     : [`${fmt(run.waiting.evicted)} cards evicted, though nobody saved anything`, `${fmt(run.waiting.evicted)} evicted, nothing saved`], small);
   return svg(marks + labels, small, W, H);
 }
 const repliesAlts = {
   full: `A full cache under maxmemory 32 MiB holds ${fmt(R.full.cards)} cards. Eight slow readers arrive one at a time, each asking for ${fmt(R.perReply)} cards in one MGET and reading the reply slowly. Each reply waits in Redis’s output buffer, which counts against maxmemory, so each pushes the count past the limit, and before its next command Redis evicts cards to get back under it. Nobody saves anything, but when all eight are waiting their buffers hold ${MiB(R.waiting.buffers).toFixed(1)} MiB and Redis has evicted ${fmt(R.waiting.evicted)} cards, leaving ${fmt(R.waiting.held)}.`,
-  glaze: `Glaze’s own budget: maxmemory 32 MiB holding its ${fmt(G.full.cards)} cards, with its ${G.pool} pooled connections open, so about half the room is free, and maxmemory-clients set to ${G.cap}, 8 MiB for all client buffers. The same eight slow readers arrive. The first reader’s reply, ${MiB(G.readers[0][0]).toFixed(1)} MiB, waits in free memory. Each later reply takes client buffers over the cap, so Redis disconnects a reader: ${G.waiting.clientsEvicted} in all. No card is evicted, and all ${G.poolKept} of Glaze’s connections stay open.`,
+  glaze: `Glaze’s own budget: maxmemory 32 MiB holding its ${fmt(G.full.cards)} cards and its ${G.pool} pooled connections, which count ${MiB(G.full.clients).toFixed(1)} MiB of client memory once settled, with maxmemory-clients at ${G.cap}, 16 MiB for all clients together. The same slow readers arrive. Each reply, about ${MiB(G.replyBytes).toFixed(1)} MiB, counts in full while Redis builds it; most of it then goes to the network, and about ${MiB(G.readers[0][0]).toFixed(1)} MiB stays. Seven readers fit under the cap. The eighth reply would take client memory past 16 MiB, so Redis disconnects that reader. No card is evicted, and all ${G.poolKept} of Glaze’s connections stay open.`,
 };
 export const replies = makeScene({
   title: 'Large replies and client buffers',
   duration: 14000,
   defaultVariant: 'full',
-  actions: [{ value: 'full', label: 'A full cache' }, { value: 'glaze', label: 'Glaze’s budget, capped at 25%' }],
+  actions: [{ value: 'full', label: 'A full cache' }, { value: 'glaze', label: 'Glaze’s budget, capped at 50%' }],
   draw: drawReplies,
   alt: repliesAlts.full,
   altFor: v => repliesAlts[v] ?? repliesAlts.full,
-  textAlternative: `A full cache: ${repliesAlts.full} Glaze’s budget, capped at 25%: ${repliesAlts.glaze}`,
-  caption: 'Eight slow readers arrive at a test Redis 7.0.15 server, measured: first a full cache, then Glaze’s own budget with its connections open and client buffers capped. The dashed outline is maxmemory, and each square is a quarter of a MiB, so the counts are rounded.',
+  textAlternative: `A full cache: ${repliesAlts.full} Glaze’s budget, capped at 50%: ${repliesAlts.glaze}`,
+  caption: 'Eight slow readers arrive at a test Redis 7.0.15 server, measured: first a full cache, then Glaze’s own budget with its connections open and client memory capped. The dashed outline is maxmemory, and each square is a quarter of a MiB, so the counts are rounded.',
 });

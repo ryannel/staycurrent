@@ -29,7 +29,7 @@ export const curvePoints = points;
 
 // Observed on Redis 7.0.15 (jemalloc 5.3.0), 2 December 2026: evidence/lab-output.txt, except
 // `replies`, which is from the second run, evidence/lab-output-repair2.txt, and `replies.glaze`
-// and `clientCap`, from evidence/lab-clients-output.txt (11 December 2026).
+// and `clientCap`, from evidence/lab-clients-output.txt and lab-clients-output-2.txt (11 December 2026).
 export const measured = {
   keyBytes: 34,                  // card:v1:glaze:mug:en-GB:GBP:public
   cardBytes: 843,                // Deciding what and where to cache's card for the mug
@@ -59,22 +59,28 @@ export const measured = {
     readers: [[639672, 33552408, 642, 29629, 0], [1154040, 33533328, 1186, 29085, 0], [1606896, 33458400, 1682, 28589, 0], [1916224, 33570704, 1895, 28376, 0],
       [2348576, 33442480, 2423, 27848, 0], [2816792, 33468960, 2855, 27416, 0], [3392704, 33509000, 3399, 26872, 0], [3866064, 33457040, 3895, 26376, 0]],
     waiting: { buffers: 3804648, used: 33395624, evicted: 3895, held: 26376 },
-    // Glaze's own budget, from the third run (evidence/lab-clients-output.txt, 11 December
-    // 2026): 10,000 cards saved, Glaze's 200 pooled connections open, maxmemory-clients 25%.
-    // Buffers are mem_clients_normal less its value before the first reader (the pool and
-    // the test client), so they are the slow readers' own.
+    // Glaze's own budget, from evidence/lab-clients-output-2.txt (11 December 2026): 10,000
+    // cards saved, Glaze's 200 pooled connections open, maxmemory-clients 50% (16 MiB).
+    // Buffers are mem_clients_normal less its value before the first reader (the pool,
+    // 4,477,696 bytes once settled, and the test client), so they are the readers' own.
+    // replyBytes is the size of one 4,000-card MGET reply, computed (7 + 4,000 x 851): with
+    // the cap on, Redis counts the whole reply as soon as the command has run, before any of
+    // it is written to the network (networking.c, updateClientMemUsageAndBucket).
     glaze: {
-      run: 'lab-clients-output.txt', cap: '25%', pool: 200, poolKept: 200,
-      full: { cards: 10000, used: 16007912, clients: 4477696 },
-      readers: [[1411400, 17494392, 0, 10000, 0], [1411400, 17494392, 0, 10000, 1], [1411400, 17494392, 0, 10000, 2], [1411400, 17494392, 0, 10000, 3],
-        [1411400, 17494392, 0, 10000, 4], [1411400, 17494392, 0, 10000, 5], [1411400, 17494392, 0, 10000, 6], [1411400, 17494392, 0, 10000, 7]],
-      waiting: { buffers: 1390928, used: 17473920, evicted: 0, held: 10000, clientsEvicted: 7 },
+      run: 'lab-clients-output-2.txt', cap: '50%', capBytes: 16777216, pool: 200, poolKept: 200, replyBytes: 3404007,
+      full: { cards: 10000, used: 16005920, clients: 4477696 },
+      readers: [[1411400, 17492400, 0, 10000, 0], [2822800, 18904816, 0, 10000, 0], [4234200, 20317232, 0, 10000, 0], [5630240, 21714288, 0, 10000, 0],
+        [7026280, 23111344, 0, 10000, 0], [8422320, 24508400, 0, 10000, 0], [9818360, 25905456, 0, 10000, 0], [9803000, 25890096, 0, 10000, 1]],
+      waiting: { buffers: 9751808, used: 25838904, evicted: 0, held: 10000, clientsEvicted: 1 },
     },
   },
-  // The same run, other settings: 5% kept 43 of the 200 pooled connections; with no cap,
-  // 24 slow readers left 3,441 of the 10,000 cards (the first went at the 17th reader);
-  // at 25%, 24 slow readers: 22 disconnected, no card evicted, all 200 connections kept.
-  clientCap: { fivePercentPoolKept: 43, uncapped: { readers: 24, firstEvictionAt: 17, held: 3441 }, capped: { readers: 24, disconnected: 22, evicted: 0 } },
+  // Other runs of the same script (lab-clients-output.txt, then -2.txt). With the cap on,
+  // 200 connections count 7,549,696 bytes as they open (36 KiB each), falling to about
+  // 4.3 MiB once idle. 5%: 43 of 200 kept. 25%: 222 of 230 kept. 50%: 400 of 400 kept,
+  // 445 of 460. No cap: 24 slow readers left 3,441 of 10,000 cards (first at reader 17).
+  // 50% with 24 slow readers: 16 disconnected, no card evicted, all 200 connections kept.
+  clientCap: { poolOpening: 7549696, fivePercentPoolKept: 43, uncapped: { readers: 24, firstEvictionAt: 17, held: 3441 },
+    half: { readers: 24, disconnected: 16, evicted: 0, poolKept400: 400, poolKept460: 445 } },
   snapshotCow: 13492224, snapshotUsed: 33332624, // K
   churn: { full: { used: 102286688, rss: 110080000 }, half: { used: 52737088, rss: 110080000, frag: 1.94 }, refilled: { used: 68716576, rss: 121352192 }, purged: { rss: 121352192 } }, // L
 };

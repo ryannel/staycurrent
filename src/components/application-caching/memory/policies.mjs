@@ -139,7 +139,7 @@ function drawFeed(t, variant, small) {
   // It travels in below the grid, so it never sits on the squares.
   const from = [X0, Y0 + gridH + 30], to = [X0 + gridW, Y0 + gridH + 30];
   if (arrive > 0 && arrive < 1) labels += chip(from[0] + (to[0] - from[0]) * ease(arrive), from[1], 'price feed 1.6 MiB', '--c2', { size: 15, anchor: arrive < 0.5 ? 'start' : 'end' });
-  if (!keep && arrive >= 1) labels += chip(X0 + gridW, Y0 + gridH + 30, 'feed over 64 KB: sent, not kept', '--c2', { anchor: 'end', size: 15 });
+  if (!keep && arrive >= 1) labels += chip(X0 + gridW, Y0 + gridH + 30, 'feed over 64 KiB: sent, not kept', '--c2', { anchor: 'end', size: 15 });
   // The balance of work saved.
   const by = Y0 + gridH + (small ? 110 : 96), bx0 = small ? X0 : 290, bx1 = small ? 410 : 700;
   const sc = v => bx0 + (bx1 - bx0) * v / (PB.displaced.msPerSecond * 1.05);
@@ -166,11 +166,11 @@ export const feed = makeScene({
   title: 'A large value against many cards',
   duration: 11000,
   defaultVariant: 'keep',
-  actions: [{ value: 'keep', label: 'Keep the feed' }, { value: 'refuse', label: 'Refuse values over 64 KB' }],
+  actions: [{ value: 'keep', label: 'Keep the feed' }, { value: 'refuse', label: 'Refuse values over 64 KiB' }],
   draw: drawFeed,
   alt: `A full cache with room for 3,000 cards. Glaze’s price feed arrives and takes the room of ${fmt(PB.feed.cardsOfRoom)} cards. Kept for five minutes and asked for about once a minute, the feed saves ${fmt(PB.feed.msPerSecond)} ms of database work a second; the room it took would have saved about ${fmt(PB.displaced.msPerSecond)} ms a second as cards.`,
-  altFor: v => v === 'refuse' ? `With a 64 KB limit on what is kept, the feed is built and sent but not kept, and the ${fmt(PB.feed.cardsOfRoom)} cards stay, saving about ${fmt(PB.displaced.msPerSecond)} ms of database work a second against the feed’s ${fmt(PB.feed.msPerSecond)} ms.` : feed.alt,
-  textAlternative: `The feed costs ${MiB(measured.feedUsage).toFixed(1)} MiB in Redis, the room of ${fmt(PB.feed.cardsOfRoom)} cards. Built in 3 seconds and asked for about once a minute while each copy lasts five minutes, it saves about ${fmt(PB.feed.msPerSecond)} ms of database work a second. In a cache with room for 3,000 cards, giving the feed that room adds about ${fmt(PB.displaced.buildsPerSecond)} card builds a second, ${fmt(PB.displaced.msPerSecond)} ms of database work. Refusing to keep values over 64 KB keeps the cards.`,
+  altFor: v => v === 'refuse' ? `With a 64 KiB limit on what is kept, the feed is built and sent but not kept, and the ${fmt(PB.feed.cardsOfRoom)} cards stay, saving about ${fmt(PB.displaced.msPerSecond)} ms of database work a second against the feed’s ${fmt(PB.feed.msPerSecond)} ms.` : feed.alt,
+  textAlternative: `The feed costs ${MiB(measured.feedUsage).toFixed(1)} MiB in Redis, the room of ${fmt(PB.feed.cardsOfRoom)} cards. Built in 3 seconds and asked for about once a minute while each copy lasts five minutes, it saves about ${fmt(PB.feed.msPerSecond)} ms of database work a second. In a cache with room for 3,000 cards, giving the feed that room adds about ${fmt(PB.displaced.buildsPerSecond)} card builds a second, ${fmt(PB.displaced.msPerSecond)} ms of database work. Refusing to keep values over 64 KiB keeps the cards.`,
   caption: 'The price feed Glaze builds for price-comparison sites, against the cards it would displace when memory is short. Work saved is computed from the shop model.',
 });
 
