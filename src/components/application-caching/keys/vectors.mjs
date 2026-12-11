@@ -1,6 +1,6 @@
 // Figure 11: keys built by another program. The price updater commits the mug's new
 // price, £22, then deletes its cards. In the first variant it still builds the old key,
-// card:north:mug: Redis deletes 0 keys, the eight new cards stay, and the next
+// card:glaze:mug: Redis deletes 0 keys, the eight new cards stay, and the next
 // customer is shown £20. In the second, it builds every card key the servers use, from
 // the same key function and live formats (card_keys): 8 deleted, and the next read
 // refills at £22. The four roles sit at the corners of a square, so no paths cross, and
@@ -45,10 +45,10 @@ function draw(t, variant, small) {
   const gone = good && now >= deleteAt + 0.4;
   const refilled = good && now >= 8.0;
   s += cache(...C, { filled: !gone || refilled, label: '' }) + text(C[0], C[1] - 52, 'Cache', { size: small ? 17 : 19 });
-  // The cache's entries: the mug's eight cards, card:v1:north:mug:<locale>:<currency>:<audience>.
+  // The cache's entries: the mug's eight cards, card:v1:glaze:mug:<locale>:<currency>:<audience>.
   // Beside the ring on a wide screen; on a phone the list sits below, under its own heading.
   if (!small) s += curve([C[0] + 37, C[1]], [L.split - 70, L.rowY(0) - 20], -10);
-  s += text(...L.prefix, small ? 'In the cache: card:v1:north:mug: then' : 'card:v1:north:mug: then', { size: 15, colour: '--muted', anchor: small ? 'start' : 'end' });
+  s += text(...L.prefix, small ? 'In the cache: card:v1:glaze:mug: then' : 'card:v1:glaze:mug: then', { size: 15, colour: '--muted', anchor: small ? 'start' : 'end' });
   s += entryHead(L.split, L.headY, 16);
   if (gone && !refilled) s += text(L.split, L.rowY(1), 'no cards for the mug', { size: 16, colour: '--muted' });
   CARDS.forEach((k, i) => {
@@ -62,7 +62,7 @@ function draw(t, variant, small) {
   // The updater commits the price, then sends its delete.
   s += travel(now, 0.6, 1.6, U, DB, '£22', '--db', { size });
   s += pulse(now, 1.6, ...DB, '--db', 40);
-  const del = good ? 'DEL all 8 card keys' : 'DEL card:north:mug';
+  const del = good ? 'DEL all 8 card keys' : 'DEL card:glaze:mug';
   s += travel(now, 2.4, 3.6, U, C, del, '--c1', { size });
   if (now >= 2.4) s += chip(...L.sent, `sent: ${del}`, '--c1', { size, opacity: phase(now, 2.4, 2.8) });
   if (now >= deleteAt) {
@@ -97,7 +97,7 @@ function draw(t, variant, small) {
 }
 
 const alts = {
-  old: 'The price updater, a JavaScript program, commits the mug’s new price, £22, to the database, then sends DEL card:north:mug, the key it has always used. The cache holds eight cards for the mug, card:v1:north:mug followed by each combination of locale, currency and audience, all at £20. Redis replies that it deleted 0 keys. A customer’s read through the Python shop server hits card:v1:north:mug:en-GB:GBP:public and is shown £20.',
+  old: 'The price updater, a JavaScript program, commits the mug’s new price, £22, to the database, then sends DEL card:glaze:mug, the key it has always used. The cache holds eight cards for the mug, card:v1:glaze:mug followed by each combination of locale, currency and audience, all at £20. Redis replies that it deleted 0 keys. A customer’s read through the Python shop server hits card:v1:glaze:mug:en-GB:GBP:public and is shown £20.',
   shared: 'The same price change, with the updater deleting every card key the servers use: all eight, built from the same key function and the live format versions. Redis replies 8 deleted. The customer’s read misses, the shop server reads £22 from the database and saves a new card.',
 };
 

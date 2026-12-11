@@ -25,7 +25,7 @@ function drawKeys(t, variant, small) {
   // The outbox row, written in the same transaction as the price.
   const OX = small ? 24 : 40, OY = small ? 50 : 60;
   s += text(OX, OY, 'Outbox row, written with the price', { size: 17, colour: '--muted', anchor: 'start' });
-  const rowLabel = what ? 'north, mug' : 'card:v1:north:mug:… × 8';
+  const rowLabel = what ? 'Glaze, mug' : 'card:v1:glaze:mug:… × 8';
   if (committed) {
     s += chip(OX, OY + 36, rowLabel, ROW, { size: 17, anchor: 'start' });
     s += pulse(now, 1.2, OX + 40, OY + 36, ROW, 12);
@@ -35,9 +35,9 @@ function drawKeys(t, variant, small) {
   s += server(...R, 'Relay');
   const ruleX = small ? 140 : 40, ruleY = small ? 166 : 330;
   s += text(ruleX, ruleY, what ? 'works out the keys when it runs:' : 'deletes the keys it was given:', { size: 17, colour: '--muted', anchor: 'start' });
-  s += text(ruleX, ruleY + 25, what ? 'card_keys(north, mug)' : 'the 8 keys known at the commit,', { size: 17, anchor: 'start' });
+  s += text(ruleX, ruleY + 25, what ? 'card_keys(glaze, mug)' : 'the 8 keys known at the commit,', { size: 17, anchor: 'start' });
   s += text(ruleX, ruleY + 50, what ? 'for v1 and v2, read today' : 'all in format v1', { size: 17, colour: '--muted', anchor: 'start' });
-  s += travel(now, 3.2, 4.6, [OX + 60, OY + 36], [R[0], R[1] - 40], what ? 'north, mug' : '8 keys', ROW, { size: 17, bend: 20 });
+  s += travel(now, 3.2, 4.6, [OX + 60, OY + 36], [R[0], R[1] - 40], what ? 'Glaze, mug' : '8 keys', ROW, { size: 17, bend: 20 });
   // Redis, holding both formats while a deploy is half done.
   const GX = small ? 24 : 360, GY = small ? 300 : 60;
   s += text(GX, GY, 'Redis, halfway through a deploy:', { size: 17, colour: '--muted', anchor: 'start' });
@@ -70,7 +70,7 @@ function drawKeys(t, variant, small) {
   return svg(s + outcomeLine(now, 9.6, W, H, outcomes[variant] ?? outcomes.what, small), small, W, H);
 }
 const keyAlts = {
-  what: 'The mug’s price changes during a deploy, while Redis holds the mug’s cards in two formats: eight v1 cards and eight v2 cards, all at £20. The outbox row records only what changed, north’s mug. The relay works out the keys when it runs, using the versions being read today, v1 and v2, and deletes all sixteen.',
+  what: 'The mug’s price changes during a deploy, while Redis holds the mug’s cards in two formats: eight v1 cards and eight v2 cards, all at £20. The outbox row records only what changed, Glaze’s mug. The relay works out the keys when it runs, using the versions being read today, v1 and v2, and deletes all sixteen.',
   key: 'The same deploy, but the outbox row stored the keys the writing code knew at the commit: the eight v1 keys. The relay deletes those eight, and the eight v2 cards stay in Redis at £20 until they expire.',
 };
 export const keys = makeScene({

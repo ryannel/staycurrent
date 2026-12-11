@@ -253,5 +253,5 @@ export const batch = makeScene({
   alt: batchAlts.each,
   altFor: v => batchAlts[v] ?? batchAlts.each,
   textAlternative: `One card at a time: ${batchAlts.each} One MGET: ${batchAlts.mget}`,
-  caption: 'North’s home page lists 24 products under £21, and three of their cards are missing. The lookups and fills, drawn on one clock.',
+  caption: 'Glaze’s home page lists 24 products under £21, and three of their cards are missing. The lookups and fills, drawn on one clock.',
 });

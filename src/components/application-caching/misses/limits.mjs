@@ -184,7 +184,7 @@ export const restart = makeScene({
   alt: restartAlts.each,
   altFor: v => restartAlts[v] ?? restartAlts.each,
   textAlternative: `Every miss reads: ${restartAlts.each} One fill per key: ${restartAlts.lease} And a fill limit: ${restartAlts.limit}`,
-  caption: 'North’s cache restarts empty at time 0, in the shop model. The top line is card builds started; the bars show what each quarter second’s requests received. Computed, not measured.',
+  caption: 'Glaze’s cache restarts empty at time 0, in the shop model. The top line is card builds started; the bars show what each quarter second’s requests received. Computed, not measured.',
 });
 
 const outageLines = {
@@ -204,5 +204,5 @@ export const outage = makeScene({
   alt: outageAlts.down,
   altFor: v => outageAlts[v] ?? outageAlts.down,
   textAlternative: `No limit: ${outageAlts.down} Fill limit: ${outageAlts.downlimit}`,
-  caption: 'North’s cache becomes unreachable at time 0, in the shop model. The top line is card builds started; the bars show what each quarter second’s requests received. Computed, not measured.',
+  caption: 'Glaze’s cache becomes unreachable at time 0, in the shop model. The top line is card builds started; the bars show what each quarter second’s requests received. Computed, not measured.',
 });

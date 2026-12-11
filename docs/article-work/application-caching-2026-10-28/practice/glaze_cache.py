@@ -1,4 +1,4 @@
-"""North's product-card cache: the complete read path from "Caching with Redis".
+"""Glaze's product-card cache: the complete read path from "Caching with Redis".
 
 One module, shared by every request handler on a server. It reads cards through Redis,
 fills them from PostgreSQL, and keeps working when either is slow or gone. Everything
@@ -63,7 +63,7 @@ ALLOWED = {"locale": {"en-GB", "fr-FR"}, "currency": {"GBP", "EUR"},
 
 @dataclass(frozen=True)
 class CardContext:
-    shop: str          # from the address: "north"
+    shop: str          # from the address: "glaze"
     product: str       # from the path: "mug"
     locale: str        # resolved from Accept-Language: "en-GB" or "fr-FR"
     currency: str      # "GBP" or "EUR"

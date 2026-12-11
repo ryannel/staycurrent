@@ -1,4 +1,4 @@
-// Figure 6. North's three candidates, first ranked by hits a second, then by what their
+// Figure 6. Glaze's three candidates, first ranked by hits a second, then by what their
 // hits spare each service, in that service's own units. Waiting and work are kept apart:
 // a hit spares the customer the wait, and spares each service the part of the build it
 // does. Values from model.mjs and the trace.
@@ -125,7 +125,7 @@ export const work = makeScene({
   defaultVariant: 'hits',
   actions: [{ value: 'hits', label: 'Hits a second' }, { value: 'spared', label: 'What the hits spare' }],
   draw,
-  alt: 'North’s three candidates, counted by hits and by what their hits spare.',
+  alt: 'Glaze’s three candidates, counted by hits and by what their hits spare.',
   altFor: v => alts[v] ?? alts.hits,
   textAlternative: `${alts.hits} ${alts.spared}`,
   caption: `The same three candidates, counted two ways. By hits, the menu leads. By what the hits spare, and where, only the cards relieve the database of load it could not carry: about ${n(card.hits)} card builds a second, against the ${DB_CAPACITY.toLocaleString('en-GB')} it can run.`,

@@ -1,5 +1,5 @@
 // Figure 8: caching absence. Five requests in turn. Without cached absence, every
-// request for the teapot north no longer sells reaches the database. With it, the
+// request for the teapot Glaze no longer sells reaches the database. With it, the
 // first saves "not found" and the rest hit it. The third variant is the mistake: the
 // database times out on a fill for the mug, the code saves the timeout as "not found",
 // and the next customers are told the mug does not exist.
@@ -77,7 +77,7 @@ function draw(t, variant, small) {
 }
 
 const alts = {
-  none: 'Five requests, one after another, for a teapot north no longer sells. Each misses the cache, the database finds no rows, and the customer is told not found. Five requests, five database reads.',
+  none: 'Five requests, one after another, for a teapot Glaze no longer sells. Each misses the cache, the database finds no rows, and the customer is told not found. Five requests, five database reads.',
   cached: 'The same five requests, with absence cached. The first misses, the database finds no rows, and the server saves “teapot: not found” in the cache. The next four hit that entry and are told not found without reaching the database. One database read.',
   timeout: 'Five requests for the mug. The first misses and asks the database, which is overloaded; the read waits and times out after half a second. The code treats the timeout as no rows and saves “mug: not found”. The next four customers hit that entry and are told the mug does not exist, although it does.',
 };

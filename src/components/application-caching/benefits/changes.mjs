@@ -1,7 +1,7 @@
 // Figure: a copy lives until it expires or until something on the card changes, whichever
-// comes first. Three stretches of north's traffic: the mug for four seconds at peak on a
-// card that shows the stock level (the design north rejects), the same four seconds on
-// north's card, which shows only whether the mug is in stock, and the bowl for a minute and
+// comes first. Three stretches of Glaze's traffic: the mug for four seconds at peak on a
+// card that shows the stock level (the design Glaze rejects), the same four seconds on
+// Glaze's card, which shows only whether the mug is in stock, and the bowl for a minute and
 // a half. Rates and per-minute counts come from model.mjs; the event times
 // are one illustrative draw at those rates.
 import { bar, disc, ease, makeScene, path, phase, pulse, svg, text } from '../bounce/ink.mjs';
@@ -120,7 +120,7 @@ function draw(t, variant, small) {
 const mugMisses = fmt(perMinute(1, LEVEL)), flagMisses = fmt(perMinute(1, CHANGES)), bowlMisses = fmt(perMinute(2500, CHANGES));
 const alts = {
   level: `Four seconds of the mug at peak, on a card that shows the stock level. Its 250 requests a second find a copy almost every time, but ten sales in those four seconds each delete the copy, and the request after each sale misses and builds the card again. Over a minute that is about ${mugMisses} misses, nearly all of them after sales; expiry alone would cause 2.`,
-  flag: `The same four seconds on north’s card, which shows only whether the mug is in stock. The sales still happen, but they do not change “in stock”, so one copy serves every request. Over a minute the mug has about ${flagMisses} misses, nearly all when a copy expires; a review ends about one copy in seven early.`,
+  flag: `The same four seconds on Glaze’s card, which shows only whether the mug is in stock. The sales still happen, but they do not change “in stock”, so one copy serves every request. Over a minute the mug has about ${flagMisses} misses, nearly all when a copy expires; a review ends about one copy in seven early.`,
   bowl: `A minute and a half of the bowl, asked for about every ten seconds. Nine requests: a miss at 3 seconds, hits until the copy expires at 33, a miss at 44, hits until 74, and a miss at 83. Nothing changes the bowl in that time; it changes about once every ${bowlChangeMinutes} minutes. Its misses come from expiry, about ${bowlMisses} a minute.`,
 };
 

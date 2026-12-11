@@ -18,9 +18,9 @@ const flight = (t,a,b,x1,y1,x2,y2,isCard=false,price='20',arc=0) => {
 };
 
 export const stories = {
- read:{title:'The second request takes the short route',duration:13500,caption:'First request: one source read. Next request: reuse the saved card. P7 is north’s English product card in GBP; the animation’s timing is illustrative.',alt:'Two request paths. The first misses the empty cache, reads the source through App A and saves a £20 card. The next reuses that card without another source read.'},
+ read:{title:'The second request takes the short route',duration:13500,caption:'First request: one source read. Next request: reuse the saved card. P7 is Glaze’s English product card in GBP; the animation’s timing is illustrative.',alt:'Two request paths. The first misses the empty cache, reads the source through App A and saves a £20 card. The next reuses that card without another source read.'},
  placement:{title:'Inside each app, or shared between them',duration:0,caption:'A local copy belongs to one process. A shared copy is reachable by both apps, across the network.',alt:'Local placement: App A holds a saved product card inside its own memory; App B’s memory is empty. Shared placement: the card sits outside both apps and both can reach it.'},
- identity:{title:'Same product ID. Different shops.',duration:0,caption:'South’s P7 costs £18. Reusing north’s £20 card is a wrong answer, even though the cache lookup succeeds. Include the shop in the key.',alt:'Two comparisons. A key of P7 merges north and south into one cached £20 answer. Separate north:P7 and south:P7 keys keep their £20 and £18 cards apart. Language, currency and format are omitted from these short labels.'},
+ identity:{title:'Same product ID. Different shops.',duration:0,caption:'Trove’s P7 costs £18. Reusing Glaze’s £20 card is a wrong answer, even though the cache lookup succeeds. Include the shop in the key.',alt:'Two comparisons. A key of P7 merges Glaze and Trove into one cached £20 answer. Separate glaze:P7 and trove:P7 keys keep their £20 and £18 cards apart. Language, currency and format are omitted from these short labels.'},
  change:{title:'Changing the source leaves a copy behind',duration:12000,caption:'Commit £22 at the source, then delete the old £20 copy. The next request must fetch a replacement. This sequence has no overlapping read.',alt:'The source changes from £20 to £22 while the cached card still says £20. App A then invalidates the old card, leaving an empty cache and a £22 source.'},
  burst:{title:'Four requests. One piece of work.',duration:10500,caption:'The same four overlapping requests inside App A. Sharing the fill saves three source reads; all four callers still wait for their answers.',alt:'Two simultaneous comparisons: four callers independently create four source reads, or gather behind one shared source read. Both return four £20 cards.'},
  memory:{title:'A big answer can push useful little ones out',duration:11000,caption:'Both rows have a 4 KiB budget. The 3 KiB answer is returned to its caller in both cases. Keeping it displaces three 1 KiB cards that the next requests need. Invented sizes and eviction order.',alt:'Store the large result: P7 remains, P3, P9 and P40 are evicted, and the next three requests miss. Skip storing it: all four cards remain and the next three requests hit.'}
@@ -65,13 +65,13 @@ function placement() {
 
 function identity() {
  let s=text(25,34,'One key merges two questions','serif','start');
- s+=text(95,91,'north','small')+text(95,155,'south','small');
+ s+=text(95,91,'Glaze','small')+text(95,155,'Trove','small');
  s+=path('M155 85 Q210 85 250 117 M155 150 Q210 150 250 117','route');
  s+=`<rect x="245" y="91" width="85" height="52" rx="25" class="paper"/>`+text(287,125,'P7');
  s+=path('M330 117H400','route')+card(453,112,'20',.9);
- s+=text(282,204,'South gets north’s £20 card','small coral');
+ s+=text(282,204,'Trove gets Glaze’s £20 card','small coral');
  s+=path('M22 232H538','rule')+text(25,274,'Separate keys keep answers apart','serif','start');
- for(const [y,key,price] of [[340,'north:P7','20'],[463,'south:P7','18']]){
+ for(const [y,key,price] of [[340,'glaze:P7','20'],[463,'trove:P7','18']]){
   s+=`<rect x="55" y="${y-26}" width="190" height="52" rx="25" class="paper"/>`+text(150,y+8,key);
   s+=path(`M245 ${y}H405`,'route active')+card(453,y,price,.9);
  }

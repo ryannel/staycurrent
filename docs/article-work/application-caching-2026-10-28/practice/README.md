@@ -1,10 +1,10 @@
-# North's card cache: the read path from "Caching with Redis"
+# Glaze's card cache: the read path from "Caching with Redis"
 
 Two files go with the article *Caching with Redis*:
 
-- `north_cache.py` is the complete read path the article builds, in one module. Every
+- `glaze_cache.py` is the complete read path the article builds, in one module. Every
   piece of code the article shows is cut from this file.
-- `north_lab.py` runs every branch of it against a real Redis and a real PostgreSQL that
+- `glaze_lab.py` runs every branch of it against a real Redis and a real PostgreSQL that
   it starts for the purpose, and checks what each request got, what the cache kept and
   what was counted.
 
@@ -31,15 +31,15 @@ You need:
 ```sh
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/python north_lab.py
+.venv/bin/python glaze_lab.py
 ```
 
 Run it without Python's `-O` option, so the assertions stay active. Useful options:
 
 ```sh
-.venv/bin/python north_lab.py --library-defaults        # also time a default client (about a minute more)
-.venv/bin/python north_lab.py --json results.json       # save results and the Redis command trace
-.venv/bin/python north_lab.py --redis-port 56421 --pg-port 55421   # fixed ports instead of free ones
+.venv/bin/python glaze_lab.py --library-defaults        # also time a default client (about a minute more)
+.venv/bin/python glaze_lab.py --json results.json       # save results and the Redis command trace
+.venv/bin/python glaze_lab.py --redis-port 56421 --pg-port 55421   # fixed ports instead of free ones
 ```
 
 ## What it does to your machine
@@ -64,17 +64,17 @@ Each line of output is one case, and its assertions describe the result it must 
    script goes as one `EVAL`. Redis's own command and error counts check that nothing
    is sent on connect: no `HELLO` and no `CLIENT SETINFO`, which `MONITOR` does not show.
 2. **One client.** Fifty requests share one pooled connection.
-3. **Keys.** South's mug, the trade card and the French card each come from their own key.
+3. **Keys.** Trove's mug, the trade card and the French card each come from their own key.
 4. **Cached absence.** The teapot is not found; the absence is kept for 10 seconds and
    the second request does not reach the database.
 5. **Unusable entry.** A format 2 value under the `v1` key (a format changed without
    changing the key) is refused, the card is built from the database, and the entry is
    left in place.
-6. **Context check.** An entry naming south's context under north's key is refused.
+6. **Context check.** An entry naming Trove's context under Glaze's key is refused.
 7. **Age check.** An entry whose card was read from the database 31 seconds ago is
    refused, whatever its TTL, and the card is built from the database.
 8. **Late save.** The overview's unguarded sketch, with the price change run inside the
-   fill, caches the late £20 for 30 seconds. Through `north_cache.py`, the save is
+   fill, caches the late £20 for 30 seconds. Through `glaze_cache.py`, the save is
    refused and the next request fills £22.
 9. **Waiting for a fill.** A second request finds the first request's token, waits, and
    returns its card; the database is read once.
@@ -121,10 +121,10 @@ Timings vary from run to run and machine to machine; the outcomes do not.
 Redis 7.0.15 on 127.0.0.1:56456, PostgreSQL 16.15 (…), redis-py 8.2.0, psycopg 3.3.9, Python 3.13.18
 PASS miss, fill and hit: miss filled £20.00 in 5.9 ms, then a hit in 0.34 ms; saved for 28.8 s
 PASS one client: 50 requests shared 1 connection from the pool
-PASS keys: south £18.00, trade £16.00, French €23.00, each under its own key
+PASS keys: Trove £18.00, trade £16.00, French €23.00, each under its own key
 PASS cached absence: teapot not found, kept 10.0 s; the second request did not reach the database
 PASS unusable entry: a format 2 value under the v1 key was refused, the card built from the database, and the entry left in place
-PASS context check: an entry naming south's context under north's key was refused
+PASS context check: an entry naming Trove's context under Glaze's key was refused
 PASS age check: an entry read from the database 31 s ago was refused, and the card built from the database
 PASS late save: the unguarded sketch cached the late £20.00 for 30 s; the guarded read path's save was refused and the next request filled £22.00
 PASS waiting for a fill: the second request found the token, waited 32 ms and got the first request's card; 1 database fill
@@ -155,7 +155,7 @@ in a server, make one `CardCache` per process and leave it alone.
 
 ## Using the code
 
-`north_cache.py` is a worked example, not a library. To adapt it, replace the schema
+`glaze_cache.py` is a worked example, not a library. To adapt it, replace the schema
 and query with your own, choose the limits from your own deadline and measurements,
 and take the number of fill slots from what your database can carry. Connections to a
 real Redis need authentication and usually TLS, which the article leaves to

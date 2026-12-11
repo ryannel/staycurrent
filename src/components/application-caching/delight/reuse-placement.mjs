@@ -118,7 +118,7 @@ function placement(t,variant='story') {
 export const scenes = {
  read: {
   title:'A little work, saved for later',
-  caption:'App A reads the source and builds north’s English P7 card in GBP. Saving a copy lets the next reader skip that work. The motion is illustrative, not measured time.',
+  caption:'App A reads the source and builds Glaze’s English P7 card in GBP. Saving a copy lets the next reader skip that work. The motion is illustrative, not measured time.',
   alt:'App A reads the original £20 facts, builds a blue-mug card and saves a copy. The next reader takes the short route to that saved card. Two answers need only one source read.',
   altFor: variant => variant==='hit'?'Another reader receives the saved £20 card. The source-read count remains one.':'App A reads the original £20 facts, builds a blue-mug card and saves a copy. The next reader takes the short route to that saved card. Two answers need only one source read.',
   duration:14000,durationFor:variant=>variant==='hit'?3500:14000,render:read,actions:[{value:'hit',label:'Another reader'}]

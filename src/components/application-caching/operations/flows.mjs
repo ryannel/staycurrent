@@ -83,11 +83,11 @@ function drawOutcomes(t, _v, small) {
   s += outcomeLine(now, done, W, H, [`Redis: ${ratio}% hits. The application: ${usable}% usable.`, `Redis ${ratio}% hits; ${usable}% usable`], small);
   return svg(s, small, W, H);
 }
-const outcomesText = 'One of north’s servers sends twenty lookups to Redis during a faulty release. Redis counts 17 hits and 2 misses, a hit ratio of 89%. The application sorts the same lookups into 7 usable hits, 1 cached absence, 8 unusable entries in a format it cannot read, 2 misses, 1 fill token showing that another request is already filling the card, which Redis counted as a hit, and 1 timeout, which never reached Redis’s counters at all. Only 8 of the 20, 40%, gave the application an answer it could use.';
+const outcomesText = 'One of Glaze’s servers sends twenty lookups to Redis during a faulty release. Redis counts 17 hits and 2 misses, a hit ratio of 89%. The application sorts the same lookups into 7 usable hits, 1 cached absence, 8 unusable entries in a format it cannot read, 2 misses, 1 fill token showing that another request is already filling the card, which Redis counted as a hit, and 1 timeout, which never reached Redis’s counters at all. Only 8 of the 20, 40%, gave the application an answer it could use.';
 export const outcomes = makeScene({
   title: 'Two counts of the same lookups', duration: OD * 1000, defaultVariant: 'story', draw: drawOutcomes,
   alt: outcomesText, textAlternative: outcomesText,
-  caption: 'Twenty card lookups from one of north’s servers during a release that changed the card’s format but not its key, counted by Redis and by the application.',
+  caption: 'Twenty card lookups from one of Glaze’s servers during a release that changed the card’s format but not its key, counted by Redis and by the application.',
 });
 
 // ---- One slow command on Redis's single thread --------------------------------------
@@ -125,7 +125,7 @@ function drawQueue(t, variant, small) {
   else marks += text(X0 - 20, threadY + 6, 'Redis’s thread', { size: 18, colour: '--muted', anchor: 'end' });
   lines += path(`M${X0} ${threadY}H${X1}`, { colour: '--line', width: 1, opacity: 0.5 });
   for (const e of exec) if (tau > e.from) lines += bar(x(e.from), x(Math.min(e.to, tau)), threadY, CMD, 16);
-  if (tau > exec[0].from) marks += chip(x(exec[0].from), threadY - (small ? 30 : 34), v === 'scan' ? 'SCAN, a thousand keys a step' : 'KEYS card:*:north:mug*', CMD, { size: 15, anchor: 'start' });
+  if (tau > exec[0].from) marks += chip(x(exec[0].from), threadY - (small ? 30 : 34), v === 'scan' ? 'SCAN, a thousand keys a step' : 'KEYS card:*:glaze:mug*', CMD, { size: 15, anchor: 'start' });
   for (const g of gets) if (tau > g.start) lines += bar(x(g.start), x(Math.min(g.end, tau)) + 3, threadY, REQ, 16);
   // Each lookup's own row.
   gets.forEach((g, i) => {
@@ -151,7 +151,7 @@ function drawQueue(t, variant, small) {
   const logY = axisY + (small ? 80 : 64);
   marks += text(small ? X0 : 40, logY + 6, 'Slow log, over 10 ms:', { size: 17, weight: 600, anchor: 'start' });
   const logX = small ? X0 : 250, logY2 = small ? logY + 42 : logY;
-  if (v === 'keys' && tau >= KEYS_TO) marks += chip(logX, logY2, 'KEYS card:*:north:mug*   21,172 µs', CMD, { size: 15, anchor: 'start' }) + pulse(now, 0.6 + 8 * KEYS_TO / SPAN_MS, logX + 20, logY2, CMD, 10);
+  if (v === 'keys' && tau >= KEYS_TO) marks += chip(logX, logY2, 'KEYS card:*:glaze:mug*   21,172 µs', CMD, { size: 15, anchor: 'start' }) + pulse(now, 0.6 + 8 * KEYS_TO / SPAN_MS, logX + 20, logY2, CMD, 10);
   else if (v === 'scan' && tau >= SCAN_END) marks += text(logX, logY2 + 6, 'nothing', { size: 16, colour: '--muted', anchor: 'start' });
   const H = logY2 + (small ? 100 : 76);
   const outcomes = {
@@ -235,7 +235,7 @@ export const sampler = makeScene({
 // ---- Access rules -------------------------------------------------------------------
 // Each row: [depth, command, Redis's answer, colour]. Depth 1 is a command a script runs,
 // which Redis checks against the same user. Rows are what the test machine showed. Teal is
-// the outcome north wants, including a refusal it wants; the miss colour is a miss or an
+// the outcome Glaze wants, including a refusal it wants; the miss colour is a miss or an
 // outcome that hurts.
 const AD = 12;
 const accessRuns = {
@@ -251,7 +251,7 @@ const accessRuns = {
     ],
     outcome: ['Every request builds; the cache never fills', 'The cache never fills'],
   },
-  north: {
+  glaze: {
     user: 'card-server: +get +mget +eval +set +del +info',
     rows: [
       [0, 'GET card:…:mug', 'nil: a miss', BAD],
@@ -291,12 +291,12 @@ function drawAccess(t, variant, small) {
 }
 const accessAlts = {
   obvious: 'The card servers’ user with the obvious rules, GET, MGET, SET and DEL. A request for the mug misses, then its reservation, an EVAL script, is refused with a permission error, so the card is built from the database and not saved. The next request misses again and the same happens. Every request builds, and the cache never fills.',
-  north: 'The card servers’ user with north’s rules, which add EVAL and INFO. A request misses; the reservation script runs, and inside it INFO server and SET with NX are allowed; the publish script runs INFO, GET and SET, also allowed; the next request’s GET finds the card.',
+  glaze: 'The card servers’ user with Glaze’s rules, which add EVAL and INFO. A request misses; the reservation script runs, and inside it INFO server and SET with NX are allowed; the publish script runs INFO, GET and SET, also allowed; the next request’s GET finds the card.',
 };
 export const access = makeScene({
   title: 'Who may run what', duration: AD * 1000, defaultVariant: 'obvious', draw: drawAccess,
-  actions: [{ value: 'obvious', label: 'The obvious rules' }, { value: 'north', label: 'North’s rules' }],
+  actions: [{ value: 'obvious', label: 'The obvious rules' }, { value: 'glaze', label: 'Glaze’s rules' }],
   alt: accessAlts.obvious, altFor: v => accessAlts[v] ?? accessAlts.obvious,
-  textAlternative: `The obvious rules: ${accessAlts.obvious} North’s rules: ${accessAlts.north}`,
-  caption: 'The commands Redis checks for two requests for the mug’s card, under the obvious access rules and under north’s.',
+  textAlternative: `The obvious rules: ${accessAlts.obvious} Glaze’s rules: ${accessAlts.Glaze}`,
+  caption: 'The commands Redis checks for two requests for the mug’s card, under the obvious access rules and under Glaze’s.',
 });

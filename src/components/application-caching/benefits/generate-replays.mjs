@@ -1,4 +1,4 @@
-// Writes replays.mjs: database builds a second, from a seeded simulated log with north's
+// Writes replays.mjs: database builds a second, from a seeded simulated log with Glaze's
 // changes in it, before and after a cold start in each placement. Run with node when model.mjs changes:
 //   node src/components/application-caching/benefits/generate-replays.mjs
 import { writeFileSync } from 'node:fs';

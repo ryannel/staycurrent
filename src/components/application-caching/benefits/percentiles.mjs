@@ -1,4 +1,4 @@
-// Figure 6. A hundred card requests, drawn at evenly spaced points of north's
+// Figure 6. A hundred card requests, drawn at evenly spaced points of Glaze's
 // illustrative time distributions, stacked into a dot plot on a logarithmic time axis.
 import { disc, ease, makeScene, path, phase, svg, text } from '../bounce/ink.mjs';
 import { hundred, percentile, CARD_HIT, LOOKUP, BUILD } from './model.mjs';

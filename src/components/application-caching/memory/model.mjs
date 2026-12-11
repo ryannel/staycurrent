@@ -30,7 +30,7 @@ export const curvePoints = points;
 // Observed on Redis 7.0.15 (jemalloc 5.3.0), 2 December 2026: evidence/lab-output.txt, except
 // `replies`, which is from the second run, evidence/lab-output-repair2.txt.
 export const measured = {
-  keyBytes: 34,                  // card:v1:north:mug:en-GB:GBP:public
+  keyBytes: 34,                  // card:v1:glaze:mug:en-GB:GBP:public
   cardBytes: 843,                // Deciding what and where to cache's card for the mug
   mugUsage: 984,                 // MEMORY USAGE (section B), also for an 890-byte value
   overBoundaryUsage: 1112,       // MEMORY USAGE, 891-byte value

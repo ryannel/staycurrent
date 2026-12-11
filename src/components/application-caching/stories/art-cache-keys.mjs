@@ -72,44 +72,44 @@ function entryList(L, items, small) {
 }
 const notes = (L, lines, small) => lines.map((line, i) => text(L.notes[0], L.notes[1] + i * 26, line, { size: small ? 16 : 17, colour: '--muted', anchor: small ? 'end' : 'middle' })).join('');
 
-// Figure 1. A product ID alone lets south's request find north's card.
+// Figure 1. A product ID alone lets Trove's request find Glaze's card.
 function collision(t, variant, small) {
   const L = flowLayout(small), shop = variant === 'shop';
-  const northKey = shop ? 'card:north:P7:en-GB:GBP' : 'card:P7:en-GB:GBP';
-  const southKey = shop ? 'card:south:P7:en-GB:GBP' : 'card:P7:en-GB:GBP';
-  let s = flowGround(L, { a1: 'north reader', a2: 'south reader' });
-  s += notes(L, ['Source: north P7 £20.00', 'Source: south P7 £18.00'], small);
+  const glazeKey = shop ? 'card:glaze:P7:en-GB:GBP' : 'card:P7:en-GB:GBP';
+  const troveKey = shop ? 'card:trove:P7:en-GB:GBP' : 'card:P7:en-GB:GBP';
+  let s = flowGround(L, { a1: 'Glaze reader', a2: 'Trove reader' });
+  s += notes(L, ['Source: Glaze P7 £20.00', 'Source: Trove P7 £18.00'], small);
   const N = '--c1', So = '--c3';
-  // North: miss, read, fill, reply.
+  // Glaze: miss, read, fill, reply.
   s += along(t, .02, .11, [L.A1, L.S, L.C], N) + pulse(t, .11, ...L.C, '--miss');
   s += along(t, .12, .21, [L.C, L.S, L.D], N) + along(t, .21, .27, [L.D, L.S], N, '£20') + along(t, .27, .31, [L.S, L.C], N, '£20');
   s += along(t, .31, .38, [L.C, L.S, L.A1], N, '£20');
   const entries = [];
-  if (t >= .31) entries.push({ label: shop ? 'north:P7 → £20' : 'P7 → £20', colour: N });
-  // South: the same key hits; with the shop in the key it misses and reads its own product.
+  if (t >= .31) entries.push({ label: shop ? 'glaze:P7 → £20' : 'P7 → £20', colour: N });
+  // Trove: the same key hits; with the shop in the key it misses and reads its own product.
   s += along(t, .46, .56, [L.A2, L.S, L.C], So) + pulse(t, .56, ...L.C, shop ? '--miss' : '--cache');
   if (shop) {
     s += along(t, .57, .66, [L.C, L.S, L.D], So) + along(t, .66, .72, [L.D, L.S], So, '£18') + along(t, .72, .76, [L.S, L.C], So, '£18');
     s += along(t, .76, .84, [L.C, L.S, L.A2], So, '£18');
-    if (t >= .76) entries.push({ label: 'south:P7 → £18', colour: So });
+    if (t >= .76) entries.push({ label: 'trove:P7 → £18', colour: So });
   } else {
     s += along(t, .57, .67, [L.C, L.S, L.A2], So, '£20');
   }
   s += entryList(L, entries, small);
-  const southDone = shop ? t >= .84 : t >= .67;
-  const key = t < .44 ? northKey : southKey;
+  const troveDone = shop ? t >= .84 : t >= .67;
+  const key = t < .44 ? glazeKey : troveKey;
   s += text(...L.key, `Lookup key: ${key}`, { size: small ? 16 : 19, mono: true, colour: '--ink' });
   if (t >= .38) s += outcome(L, L.A1, '£20 · correct', '--cache', small);
-  if (southDone) s += shop ? outcome(L, L.A2, '£18 · correct', '--cache', small) : outcome(L, L.A2, '£20 · north’s card', '--miss', small);
+  if (troveDone) s += shop ? outcome(L, L.A2, '£18 · correct', '--cache', small) : outcome(L, L.A2, '£20 · Glaze’s card', '--miss', small);
   const misses = (t >= .11 ? 1 : 0) + (shop && t >= .56 ? 1 : 0), hits = !shop && t >= .56 ? 1 : 0;
   s += text(...L.counter, `${misses} ${misses === 1 ? 'miss' : 'misses'} · ${hits} ${hits === 1 ? 'hit' : 'hits'}`, { size: small ? 17 : 18, colour: '--muted' });
   return svg(s, small, L.W, L.H);
 }
 
 // Figure 2. Which changes give a different key.
-const keyFields = [['product', 'Operation'], ['v1', 'Format'], ['north', 'Shop'], ['P7', 'Product'], ['en-GB', 'Locale'], ['GBP', 'Currency']];
+const keyFields = [['product', 'Operation'], ['v1', 'Format'], ['glaze', 'Shop'], ['P7', 'Product'], ['en-GB', 'Locale'], ['GBP', 'Currency']];
 const keyRows = [
-  { label: 'South’s P7', change: [2, 'south'], verdict: 'new key' },
+  { label: 'Trove’s P7', change: [2, 'trove'], verdict: 'new key' },
   { label: 'Price in euros', change: [5, 'EUR'], verdict: 'new key' },
   { label: 'Another browser, new request ID', change: null, verdict: 'same key' },
   { label: 'Price rises to revision 2', change: null, verdict: 'same key · new value' },
@@ -122,7 +122,7 @@ function anatomy(t, small) {
   const size = small ? 14 : 17;
   const cell = (i, y, value, colour, strong) => `<rect x="${x0 + i * cw + 3}" y="${y - ch / 2}" width="${cw - 6}" height="${ch}" rx="6" fill="var(--color-surface)" stroke="var(${colour})" stroke-width="${strong ? 2.4 : 1.4}"/>` + text(x0 + i * cw + cw / 2, y + 6, value, { size, mono: true, weight: strong ? 700 : 400 });
   const label = (y, value, verdict, colour) => text(x0 + 3, y - 28, value, { size: small ? 16 : 18, anchor: 'start' }) + text(x1 - 3, y - 28, verdict, { size: small ? 16 : 18, weight: 600, anchor: 'end', colour });
-  let s = label(top, 'North reader', 'baseline', '--muted');
+  let s = label(top, 'Glaze reader', 'baseline', '--muted');
   keyFields.forEach(([v, name], i) => {
     s += cell(i, top, v, '--line', false);
     s += text(x0 + i * cw + cw / 2, top + ch / 2 + 20, name, { size: small ? 13 : 15, colour: '--muted' });
@@ -215,8 +215,8 @@ function designs(t, variant, small) {
 // Figure 4. A separator inside a field loses the boundary; a JSON array keeps it.
 function encoding(t, variant, small) {
   const W = small ? 440 : 760, json = variant === 'json', p = ease(phase(t, .25, .7));
-  const pairs = [['north:outlet', 'P7'], ['north', 'outlet:P7']];
-  const out = json ? ['product:v1:["north:outlet","P7",…]', 'product:v1:["north","outlet:P7",…]'] : ['product:v1:north:outlet:P7:en-GB:GBP', 'product:v1:north:outlet:P7:en-GB:GBP'];
+  const pairs = [['glaze:outlet', 'P7'], ['glaze', 'outlet:P7']];
+  const out = json ? ['product:v1:["glaze:outlet","P7",…]', 'product:v1:["glaze","outlet:P7",…]'] : ['product:v1:glaze:outlet:P7:en-GB:GBP', 'product:v1:glaze:outlet:P7:en-GB:GBP'];
   let s = '';
   pairs.forEach((pair, i) => {
     const y = 60 + i * (small ? 190 : 185), c = i ? '--c3' : '--c1', a = W * (small ? .3 : .34), b = W * (small ? .74 : .66);
@@ -283,9 +283,9 @@ function permission(t, variant, small) {
 
 // Figure 6. Two releases share one stored card during a rolling deploy.
 export function versionState(variant) {
-  if (variant === 'compatible') return { entries: [{ key: 'product:v1:north:P7:en-GB:GBP', value: 'price_pence 2200 · price_text "£22.00"', smallValue: 'price_pence + price_text', wide: true, by: 'new' }], oldReads: ['hit', 'hit', 'hit'], newFirst: 'hit' };
-  if (variant === 'namespace') return { entries: [{ key: 'product:v1:north:P7:en-GB:GBP', value: 'price_pence 2200', by: 'old' }, { key: 'product:v2:north:P7:en-GB:GBP', value: 'price "£22.00"', by: 'new' }], oldReads: ['hit', 'hit', 'hit'], newFirst: 'miss' };
-  return { entries: [{ key: 'product:v1:north:P7:en-GB:GBP', value: 'price "£22.00"  (no price_pence)', by: 'new' }], oldReads: ['unusable', 'unusable', 'unusable'], newFirst: 'hit' };
+  if (variant === 'compatible') return { entries: [{ key: 'product:v1:glaze:P7:en-GB:GBP', value: 'price_pence 2200 · price_text "£22.00"', smallValue: 'price_pence + price_text', wide: true, by: 'new' }], oldReads: ['hit', 'hit', 'hit'], newFirst: 'hit' };
+  if (variant === 'namespace') return { entries: [{ key: 'product:v1:glaze:P7:en-GB:GBP', value: 'price_pence 2200', by: 'old' }, { key: 'product:v2:glaze:P7:en-GB:GBP', value: 'price "£22.00"', by: 'new' }], oldReads: ['hit', 'hit', 'hit'], newFirst: 'miss' };
+  return { entries: [{ key: 'product:v1:glaze:P7:en-GB:GBP', value: 'price "£22.00"  (no price_pence)', by: 'new' }], oldReads: ['unusable', 'unusable', 'unusable'], newFirst: 'hit' };
 }
 function versions(t, variant, small) {
   const W = small ? 440 : 760, H = small ? 620 : 550;
@@ -355,7 +355,7 @@ function absence(t, variant, small) {
   const R1 = '--c1', R2 = '--c3';
   let s = flowGround(L, { a1: 'reader 1', a2: 'reader 2' });
   s += notes(L, [exists ? 'Source: P99 exists' : 'Source: no P99', exists ? 'Times out for reader 1' : ''].filter(Boolean), small);
-  s += text(...L.key, 'Lookup key: product:v1:north:P99:en-GB:GBP', { size: small ? 14 : 18, mono: true });
+  s += text(...L.key, 'Lookup key: product:v1:glaze:P99:en-GB:GBP', { size: small ? 14 : 18, mono: true });
   // Reader 1: miss, source read.
   s += along(t, .02, .1, [L.A1, L.S, L.C], R1) + pulse(t, .1, ...L.C, '--miss');
   s += along(t, .11, .2, [L.C, L.S, L.D], R1);
@@ -398,18 +398,18 @@ export const scenes = {
     defaultVariant: 'id',
     actions: [{ value: 'id', label: 'Product ID only' }, { value: 'shop', label: 'Add the shop' }],
     draw: collision,
-    alt: 'North and south each sell a product P7.',
+    alt: 'Glaze and Trove each sell a product P7.',
     altFor: v => v === 'shop'
-      ? 'With the shop in the key, a north reader misses on card:north:P7:en-GB:GBP and fills north’s £20 card. A south reader then misses on card:south:P7:en-GB:GBP, reads south’s P7 and fills an £18 card. Two entries, two correct answers.'
-      : 'Keyed card:P7:en-GB:GBP, a north reader misses and fills north’s £20 card. A south reader then looks up the same key, gets a hit and receives north’s £20 card, although south’s P7 costs £18. One miss, one hit, one wrong answer.',
-    caption: 'Two shops each sell a product called P7: north’s costs £20.00 and south’s £18.00. North’s reader asks first. The cache can only compare names, so what it returns depends on what the key includes.',
+      ? 'With the shop in the key, a Glaze reader misses on card:glaze:P7:en-GB:GBP and fills Glaze’s £20 card. A Trove reader then misses on card:trove:P7:en-GB:GBP, reads Trove’s P7 and fills an £18 card. Two entries, two correct answers.'
+      : 'Keyed card:P7:en-GB:GBP, a Glaze reader misses and fills Glaze’s £20 card. A Trove reader then looks up the same key, gets a hit and receives Glaze’s £20 card, although Trove’s P7 costs £18. One miss, one hit, one wrong answer.',
+    caption: 'Two shops each sell a product called P7: Glaze’s costs £20.00 and Trove’s £18.00. Glaze’s reader asks first. The cache can only compare names, so what it returns depends on what the key includes.',
   }),
   anatomy: makeScene({
     title: 'What changes the card key',
     duration: 9000,
     draw: (t, v, small) => anatomy(t, small),
-    alt: 'The key product:v1:north:P7:en-GB:GBP has six fields: operation, format, shop, product, locale and currency. South’s P7 changes the shop field and needs a new key. Pricing in euros changes the currency field: new key. Another browser with a new request ID: same key. A price rise to revision 2: same key, with a new value stored under it. Storing the price as display text changes the format to v2: new key.',
-    caption: 'North’s card key, field by field, and five changes to the request or the data. A change that alters the answer’s identity or its stored format changes the key; the rest share the card. A price rise keeps the key: the stored card under it is replaced when it expires or is deleted, which Freshness and invalidation covers.',
+    alt: 'The key product:v1:glaze:P7:en-GB:GBP has six fields: operation, format, shop, product, locale and currency. Trove’s P7 changes the shop field and needs a new key. Pricing in euros changes the currency field: new key. Another browser with a new request ID: same key. A price rise to revision 2: same key, with a new value stored under it. Storing the price as display text changes the format to v2: new key.',
+    caption: 'Glaze’s card key, field by field, and five changes to the request or the data. A change that alters the answer’s identity or its stored format changes the key; the rest share the card. A price rise keeps the key: the stored card under it is replaced when it expires or is deleted, which Freshness and invalidation covers.',
   }),
   designs: makeScene({
     title: 'Three ways to key the list',
@@ -417,7 +417,7 @@ export const scenes = {
     defaultVariant: 'list',
     actions: [{ value: 'list', label: 'Product list' }, { value: 'reader', label: 'Personalised card' }],
     draw: designs,
-    alt: 'Five requests for north’s list of products under £21.',
+    alt: 'Five requests for Glaze’s list of products under £21.',
     altFor: v => v === 'reader'
       ? 'Five readers request P7’s card; readers 1 and 3 have saved P7 as a favourite. Keyed per reader, with the heart built into each card, all five miss: five entries and five source fills. One shared card misses once and then hits four times: one entry, one fill. After each lookup the server adds a heart for readers 1 and 3 only, from each reader’s own favourites.'
       : 'Five list requests: page 1 ascending, page 1 ascending, page 2 ascending, page 1 descending, page 1 ascending, each with its own trace ID. A key of shop and price limit alone misses once, then returns page 1 ascending to every request: 1 entry, 1 computation, 2 wrong answers. A raw query-string key including the trace misses all five: 5 entries, 5 computations. A key of the contract fields misses three times and hits twice: 3 entries, 3 computations, no wrong answers.',
@@ -429,10 +429,10 @@ export const scenes = {
     defaultVariant: 'joined',
     actions: [{ value: 'joined', label: 'Join with colons' }, { value: 'json', label: 'JSON array' }],
     draw: encoding,
-    alt: 'Shop north:outlet with product P7, and shop north with product outlet:P7.',
+    alt: 'Shop glaze:outlet with product P7, and shop Glaze with product outlet:P7.',
     altFor: v => v === 'json'
-      ? 'Encoded as JSON arrays, the two requests give different keys: product:v1:["north:outlet","P7",…] and product:v1:["north","outlet:P7",…].'
-      : 'Joined with colons, shop north:outlet with product P7 and shop north with product outlet:P7 both give product:v1:north:outlet:P7:en-GB:GBP. Two products share one key.',
+      ? 'Encoded as JSON arrays, the two requests give different keys: product:v1:["glaze:outlet","P7",…] and product:v1:["glaze","outlet:P7",…].'
+      : 'Joined with colons, shop glaze:outlet with product P7 and shop Glaze with product outlet:P7 both give product:v1:glaze:outlet:P7:en-GB:GBP. Two products share one key.',
     caption: 'Two requests that differ only in where a colon falls. Locale and currency are the same in both.',
   }),
   permission: makeScene({

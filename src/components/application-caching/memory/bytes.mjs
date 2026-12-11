@@ -42,7 +42,7 @@ function drawEntry(t, variant, small) {
   const scale = (X1 - X0) / 1500; // bytes to pixels, the same in both variants
   const shown = v.parts.length * phase(t, 0.05, 0.75);
   let marks = '', labels = '';
-  labels += text(X0, BY - 34, small ? 'card:v1:north:mug:en-GB:GBP:public' : 'card:v1:north:mug:en-GB:GBP:public, as Redis 7.0 stores it', { size: small ? 15 : 16, anchor: 'start', colour: '--muted' });
+  labels += text(X0, BY - 34, small ? 'card:v1:glaze:mug:en-GB:GBP:public' : 'card:v1:glaze:mug:en-GB:GBP:public, as Redis 7.0 stores it', { size: small ? 15 : 16, anchor: 'start', colour: '--muted' });
   let x = X0, sum = 0;
   v.parts.forEach((p, i) => {
     const grow = Math.max(0, Math.min(1, shown - i));
@@ -192,7 +192,7 @@ function drawProcess(t, variant, small) {
   return svg(lines + marks + labels, small, W, H);
 }
 const processAlts = {
-  replica: `Redis with maxmemory 32 MiB holding north’s 10,000 cards, with a replica. While the replica keeps up, Redis counts ${Math.round(MiB(M.replica.before.used))} MiB and the system sees ${Math.round(MiB(M.replica.before.rss))} MiB. The replica stalls while 100,000 more cards are written: Redis keeps evicting, so its counted data stays at the limit, but ${Math.round(MiB(M.replica.stalled.notCounted))} MiB of writes wait for the replica outside the count, and the system sees ${Math.round(MiB(M.replica.stalled.rss))} MiB. When the replica catches up, the data is back at 32 MiB but the process still holds ${Math.round(MiB(M.replica.after.rss))} MiB.`,
+  replica: `Redis with maxmemory 32 MiB holding Glaze’s 10,000 cards, with a replica. While the replica keeps up, Redis counts ${Math.round(MiB(M.replica.before.used))} MiB and the system sees ${Math.round(MiB(M.replica.before.rss))} MiB. The replica stalls while 100,000 more cards are written: Redis keeps evicting, so its counted data stays at the limit, but ${Math.round(MiB(M.replica.stalled.notCounted))} MiB of writes wait for the replica outside the count, and the system sees ${Math.round(MiB(M.replica.stalled.rss))} MiB. When the replica catches up, the data is back at 32 MiB but the process still holds ${Math.round(MiB(M.replica.after.rss))} MiB.`,
   snapshot: `The same full server writes a snapshot while cards keep arriving. The snapshot runs in a forked copy of the process, and each page the server changes meanwhile is copied: ${MiB(M.snapshotCow).toFixed(1)} MiB here, none of it counted against maxmemory.`,
   churn: `A server with no memory limit holding 100,000 cards uses ${Math.round(MiB(M.churn.full.used))} MiB, and the system sees ${Math.round(MiB(M.churn.full.rss))} MiB. Deleting every other card halves the data to ${Math.round(MiB(M.churn.half.used))} MiB, but the process keeps all ${Math.round(MiB(M.churn.half.rss))} MiB. Adding 50,000 small values raises the data to ${Math.round(MiB(M.churn.refilled.used))} MiB and the process to ${Math.round(MiB(M.churn.refilled.rss))} MiB, because the freed blocks were the wrong size for them. MEMORY PURGE gave nothing back: the process still held ${Math.round(MiB(M.churn.purged.rss))} MiB.`,
 };

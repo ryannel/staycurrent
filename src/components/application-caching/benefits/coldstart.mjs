@@ -90,6 +90,6 @@ export const coldstart = makeScene({
   draw,
   alt: 'Database builds a second before and after a cold start, in three placements.',
   altFor: v => alts[v] ?? alts.shared,
-  textAlternative: `Each panel shows database builds a second from a replay of north’s peak traffic, with the event at the dashed line. ${alts.shared} ${alts.server} ${alts.deploy}`,
+  textAlternative: `Each panel shows database builds a second from a replay of Glaze’s peak traffic, with the event at the dashed line. ${alts.shared} ${alts.server} ${alts.deploy}`,
   caption: 'Database builds a second around three kinds of restart. Local caches empty often but a little at a time; a shared cache empties rarely, and then for everyone, with a burst that the one-second counts average down.',
 });

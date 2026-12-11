@@ -1,6 +1,6 @@
 // Figure 3: key on the value the build used. Six Accept-Language headers. Keyed on
 // the raw header they make six keys and six builds of what are only two cards;
-// resolved first to a locale north supports, they make two keys and two builds.
+// resolved first to a locale Glaze supports, they make two keys and two builds.
 // On a phone each header has two lines: the header, then the key part it makes and,
 // once resolved, how it matched.
 import { chip, chipWidth, curve, disc, makeScene, phase, pulse, svg, text } from '../bounce/ink.mjs';
@@ -73,8 +73,8 @@ function drawPhone(now, raw) {
 const draw = (t, variant, small) => (small ? drawPhone : drawWide)(t * D, variant === 'raw');
 
 const alts = {
-  raw: 'Six Accept-Language headers: en-GB,en;q=0.9; en-US,en;q=0.8; en; fr-FR,fr;q=0.9,en;q=0.8; fr-CA; and de-DE,fr;q=0.7. With the raw header in the key, each makes its own key, so the card is built six times, although north writes only two different cards.',
-  resolved: 'The same six headers, resolved first to a locale north supports. en-GB matches exactly; en-US and plain en match British English by language; fr-FR matches exactly; fr-CA matches French by language; the German reader’s first choice, de-DE, is not supported, so the second choice, fr, gives fr-FR. Only the two locales reach the key, so there are two keys and two builds.',
+  raw: 'Six Accept-Language headers: en-GB,en;q=0.9; en-US,en;q=0.8; en; fr-FR,fr;q=0.9,en;q=0.8; fr-CA; and de-DE,fr;q=0.7. With the raw header in the key, each makes its own key, so the card is built six times, although Glaze writes only two different cards.',
+  resolved: 'The same six headers, resolved first to a locale Glaze supports. en-GB matches exactly; en-US and plain en match British English by language; fr-FR matches exactly; fr-CA matches French by language; the German reader’s first choice, de-DE, is not supported, so the second choice, fr, gives fr-FR. Only the two locales reach the key, so there are two keys and two builds.',
 };
 
 export const locale = makeScene({

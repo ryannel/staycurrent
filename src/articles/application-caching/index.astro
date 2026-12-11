@@ -3,18 +3,18 @@ import { Code } from 'astro:components';
 import BounceFigure from '../../components/application-caching/bounce/BounceFigure.astro';
 const { hrefFor } = Astro.props;
 const cacheAside = `def mug_card():
-    key = "card:north:mug"
+    key = "card:glaze:mug"
     saved = cache.get(key)                  # look in the cache first
     if saved is not None:
         return saved                        # a hit: done
-    card = build_card(db.read_product("north", "mug"))   # a miss: ask the database
+    card = build_card(db.read_product("glaze", "mug"))   # a miss: ask the database
     cache.set(key, card, expire_seconds=30)  # keep a copy for 30 seconds
     return card`;
 const changePrice = `def change_price(shop, product, price):
     db.commit_price(shop, product, price)   # change the source first
     cache.delete(f"card:{shop}:{product}")  # then remove the old copy`;
 ---
-<p>North, an online shop, sells a blue mug for £20. The mug’s page shows a small product card with its name and price. To build the card, one of north’s servers asks the database about the mug, puts the answer together and sends it back. Say that takes 20 milliseconds.</p>
+<p>Glaze, an online shop, sells a blue mug for £20. The mug’s page shows a small product card with its name and price. To build the card, one of Glaze’s servers asks the database about the mug, puts the answer together and sends it back. Say that takes 20 milliseconds.</p>
 
 <p>At the busiest time of day about 250 people a second open the mug’s page, and every one of them gets exactly the same card. So 250 times a second a server asks the database the same question, gets the same answer and builds the same card.</p>
 
@@ -24,13 +24,13 @@ const changePrice = `def change_price(shop, product, price):
 
 <p>The cache is a bargain with two sides. Reading a copy is far cheaper than making the original, but it is only a copy: the database still owns the price, and the copy can fall behind it. And the copy has costs of its own, the memory it occupies and some extra work whenever it is missing.</p>
 
-<p>North’s cache is Redis, an in-memory store that all its servers reach over the network. Valkey, Memcached or a library that keeps the copy in the application’s own memory would do the same job.</p>
+<p>Glaze’s cache is Redis, an in-memory store that all its servers reach over the network. Valkey, Memcached or a library that keeps the copy in the application’s own memory would do the same job.</p>
 
 <h2 id="cache-aside">Cache-aside: reading through a copy</h2>
 
-<p>A cache stores values under names. The name is the <strong>key</strong> and the thing stored is the <strong>value</strong>, so north’s key for the mug’s card is <code>card:north:mug</code> and the value is the card itself.</p>
+<p>A cache stores values under names. The name is the <strong>key</strong> and the thing stored is the <strong>value</strong>, so Glaze’s key for the mug’s card is <code>card:glaze:mug</code> and the value is the card itself.</p>
 
-<p>Take the first request for the mug after the cache has started, while it is still empty. The server asks the cache for <code>card:north:mug</code> and gets nothing back. A lookup that finds nothing is a <strong>miss</strong>. So the server does what it would have done anyway: it reads the mug from the database and builds the card. Then it does one extra thing. It saves the card in the cache under that key, with an instruction to forget it after 30 seconds, and sends the card back.</p>
+<p>Take the first request for the mug after the cache has started, while it is still empty. The server asks the cache for <code>card:glaze:mug</code> and gets nothing back. A lookup that finds nothing is a <strong>miss</strong>. So the server does what it would have done anyway: it reads the mug from the database and builds the card. Then it does one extra thing. It saves the card in the cache under that key, with an instruction to forget it after 30 seconds, and sends the card back.</p>
 
 <p>The next request asks for the same key and finds the card waiting. That is a <strong>hit</strong>: the server sends the saved card, and the database is not asked at all.</p>
 
@@ -60,17 +60,17 @@ const changePrice = `def change_price(shop, product, price):
 
 <h2 id="invalidation">Invalidation: commit, then delete</h2>
 
-<p>Now north raises the mug’s price to £22, and the database commits the change. The cache still holds the £20 card. It was right when it was saved and now describes the past: it is <strong>stale</strong>.</p>
+<p>Now Glaze raises the mug’s price to £22, and the database commits the change. The cache still holds the £20 card. It was right when it was saved and now describes the past: it is <strong>stale</strong>.</p>
 
-<p>Two things stop a stale card being served. The first is <strong>expiry</strong>. Every card is saved with a <strong>time to live</strong>, or TTL, and when it runs out the next lookup misses. The second is <strong>invalidation</strong>: the code that changes the price also deletes the cached card, so the next lookup misses at once. North uses both. The delete handles the usual case quickly, and the TTL is the backstop for changes the code never saw, such as a price corrected by hand in the database, or a delete that failed.</p>
+<p>Two things stop a stale card being served. The first is <strong>expiry</strong>. Every card is saved with a <strong>time to live</strong>, or TTL, and when it runs out the next lookup misses. The second is <strong>invalidation</strong>: the code that changes the price also deletes the cached card, so the next lookup misses at once. Glaze uses both. The delete handles the usual case quickly, and the TTL is the backstop for changes the code never saw, such as a price corrected by hand in the database, or a delete that failed.</p>
 
-<p>The order of the two steps matters. Delete first and commit second, and a request that arrives in between misses, reads the database before the change has landed and saves £20 again. That undoes the delete, and the old price is good for another 30 seconds. Commit first and delete second, and any request that misses after the delete reads £22. That is the order Microsoft’s guidance on cache-aside gives, and the one north’s price change uses.</p>
+<p>The order of the two steps matters. Delete first and commit second, and a request that arrives in between misses, reads the database before the change has landed and saves £20 again. That undoes the delete, and the old price is good for another 30 seconds. Commit first and delete second, and any request that misses after the delete reads £22. That is the order Microsoft’s guidance on cache-aside gives, and the one Glaze’s price change uses.</p>
 
 <Code code={changePrice} lang="python" theme="css-variables" />
 
 <p>Why delete the old card rather than write the new one? A delete is simple and safe to repeat: whatever happens, the next reader rebuilds the card from the database. Facebook’s engineers chose deletes over updates for their memcache tier for that reason.</p>
 
-<p>Commit-then-delete narrows the gap without closing it. Between the commit and the delete, a lookup can still hit the old card, and a server that crashes after committing leaves it in place until it expires. Other cached answers may contain the price too: a cached list of products under £21, like the one on north’s home page, still offers the mug. And if the refill reads from a <strong>read replica</strong>, a copy of the database that applies changes a moment after the main one, it can fetch £20 even after the delete.</p>
+<p>Commit-then-delete narrows the gap without closing it. Between the commit and the delete, a lookup can still hit the old card, and a server that crashes after committing leaves it in place until it expires. Other cached answers may contain the price too: a cached list of products under £21, like the one on Glaze’s home page, still offers the mug. And if the refill reads from a <strong>read replica</strong>, a copy of the database that applies changes a moment after the main one, it can fetch £20 even after the delete.</p>
 
 <p>The subtlest gap is the <strong>late save</strong>. A request misses and reads £20 from the database just before the commit. While it is still building its card, the price commits and the delete runs, finding nothing to delete. Then the request saves its card, and £20 is back.</p>
 
@@ -94,7 +94,7 @@ const changePrice = `def change_price(shop, product, price):
 
 <p>A longer life would turn more of the bowl’s and the vase’s lookups into hits, but each copy could then be older when it is served. With five minutes of life, a card can show a price that changed five minutes ago. A longer life buys hits and costs freshness, and you choose how to balance the two for each answer.</p>
 
-<p>A shop sells a few products like the mug and thousands like the bowl and the vase, so its hit ratio is one figure for all of them together. Say north’s is 90%.</p>
+<p>A shop sells a few products like the mug and thousands like the bowl and the vase, so its hit ratio is one figure for all of them together. Say Glaze’s is 90%.</p>
 
 <p>Then out of every ten requests, nine are 0.4 ms hits and one is a 20.8 ms miss. That comes to about 24 ms between them, or 2.4 ms a request against 20 ms with no cache. The database feels the cache even more, because only misses reach it: it builds one card in ten.</p>
 
@@ -108,7 +108,7 @@ const changePrice = `def change_price(shop, product, price):
 
 <BounceFigure kind="breakeven" number={7} />
 
-<p>So it matters what the 20 ms is made of. North’s card is expensive by nature: several queries, the work of putting them together, and a call to another service that works out the delivery date. Reading just the mug’s name and price is quick. On a copy of the shop’s database it took 0.16 ms, and a card that cost no more than that would sit at the cheap end of the comparison, where the network trip to a shared cache makes things slower.</p>
+<p>So it matters what the 20 ms is made of. Glaze’s card is expensive by nature: several queries, the work of putting them together, and a call to another service that works out the delivery date. Reading just the mug’s name and price is quick. On a copy of the shop’s database it took 0.16 ms, and a card that cost no more than that would sit at the cheap end of the comparison, where the network trip to a shared cache makes things slower.</p>
 
 <p>The answers worth caching are expensive to make and asked for again within the copy’s life. Search results whose query strings rarely repeat fail the second test: nearly every lookup misses, pays the extra 0.8 ms, and fills memory with an answer nobody wants twice. Measuring the saving on a real request path is the subject of <a href={hrefFor('cache-benefits')}>Deciding what and where to cache</a>.</p>
 
@@ -116,7 +116,7 @@ const changePrice = `def change_price(shop, product, price):
 
 <p>A teammate may point out that the database already caches, and it does. PostgreSQL keeps recently used <strong>pages</strong>, the 8 kB blocks its tables and indexes are stored in, in an area of memory called shared buffers, and it leans on the operating system’s file cache as well. A query whose pages are all in memory never waits for a disk.</p>
 
-<p>But the database caches the ingredients, not the meal. Take the list on north’s home page: the products under £21, cheapest first, 24 at a time. On a test copy of the shop’s database with 50,000 products, every page that query needed was already in memory. It read 961 pages, about 7.5 MB, and none came from disk, yet it still took between 20 and 34 ms. The database had to work through every one of those pages, join three tables, sort the matches and keep 24.</p>
+<p>But the database caches the ingredients, not the meal. Take the list on Glaze’s home page: the products under £21, cheapest first, 24 at a time. On a test copy of the shop’s database with 50,000 products, every page that query needed was already in memory. It read 961 pages, about 7.5 MB, and none came from disk, yet it still took between 20 and 34 ms. The database had to work through every one of those pages, join three tables, sort the matches and keep 24.</p>
 
 <p>An application cache keeps the finished list, so a hit costs one lookup however much work the query behind it involved.</p>
 
@@ -130,7 +130,7 @@ const changePrice = `def change_price(shop, product, price):
 
 <BounceFigure kind="pages" number={8} />
 
-<p>So before copying an expensive answer, ask why it is expensive. The database will tell you: <code>EXPLAIN ANALYZE</code> shows what a query read and where its time went. If the cause is a missing index or a poor query, fix that first. North still caches the list afterwards, because the home page is its busiest and the query would otherwise run on every visit, but now the cache is a choice and not a patch.</p>
+<p>So before copying an expensive answer, ask why it is expensive. The database will tell you: <code>EXPLAIN ANALYZE</code> shows what a query read and where its time went. If the cause is a missing index or a poor query, fix that first. Glaze still caches the list afterwards, because the home page is its busiest and the query would otherwise run on every visit, but now the cache is a choice and not a patch.</p>
 
 <p>A cache earns its place when the work is costly by nature, as the card’s is, and the same answer is asked for again. It is the wrong tool when the answer is cheap, rarely repeated, or must always be current, like the price checkout charges.</p>
 
@@ -141,7 +141,7 @@ const changePrice = `def change_price(shop, product, price):
 <p>For reads, there are three common answers.</p>
 
 <ul>
-<li><strong>Cache-aside.</strong> The application looks in the cache, reads the database itself on a miss, and saves what it read. This is north’s.</li>
+<li><strong>Cache-aside.</strong> The application looks in the cache, reads the database itself on a miss, and saves what it read. This is Glaze’s.</li>
 <li><strong>Read-through.</strong> The application asks only the cache. On a miss, the cache’s own loader reads the source and saves the result. The steps are cache-aside’s, run by a library such as Caffeine in Java, which also lets callers waiting on one key share a single load.</li>
 <li><strong>Refresh-ahead.</strong> The cache reloads popular entries shortly before they expire, so readers seldom meet a miss.</li>
 </ul>
@@ -149,12 +149,12 @@ const changePrice = `def change_price(shop, product, price):
 <p>For writes, there are three more.</p>
 
 <ul>
-<li><strong>Write-around.</strong> An update writes only the database and leaves the cache alone. Left at that, the old copy lasts until it expires, so it is usually paired with a delete, as north’s commit-then-delete does. Microsoft counts that delete as part of cache-aside itself.</li>
+<li><strong>Write-around.</strong> An update writes only the database and leaves the cache alone. Left at that, the old copy lasts until it expires, so it is usually paired with a delete, as Glaze’s commit-then-delete does. Microsoft counts that delete as part of cache-aside itself.</li>
 <li><strong>Write-through.</strong> An update writes the database and then the cache, one after the other, so the next reader hits instead of missing. Some guides call such data never stale. That holds only while one writer runs at a time, nothing fails between the two writes, and no read overlaps them. The cache write needs its expiry too, or the entry will never expire.</li>
 <li><strong>Write-behind</strong>, or write-back. The cache accepts the update and writes it to the database later. Until then the cache holds the only copy of the change, so it is no longer disposable.</li>
 </ul>
 
-<p>North, then, reads with cache-aside and writes around the cache, deleting the old copy.</p>
+<p>Glaze, then, reads with cache-aside and writes around the cache, deleting the old copy.</p>
 
 <BounceFigure kind="patterns" number={9} />
 
@@ -162,11 +162,11 @@ const changePrice = `def change_price(shop, product, price):
 
 <h2 id="commitments">What a cache commits you to</h2>
 
-<p>The copy saves work, and from then on the shop has something to look after. Add a second shop, a rush of misses, a cache that fills up and one that slows down, and seven questions turn up that north never had to ask before.</p>
+<p>The copy saves work, and from then on the shop has something to look after. Add a second shop, a rush of misses, a cache that fills up and one that slows down, and seven questions turn up that Glaze never had to ask before.</p>
 
 <h3 id="where-the-copy-lives">Whether and where to keep the copy</h3>
 
-<p>North runs twenty servers, so the first question is where the copy lives. It can sit in each server’s own memory, as a <strong>local</strong> or in-process cache, or in a <strong>shared</strong> service such as Redis that every server reaches. A local lookup crosses no network, so it costs around a microsecond or less, hundreds of times cheaper than the 0.4 ms trip to Redis, and there is no network to fail. But every server keeps its own copy, so every server must fill it, and every one must hear about a price change.</p>
+<p>Glaze runs twenty servers, so the first question is where the copy lives. It can sit in each server’s own memory, as a <strong>local</strong> or in-process cache, or in a <strong>shared</strong> service such as Redis that every server reaches. A local lookup crosses no network, so it costs around a microsecond or less, hundreds of times cheaper than the 0.4 ms trip to Redis, and there is no network to fail. But every server keeps its own copy, so every server must fill it, and every one must hear about a price change.</p>
 
 <BounceFigure kind="placement" number={10} />
 
@@ -176,11 +176,11 @@ const changePrice = `def change_price(shop, product, price):
 
 <h3 id="keys">Which requests may share a copy</h3>
 
-<p>South, north’s second shop, sells the same mug for £18, and its cards are cached alongside north’s. If the key were just <code>card:mug</code>, a south customer would find north’s card and see £20. Nothing would report an error, because to the cache this is a fast, successful hit.</p>
+<p>Trove, Glaze’s second shop, sells the same mug for £18, and its cards are cached alongside Glaze’s. If the key were just <code>card:mug</code>, a Trove customer would find Glaze’s card and see £20. Nothing would report an error, because to the cache this is a fast, successful hit.</p>
 
 <BounceFigure kind="identity" number={11} />
 
-<p>The key decides which requests get the same answer, so it must name everything that changes the answer and nothing that does not. Add the shop, and south gets its own card. Add the customer’s ID to a public card, and every customer gets a private copy that no one else can reuse. The harder cases include query options, permissions and remembering that something does not exist. <a href={hrefFor('cache-keys')}>Cache keys</a> works through them.</p>
+<p>The key decides which requests get the same answer, so it must name everything that changes the answer and nothing that does not. Add the shop, and Trove gets its own card. Add the customer’s ID to a public card, and every customer gets a private copy that no one else can reuse. The harder cases include query options, permissions and remembering that something does not exist. <a href={hrefFor('cache-keys')}>Cache keys</a> works through them.</p>
 
 <h3 id="freshness">How long a copy may be trusted</h3>
 
@@ -202,7 +202,7 @@ const changePrice = `def change_price(shop, product, price):
 
 <h3 id="memory">When the cache runs out of room</h3>
 
-<p>Meanwhile north keeps adding products, and every card it caches takes memory. A cache has a fixed amount, so sooner or later it is full, and then it has two choices. Usually it <strong>evicts</strong>, removing entries to make room, most often the least recently used. Eviction is not expiry. An expired entry was due to go, but an evicted one was still valid, so its next request misses and the database builds it again.</p>
+<p>Meanwhile Glaze keeps adding products, and every card it caches takes memory. A cache has a fixed amount, so sooner or later it is full, and then it has two choices. Usually it <strong>evicts</strong>, removing entries to make room, most often the least recently used. Eviction is not expiry. An expired entry was due to go, but an evicted one was still valid, so its next request misses and the database builds it again.</p>
 
 <p>The other choice is to keep what it has and refuse new writes. Then the cache stops learning: until something expires and frees memory, anything not already cached misses every time, and every one of those requests goes to the database.</p>
 
@@ -224,7 +224,7 @@ const changePrice = `def change_price(shop, product, price):
 
 <p>The last risk comes from the cache working well. A steady hit ratio can hide trouble: if traffic doubles at the same 90%, the database receives twice as many fills. So watch the rate of fills and the database’s own latency beside the hit ratio.</p>
 
-<p>Amazon’s engineers describe a related trap. Once a cache works, the database behind it gets scaled down to match, because it builds one card in ten and seems to need a fraction of its old capacity. A restart, a failure or a change in traffic then drops it into a mode it was never sized for, and, as with any empty cache, the overload can stop it refilling. North has reached the same state by another road: its traffic has grown past what its database can build without the cache.</p>
+<p>Amazon’s engineers describe a related trap. Once a cache works, the database behind it gets scaled down to match, because it builds one card in ten and seems to need a fraction of its old capacity. A restart, a failure or a change in traffic then drops it into a mode it was never sized for, and, as with any empty cache, the overload can stop it refilling. Glaze has reached the same state by another road: its traffic has grown past what its database can build without the cache.</p>
 
 <BounceFigure kind="coldstart" number={15} />
 
@@ -240,7 +240,7 @@ const changePrice = `def change_price(shop, product, price):
 
 <section class="essay-sources" aria-labelledby="sources">
 <h2 id="sources">Sources and further reading</h2>
-<p id="numbers"><strong>About the numbers.</strong> North and its products are invented, and every article in this collection shares them. Most numbers are round values at a realistic scale, not measurements: the card build, the lookup and save, the traffic and the TTL, the 3 ms and 0.5 ms queries, the 90% hit ratio, the bowl’s and the vase’s traffic, and the 10 ms time limit. The mug’s 99.9% follows from its own numbers, about five misses in the 7,500 lookups of each 30-second copy. The curves in the empty-cache figure show a shape, not a measurement.</p>
+<p id="numbers"><strong>About the numbers.</strong> Glaze and its products are invented, and every article in this collection shares them. Most numbers are round values at a realistic scale, not measurements: the card build, the lookup and save, the traffic and the TTL, the 3 ms and 0.5 ms queries, the 90% hit ratio, the bowl’s and the vase’s traffic, and the 10 ms time limit. The mug’s 99.9% follows from its own numbers, about five misses in the 7,500 lookups of each 30-second copy. The curves in the empty-cache figure show a shape, not a measurement.</p>
 <p>The 0.4 ms lookup allows for a network trip within one data centre. Observed, on one shared virtual machine on 1 December 2026 with PostgreSQL 16.15 and Redis 7.0.15 at default settings: a <code>GET</code> of a 1,000-byte value on the same host took a median of 0.04 ms; the list query and the mug’s 0.16 ms read ran against 50,000 products, as <code>EXPLAIN ANALYZE</code> execution times over five runs after a warm-up, with page counts from <code>BUFFERS</code>; and a fresh Redis reported <code>maxmemory</code> as 0 and <code>maxmemory-policy</code> as <code>noeviction</code>. On one machine these show orders of magnitude, not what a production system would give.</p>
 <ul>
 <li>Microsoft, <a href="https://learn.microsoft.com/en-us/azure/architecture/patterns/cache-aside">Cache-Aside pattern</a>: the read and update steps, updating the data store before removing the cached item and why, and when the pattern does not fit.</li>

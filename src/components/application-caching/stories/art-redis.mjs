@@ -287,9 +287,9 @@ function drawPool(t, variant, small) {
 // Figure 3. Four replies and what the adapter does with each.
 const replyRows = [
   { reply: 'nil (no such key)', outcome: 'MISS · read the source', colour: '--miss' },
-  { reply: 'schema 1 · north P7 · product · 2000', outcome: 'hit · GBP 20.00', colour: '--cache' },
-  { reply: 'schema 1 · north P99 · not-found', outcome: 'absence hit · not found', colour: '--cache' },
-  { reply: 'schema 1 · south P7 · product', outcome: 'wrong shop · read the source', colour: '--miss' },
+  { reply: 'schema 1 · Glaze P7 · product · 2000', outcome: 'hit · GBP 20.00', colour: '--cache' },
+  { reply: 'schema 1 · Glaze P99 · not-found', outcome: 'absence hit · not found', colour: '--cache' },
+  { reply: 'schema 1 · Trove P7 · product', outcome: 'wrong shop · read the source', colour: '--miss' },
 ];
 function drawReplies(t, variant, small) {
   const truthy = variant === 'truthy';
@@ -297,7 +297,7 @@ function drawReplies(t, variant, small) {
   let s = '';
   const rowY = i => small ? 160 + i * 132 : 140 + i * 82;
   // The request each reply is checked against.
-  s += text(small ? 22 : 24, small ? 40 : 40, 'Every GET asks for north · en-GB · GBP', { size: small ? 16 : 18, weight: 600, anchor: 'start' });
+  s += text(small ? 22 : 24, small ? 40 : 40, 'Every GET asks for Glaze · en-GB · GBP', { size: small ? 16 : 18, weight: 600, anchor: 'start' });
   if (!small) s += text(24, 92, 'What GET returns', { size: 18, colour: '--muted', anchor: 'start' }) + text(736, 92, 'What the adapter does', { size: 18, colour: '--muted', anchor: 'end' });
   else s += text(22, 92, 'What GET returns, then what the adapter does', { size: 16, colour: '--muted', anchor: 'start' });
   let sourceReads = 0;
@@ -568,7 +568,7 @@ export const scenes = {
     alt: 'Four replies to GET and the adapter’s decision for each.',
     altFor: v => v === 'truthy'
       ? 'With the test if cached, the not-found envelope for P99 decodes to None, which is falsy, so each P99 request reads the source again: three of three. The other rows are unchanged.'
-      : 'Every GET asks for a north, en-GB, GBP card. nil is a miss and reads the source. The north P7 product envelope is a hit for GBP 20.00. The north P99 not-found envelope is an absence hit, answered without the source. A south P7 envelope names the wrong shop, so it is unusable for this request: the adapter reads the source and leaves the entry in place. No P99 request reads the source.',
+      : 'Every GET asks for a Glaze, en-GB, GBP card. nil is a miss and reads the source. The Glaze P7 product envelope is a hit for GBP 20.00. The Glaze P99 not-found envelope is an absence hit, answered without the source. A Trove P7 envelope names the wrong shop, so it is unusable for this request: the adapter reads the source and leaves the entry in place. No P99 request reads the source.',
     caption: 'What GET can return for a card, and what the adapter does with each reply. A cached “not found” must be told apart from a miss, so the adapter compares the decoded value with a MISS sentinel rather than testing whether it is true.',
   }),
   deadline: makeScene({

@@ -33,7 +33,7 @@ function render(t){
  s+=line('M145 222H246',first,first?2.4:1.5);
  s+=line('M314 204Q370 130 461 130',saved,saved?2.4:1.5);
  s+=line('M314 242Q373 330 470 330');
- s+=label(84,149,'North shop',24);
+ s+=label(84,149,'Glaze shop',24);
  s+=`<rect x="24" y="172" width="120" height="100" rx="5" fill="var(--study-paper)" stroke="var(--study-ink)" stroke-width="1.7"/>`;
  s+=line('M24 191H144',false,1);
  for(let i=0;i<3;i++)s+=`<circle cx="${35+i*8}" cy="182" r="1.8" fill="var(--study-muted)"/>`;
@@ -68,5 +68,5 @@ function render(t){
 export const scene={
  title:'The route map',duration:14000,render,
  alt:'A shopper’s browser asks the shop server for P7. The server checks Redis, misses, reads the database, builds the £20 mug card, saves a copy in Redis and replies. A second browser request is answered through Redis without another database read.',
- caption:'The shop server checks the cache; the browser only talks to the server. Redis is our example cache, one of many choices. P7 is north’s English product card in GBP. Timing is illustrative.'
+ caption:'The shop server checks the cache; the browser only talks to the server. Redis is our example cache, one of many choices. P7 is Glaze’s English product card in GBP. Timing is illustrative.'
 };

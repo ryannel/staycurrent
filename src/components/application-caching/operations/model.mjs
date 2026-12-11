@@ -1,4 +1,4 @@
-// North's numbers for "Operating a cache", in one place, so the figures, the article and
+// Glaze's numbers for "Operating a cache", in one place, so the figures, the article and
 // the evidence script agree. The workload (10,000 products, Zipf popularity, the mug at
 // 250 requests a second, a 30-second life, twenty servers) is the collection's, imported
 // from Deciding what and where to cache. Everything here is arithmetic or a seeded
@@ -7,12 +7,12 @@ import { PRODUCTS, SERVERS, rate, totalRate, keyHitRatio, hitRatio, pickProduct,
 
 export { PRODUCTS, SERVERS, totalRate, hitRatio };
 export const LIFE = 30;
-// The collection's shared facts: north's database builds about 1,200 cards a second at full
+// The collection's shared facts: Glaze's database builds about 1,200 cards a second at full
 // stretch, and Handling cache misses holds fill work to 1,000 a second, below that knee.
 export const CAPACITY = 1200;
 export const LIMIT = 1000;
 
-// North's card is deleted whenever its price, its rating or whether it is in stock changes:
+// Glaze's card is deleted whenever its price, its rating or whether it is in stock changes:
 // reviews follow requests (so they scale with traffic); price and availability changes are
 // spread over the catalogue. These are the shared model's change rates, from Deciding what
 // and where to cache, whose card shows "in stock" rather than the stock level.
@@ -23,7 +23,7 @@ const totalChanges = scale => { let s = 0; for (let i = 1; i <= PRODUCTS; i++) s
 // Steady database builds a second for a workload: `scale` multiplies every product's
 // traffic; `split` spreads each product over that many keys (a key part that changes
 // nothing); `extra` adds traffic spread evenly over the catalogue, such as a crawler. Every
-// copy also ends at the card's next change (north's reviews, price and availability changes).
+// copy also ends at the card's next change (Glaze's reviews, price and availability changes).
 export function steady({ life = LIFE, scale = 1, split = 1, extra = 0 } = {}) {
   let requests = 0, hits = 0, keys = 0;
   for (let i = 1; i <= PRODUCTS; i++) {
@@ -37,7 +37,7 @@ export function steady({ life = LIFE, scale = 1, split = 1, extra = 0 } = {}) {
 }
 
 // Room for only `room` cards in memory, with least-recently-used eviction, simulated from a
-// seeded request log with north's changes. This counts places in memory, as Cache memory and
+// seeded request log with Glaze's changes. This counts places in memory, as Cache memory and
 // eviction does, not a fixed set of cards allowed in.
 export function lruRun({ room = 3000, seconds = 240, warm = 60, seed = 5 } = {}) {
   const random = rng(seed), changeRandom = rng(seed + 1000);
@@ -99,7 +99,7 @@ export function slot(key) {
   return crc16(key) % 16384;
 }
 const productName = i => (i === 1 ? 'mug' : `p${String(i).padStart(5, '0')}`);
-export const cardKey = i => `card:v1:north:${productName(i)}:en-GB:GBP:public`;
+export const cardKey = i => `card:v1:glaze:${productName(i)}:en-GB:GBP:public`;
 // Lookups a second reaching each node, with `nodes` primaries splitting the slots evenly.
 // `mugScale` multiplies the mug's traffic (a sale); `local` is the life in seconds of a
 // local copy on each server in front of the shared cache (0 for none); with `mugOnly`, only
@@ -146,7 +146,7 @@ export function coldRun({ seconds = 240, moved = () => 1, limit = Infinity, seed
     t += -Math.log(1 - random()) / lambda;
     while (t >= sec + 1 && sec < seconds) { out.push(bin); sec++; bin = empty(); }
     if (sec >= seconds) break;
-    while (next <= t) {          // a change deletes the card in both namespaces, as north's updater does
+    while (next <= t) {          // a change deletes the card in both namespaces, as Glaze's updater does
       const u = changeRandom();
       const p = changeRandom() * changes < followers ? pickProduct(u) : Math.min(PRODUCTS, 1 + Math.floor(u * PRODUCTS));
       caches.old.delete(p); caches.new.delete(p);
