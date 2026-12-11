@@ -106,8 +106,8 @@ const MAX = 160, TICKS = [0, 40, 80, 120, 160];
 const processVariants = {
   replica: {
     stages: [
-      { label: ['10,000 cards,', 'replica keeping up'], counted: MiB(M.replica.before.used), rss: MiB(M.replica.before.rss) },
-      { label: ['Replica stalls;', '100,000 writes'], counted: MiB(M.replica.stalled.used - M.replica.stalled.notCounted), outside: MiB(M.replica.stalled.notCounted), outsideLabel: 'waiting for the replica', rss: MiB(M.replica.stalled.rss) },
+      { label: ['10,000 cards,', 'replica keeping up'], short: ['Replica', 'keeping up'], counted: MiB(M.replica.before.used), rss: MiB(M.replica.before.rss) },
+      { label: ['Replica stalls;', '100,000 writes'], short: ['Replica', 'stalled'], counted: MiB(M.replica.stalled.used - M.replica.stalled.notCounted), outside: MiB(M.replica.stalled.notCounted), outsideLabel: 'waiting for the replica', rss: MiB(M.replica.stalled.rss) },
       { label: ['Replica', 'catches up'], counted: MiB(M.replica.after.used), rss: MiB(M.replica.after.rss) },
     ],
     outcome: [`The data stayed at ${Math.round(LIMIT)} MiB; the process reached ${Math.round(MiB(M.replica.stalled.rss))} MiB`, `Data ${Math.round(LIMIT)} MiB; process ${Math.round(MiB(M.replica.stalled.rss))} MiB`],
@@ -116,7 +116,7 @@ const processVariants = {
   snapshot: {
     stages: [
       { label: ['Full', ''], counted: MiB(M.snapshotUsed) },
-      { label: ['Snapshot runs', 'while writes go on'], counted: MiB(M.snapshotUsed), outside: MiB(M.snapshotCow), outsideLabel: 'copied pages', above: true },
+      { label: ['Snapshot runs', 'while writes go on'], short: ['Snapshot', 'running'], counted: MiB(M.snapshotUsed), outside: MiB(M.snapshotCow), outsideLabel: 'copied pages', above: true },
       { label: ['Snapshot', 'finished'], counted: MiB(M.snapshotUsed) },
     ],
     outcome: [`The snapshot needed ${Math.round(MiB(M.snapshotCow))} MiB more, outside maxmemory`, `Snapshot: ${Math.round(MiB(M.snapshotCow))} MiB more`],
@@ -125,9 +125,8 @@ const processVariants = {
   churn: {
     stages: [
       { label: ['100,000', 'cards'], counted: MiB(M.churn.full.used), rss: MiB(M.churn.full.rss) },
-      { label: ['Every other', 'card deleted'], counted: MiB(M.churn.half.used), rss: MiB(M.churn.half.rss) },
-      { label: ['50,000 small', 'values added'], counted: MiB(M.churn.refilled.used), rss: MiB(M.churn.refilled.rss) },
-      { label: ['MEMORY', 'PURGE'], counted: MiB(M.churn.refilled.used), rss: MiB(M.churn.purged.rss) },
+      { label: ['Every other', 'card deleted'], short: ['Half', 'deleted'], counted: MiB(M.churn.half.used), rss: MiB(M.churn.half.rss) },
+      { label: ['50,000 small', 'values added'], short: ['Small values', 'added'], counted: MiB(M.churn.refilled.used), rss: MiB(M.churn.refilled.rss) },
     ],
     outcome: ['Half the data deleted; the process kept its memory', 'Data halved; process did not shrink'],
     limit: false,
@@ -163,8 +162,9 @@ function drawProcess(t, variant, small) {
       marks += path(`M${cx - bw / 2 - 8} ${y(rss).toFixed(1)}H${cx + bw / 2 + 8}`, { colour: '--ink', width: 2 });
       if (p >= 1) labels += text(cx, y(rss) - 10, `${Math.round(s.rss)}`, { size: 15, weight: 600 });
     }
-    const ls = small ? (cols > 3 ? 14 : 15) : 15;
-    labels += text(cx, Y0 + 26, s.label[0], { size: ls }) + text(cx, Y0 + 46, s.label[1], { size: ls });
+    // Phone columns are about 118 units apart, so long labels get a shorter form there.
+    const lab = small && s.short ? s.short : s.label;
+    labels += text(cx, Y0 + 26, lab[0], { size: 15 }) + text(cx, Y0 + 46, lab[1], { size: 15 });
     if (p >= 1 && s.outside && s.above) {
       // A short amount sits above its column, clear of the limit's label and the next column.
       labels += text(cx, y(s.counted + s.outside) - (small ? 12 : 32), `${Math.round(s.outside)} MiB`, { size: 15, weight: 600 });
@@ -180,7 +180,7 @@ function drawProcess(t, variant, small) {
   });
   // Key.
   const ky = small ? Y0 + 92 : Y0 + 88;
-  const keys = [['--c1', 'data counted against maxmemory', 'rect']];
+  const keys = [['--c1', variant === 'churn' ? 'data Redis counts' : 'data counted against maxmemory', 'rect']];
   if (variant === 'replica' || variant === 'snapshot') keys.push(['--c3', variant === 'snapshot' ? 'copied pages (not counted)' : 'not counted', 'rect']);
   if (variant === 'replica' || variant === 'churn') keys.push(['--ink', small ? 'what the system sees (RSS)' : 'RSS', 'line']);
   keys.forEach(([colour, label, kind], i) => {
@@ -194,7 +194,7 @@ function drawProcess(t, variant, small) {
 const processAlts = {
   replica: `Redis with maxmemory 32 MiB holding Glaze’s 10,000 cards, with a replica. While the replica keeps up, Redis counts ${Math.round(MiB(M.replica.before.used))} MiB and the system sees ${Math.round(MiB(M.replica.before.rss))} MiB. The replica stalls while 100,000 more cards are written: Redis keeps evicting, so its counted data stays at the limit, but ${Math.round(MiB(M.replica.stalled.notCounted))} MiB of writes wait for the replica outside the count, and the system sees ${Math.round(MiB(M.replica.stalled.rss))} MiB. When the replica catches up, the data is back at 32 MiB but the process still holds ${Math.round(MiB(M.replica.after.rss))} MiB.`,
   snapshot: `The same full server writes a snapshot while cards keep arriving. The snapshot runs in a forked copy of the process, and each page the server changes meanwhile is copied: ${MiB(M.snapshotCow).toFixed(1)} MiB here, none of it counted against maxmemory.`,
-  churn: `A server with no memory limit holding 100,000 cards uses ${Math.round(MiB(M.churn.full.used))} MiB, and the system sees ${Math.round(MiB(M.churn.full.rss))} MiB. Deleting every other card halves the data to ${Math.round(MiB(M.churn.half.used))} MiB, but the process keeps all ${Math.round(MiB(M.churn.half.rss))} MiB. Adding 50,000 small values raises the data to ${Math.round(MiB(M.churn.refilled.used))} MiB and the process to ${Math.round(MiB(M.churn.refilled.rss))} MiB, because the freed blocks were the wrong size for them. MEMORY PURGE gave nothing back: the process still held ${Math.round(MiB(M.churn.purged.rss))} MiB.`,
+  churn: `A server with no memory limit holding 100,000 cards uses ${Math.round(MiB(M.churn.full.used))} MiB, and the system sees ${Math.round(MiB(M.churn.full.rss))} MiB. Deleting every other card halves the data to ${Math.round(MiB(M.churn.half.used))} MiB, but the process keeps all ${Math.round(MiB(M.churn.half.rss))} MiB. Adding 50,000 small values raises the data to ${Math.round(MiB(M.churn.refilled.used))} MiB and the process to ${Math.round(MiB(M.churn.refilled.rss))} MiB, because the freed blocks were the wrong size for them.`,
 };
 export const headroom = makeScene({
   title: 'Entries against the process',
@@ -205,24 +205,28 @@ export const headroom = makeScene({
   alt: processAlts.replica,
   altFor: v => processAlts[v] ?? processAlts.replica,
   textAlternative: `A replica stalls: ${processAlts.replica} A snapshot: ${processAlts.snapshot} Deletes and refills: ${processAlts.churn}`,
-  caption: 'Three moments on a test Redis 7.0.15 server, measured, on one scale. Blue is the data Redis counts against maxmemory, plum is memory it does not count, and the black line is the memory the operating system sees the process holding.',
+  caption: 'Three moments on a test Redis 7.0.15 server, measured, on one scale. Blue is the data Redis counts against maxmemory, plum is memory it does not count, and the solid line is the memory the operating system sees the process holding.',
 });
 
-// ---- Large replies in a full cache --------------------------------------------------
+// ---- Large replies --------------------------------------------------------------
 // The data register: 128 places of a quarter of a MiB each, which is maxmemory 32 MiB.
 // Grey is Redis's own memory, blue the cards, amber the slow readers' reply buffers.
-// Each reader's reply first lands past the limit; before the next command Redis evicts
-// cards to get back under it (or, with maxmemory-clients, disconnects a reader).
-// Counts are from lab-output-repair2.txt, J2; the squares round them to a quarter MiB.
-const R = M.replies, SQ = 262144, PLACES = Math.round(M.replica.maxmemory / SQ), OWN = 4;
+// `full`: a full cache. Each reader's reply first lands past the limit; before the next
+// command Redis evicts cards to get back under it. Counts from lab-output-repair2.txt, J2.
+// `glaze`: Glaze's own budget, with room to spare and Glaze's 200 connections (counted in
+// grey) open, under maxmemory-clients 25%. The first reply waits in a free place; from the
+// second on, client buffers pass the cap and Redis disconnects a reader. Counts from
+// lab-clients-output.txt. The squares round every count to a quarter of a MiB.
+const R = M.replies, G = R.glaze, SQ = 262144, PLACES = Math.round(M.replica.maxmemory / SQ), OWN = 4;
+const GLAZE_CARDS = Math.round(G.full.cards * M.perCardWithExpiry / SQ);
 const replyRuns = {
-  plain: { full: R.full, readers: R.readers, waiting: R.waiting },
-  capped: { full: R.withLimit.full, readers: R.withLimit.readers, waiting: R.withLimit.waiting },
+  full: { full: R.full, readers: R.readers, waiting: R.waiting, own: OWN,
+    squares: ([buf, used]) => { const b = Math.round(buf / SQ), total = Math.min(PLACES, Math.round(used / SQ)); return { b, c: total - OWN - b }; } },
+  glaze: { full: G.full, readers: G.readers, waiting: G.waiting, own: Math.round(G.full.used / SQ) - GLAZE_CARDS, roomy: true, capped: true,
+    squares: ([buf, , , held]) => ({ b: Math.round(buf / SQ), c: Math.round(held * M.perCardWithExpiry / SQ) }) },
 };
-// Squares of buffers and of cards after each reader, keeping the total at the limit.
-const squaresOf = (buffers, used) => { const b = Math.round(buffers / SQ), total = Math.min(PLACES, Math.round(used / SQ)); return { b, c: total - OWN - b }; };
 function drawReplies(t, variant, small) {
-  const run = replyRuns[variant] ?? replyRuns.plain, capped = variant === 'capped';
+  const run = replyRuns[variant] ?? replyRuns.full, { capped, roomy, own } = run;
   const W = small ? 440 : 760;
   const cols = 16, cell = small ? 18 : 19, gap = small ? 4 : 5, step = cell + gap;
   const X0 = small ? 26 : 40, Y0 = small ? 96 : 96;
@@ -230,45 +234,52 @@ function drawReplies(t, variant, small) {
   const n = run.readers.length;
   const at = n * phase(t, 0.06, 0.86);                  // readers so far, fractional
   const k = Math.min(n, Math.floor(at)), f = at - k;    // reader k+1 is arriving, f through it
-  const states = [{ b: 0, c: PLACES - OWN }, ...run.readers.map(([buf, used]) => squaresOf(buf, used))];
+  const states = [{ b: 0, c: roomy ? GLAZE_CARDS : PLACES - OWN }, ...run.readers.map(run.squares)];
   const before = states[k], after = states[Math.min(n, k + 1)];
   const arriving = k < n;
-  // Reader k+1: its new reply squares land past the limit (0-0.35), cards go (0.35-0.65),
-  // and the reply moves into the freed places (0.65-1). With the cap, from reader 4 the
-  // buffers do not grow: the reply is dropped as a reader is disconnected.
-  const reply = arriving ? Math.max(0, after.b - before.b) : 0;
+  // Reader k+1. In a full cache its reply squares land past the limit (0-0.35), cards go
+  // (0.35-0.65), and the reply moves into the freed places (0.65-1). With room to spare the
+  // reply waits in free places (from 0.15); when that passes the client cap, the reader is
+  // disconnected and its reply goes (0.35-0.6).
   const capHit = capped && arriving && run.readers[k][4] > (k ? run.readers[k - 1][4] : 0);
-  const overflow = arriving ? (capHit ? 2 : reply) : 0;
-  const landed = arriving && f >= 0.65;
+  const reply = arriving ? (capHit ? states[1].b : Math.max(0, after.b - before.b)) : 0;
+  const landed = arriving && f >= (roomy ? 0.15 : 0.65);
   const evicting = arriving && !capHit ? Math.round((before.c - after.c) * phase(f, 0.35, 0.65)) : 0;
   const cards = landed && !capHit ? after.c : before.c - evicting;
   const buffers = landed && !capHit ? after.b : before.b;
-  const emptyFrom = OWN + cards;                        // empty places between cards and buffers
+  const emptyFrom = own + cards;                        // empty places between cards and buffers
   let marks = '', labels = '';
   for (let i = 0; i < PLACES; i++) {
     const x = X0 + (i % cols) * step, y = Y0 + Math.floor(i / cols) * step;
-    const kind = i < OWN ? '--muted' : i < emptyFrom ? '--c1' : i >= PLACES - buffers ? '--c2' : null;
+    const kind = i < own ? '--muted' : i < emptyFrom ? '--c1' : i >= PLACES - buffers ? '--c2' : null;
     marks += kind ? `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="3" fill="var(${kind})"/>`
       : `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="3" fill="none" stroke="var(--muted)" stroke-width="1.2" stroke-dasharray="3 3"/>`;
   }
   // The limit: maxmemory drawn round the places.
   marks += `<rect x="${X0 - 7}" y="${Y0 - 7}" width="${gridW + 14}" height="${gridH + 14}" rx="6" fill="none" stroke="var(--cache)" stroke-width="1.6" stroke-dasharray="6 4"/>`;
   labels += text(X0 - 7, Y0 - 22, small ? 'maxmemory 32 MiB: ¼ MiB a square' : 'maxmemory 32 MiB, a quarter of a MiB to each square', { size: 15, colour: '--cache', anchor: 'start', weight: 600 });
-  // Past the limit: the arriving reply, below the drawn limit.
   const oy = Y0 + gridH + 26;
-  if (overflow > 0 && f < (capHit ? 0.6 : 0.95)) {
-    const fade = capHit && f >= 0.35 ? 1 - phase(f, 0.35, 0.6) : 1;
-    for (let j = 0; j < overflow; j++) {
-      const x = X0 + gridW - (j + 1) * step + gap;
-      marks += `<rect x="${x}" y="${oy}" width="${cell}" height="${cell}" rx="3" fill="var(--c2)"${fade < 1 ? ` opacity="${fade.toFixed(2)}"` : ''}/>`;
+  if (roomy && capHit && f >= 0.15 && f < 0.6) {
+    // The cut-off reader's reply, briefly in free places before the reader is disconnected.
+    const fade = f >= 0.35 ? 1 - phase(f, 0.35, 0.6) : 1;
+    for (let j = 0; j < reply; j++) {
+      const i = PLACES - buffers - 1 - j, x = X0 + (i % cols) * step, y = Y0 + Math.floor(i / cols) * step;
+      marks += `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="3" fill="var(--c2)" opacity="${fade.toFixed(2)}"/>`;
     }
-    labels += text(X0 + gridW - overflow * step - 6, oy + cell - 4, capHit && f >= 0.35 ? 'reader disconnected' : 'reply lands past the limit', { size: 15, anchor: 'end', colour: capHit && f >= 0.35 ? '--miss' : '--ink', weight: 600 });
+    labels += text(X0 + gridW, oy + cell - 4, f >= 0.35 ? 'over the client cap: reader disconnected' : 'reply waits in Redis', { size: 15, anchor: 'end', colour: f >= 0.35 ? '--miss' : '--ink', weight: 600 });
+  } else if (!roomy && reply > 0 && f < 0.95) {
+    // Past the limit: the arriving reply, below the drawn limit.
+    for (let j = 0; j < reply; j++) {
+      const x = X0 + gridW - (j + 1) * step + gap;
+      marks += `<rect x="${x}" y="${oy}" width="${cell}" height="${cell}" rx="3" fill="var(--c2)"/>`;
+    }
+    labels += text(X0 + gridW - reply * step - 6, oy + cell - 4, 'reply lands past the limit', { size: 15, anchor: 'end', weight: 600 });
   }
   // Counters: the reader and its buffers count once its reply lands (f >= 0.15); evictions
   // and disconnections run on from 0.35, as the squares do.
   const prevR = k ? run.readers[k - 1] : [0, 0, 0, run.full.cards, 0], curR = arriving ? run.readers[k] : prevR;
   const seen = arriving && f >= 0.15 ? k + 1 : k;
-  const shownR = arriving && f >= 0.15 ? curR : prevR;
+  const shownR = arriving && f >= 0.15 && !capHit ? curR : prevR;
   const evictedNow = Math.round(prevR[2] + (curR[2] - prevR[2]) * (arriving ? phase(f, 0.35, 0.65) : 1));
   const cutNow = arriving && f >= 0.35 ? curR[4] : prevR[4];
   const rows = [
@@ -278,34 +289,36 @@ function drawReplies(t, variant, small) {
     [`cards evicted: ${fmt(evictedNow)}`, '--ink', 600],
     [`cards held: ${fmt(run.full.cards - evictedNow)}`, '--ink', 400],
   ];
-  if (capped) rows.push([`readers disconnected: ${cutNow}`, cutNow ? '--miss' : '--ink', cutNow ? 600 : 400]);
+  if (capped) rows.push([`readers disconnected: ${cutNow}`, cutNow ? '--miss' : '--ink', cutNow ? 600 : 400], [`Glaze’s connections open: ${G.poolKept}`, '--ink', 400]);
   const tx = small ? X0 : X0 + gridW + 44, ty = small ? oy + 70 : Y0 + 8;
   rows.forEach(([s, c, w], i) => { labels += text(tx, ty + i * (small ? 28 : 34), s, { size: small ? 16 : 17, colour: c, weight: w, anchor: 'start' }); });
   // Key.
   const ky = small ? ty + rows.length * 28 + 22 : oy + cell + 40;
-  [['--muted', 'Redis’s own'], ['--c1', 'cards'], ['--c2', 'reply buffers (counted)']].forEach(([colour, label], i) => {
-    const kx = small ? X0 + [0, 140, 0][i] : X0 + [0, 150, 260][i], kyy = small ? ky + (i === 2 ? 30 : 0) : ky;
+  const ownLabel = roomy ? 'Redis’s own and 200 connections' : 'Redis’s own';
+  const keyAt = small ? (roomy ? [[0, 0], [0, 30], [140, 30]] : [[0, 0], [140, 0], [0, 30]]) : (roomy ? [[0, 0], [290, 0], [400, 0]] : [[0, 0], [150, 0], [260, 0]]);
+  [['--muted', ownLabel], ['--c1', 'cards'], ['--c2', 'reply buffers (counted)']].forEach(([colour, label], i) => {
+    const kx = X0 + keyAt[i][0], kyy = ky + keyAt[i][1];
     marks += `<rect x="${kx}" y="${kyy - 13}" width="18" height="18" rx="3" fill="var(${colour})"/>`;
     labels += text(kx + 28, kyy + 2, label, { size: 15, anchor: 'start', colour: '--muted' });
   });
   const H = small ? ky + 100 : 470;
   if (t >= 0.9) labels += outcomeLine(W, H, capped
-    ? [`Capped buffers: ${run.waiting.clientsEvicted} readers cut off, ${fmt(run.waiting.evicted)} cards evicted`, `${run.waiting.clientsEvicted} cut off, ${fmt(run.waiting.evicted)} cards evicted`]
+    ? [`${run.waiting.clientsEvicted} readers cut off, no cards evicted, all ${G.poolKept} connections kept`, `${run.waiting.clientsEvicted} cut off, no cards evicted`]
     : [`${fmt(run.waiting.evicted)} cards evicted, though nobody saved anything`, `${fmt(run.waiting.evicted)} evicted, nothing saved`], small);
   return svg(marks + labels, small, W, H);
 }
 const repliesAlts = {
-  plain: `A full cache under maxmemory 32 MiB holds ${fmt(R.full.cards)} cards. Eight slow readers arrive one at a time, each asking for ${fmt(R.perReply)} cards in one MGET and reading the reply slowly. Each reply waits in Redis’s output buffer, which counts against maxmemory, so each pushes the count past the limit, and before its next command Redis evicts cards to get back under it. Nobody saves anything, but when all eight are waiting their buffers hold ${MiB(R.waiting.buffers).toFixed(1)} MiB and Redis has evicted ${fmt(R.waiting.evicted)} cards, leaving ${fmt(R.waiting.held)}.`,
-  capped: `The same run with maxmemory-clients set to 5%, 1.6 MiB. The first three readers’ buffers fit under that cap, and Redis evicts ${fmt(R.withLimit.waiting.evicted)} cards for them. From the fourth reader on, client buffers would pass the cap, so Redis disconnects a reader instead: ${R.withLimit.waiting.clientsEvicted} are disconnected, and no more cards are evicted.`,
+  full: `A full cache under maxmemory 32 MiB holds ${fmt(R.full.cards)} cards. Eight slow readers arrive one at a time, each asking for ${fmt(R.perReply)} cards in one MGET and reading the reply slowly. Each reply waits in Redis’s output buffer, which counts against maxmemory, so each pushes the count past the limit, and before its next command Redis evicts cards to get back under it. Nobody saves anything, but when all eight are waiting their buffers hold ${MiB(R.waiting.buffers).toFixed(1)} MiB and Redis has evicted ${fmt(R.waiting.evicted)} cards, leaving ${fmt(R.waiting.held)}.`,
+  glaze: `Glaze’s own budget: maxmemory 32 MiB holding its ${fmt(G.full.cards)} cards, with its ${G.pool} pooled connections open, so about half the room is free, and maxmemory-clients set to ${G.cap}, 8 MiB for all client buffers. The same eight slow readers arrive. The first reader’s reply, ${MiB(G.readers[0][0]).toFixed(1)} MiB, waits in free memory. Each later reply takes client buffers over the cap, so Redis disconnects a reader: ${G.waiting.clientsEvicted} in all. No card is evicted, and all ${G.poolKept} of Glaze’s connections stay open.`,
 };
 export const replies = makeScene({
-  title: 'Large replies in a full cache',
+  title: 'Large replies and client buffers',
   duration: 14000,
-  defaultVariant: 'plain',
-  actions: [{ value: 'plain', label: 'No cap on client buffers' }, { value: 'capped', label: 'maxmemory-clients 5%' }],
+  defaultVariant: 'full',
+  actions: [{ value: 'full', label: 'A full cache' }, { value: 'glaze', label: 'Glaze’s budget, capped at 25%' }],
   draw: drawReplies,
-  alt: repliesAlts.plain,
-  altFor: v => repliesAlts[v] ?? repliesAlts.plain,
-  textAlternative: `No cap on client buffers: ${repliesAlts.plain} With maxmemory-clients 5%: ${repliesAlts.capped}`,
-  caption: 'Eight slow readers arrive at a full cache on a test Redis 7.0.15 server, measured. The dashed outline is maxmemory; each square is a quarter of a MiB, so the counts are rounded.',
+  alt: repliesAlts.full,
+  altFor: v => repliesAlts[v] ?? repliesAlts.full,
+  textAlternative: `A full cache: ${repliesAlts.full} Glaze’s budget, capped at 25%: ${repliesAlts.glaze}`,
+  caption: 'Eight slow readers arrive at a test Redis 7.0.15 server, measured: first a full cache, then Glaze’s own budget with its connections open and client buffers capped. The dashed outline is maxmemory, and each square is a quarter of a MiB, so the counts are rounded.',
 });

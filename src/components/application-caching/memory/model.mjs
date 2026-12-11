@@ -28,7 +28,8 @@ export function atRoom(room, which = 'lru') {
 export const curvePoints = points;
 
 // Observed on Redis 7.0.15 (jemalloc 5.3.0), 2 December 2026: evidence/lab-output.txt, except
-// `replies`, which is from the second run, evidence/lab-output-repair2.txt.
+// `replies`, which is from the second run, evidence/lab-output-repair2.txt, and `replies.glaze`
+// and `clientCap`, from evidence/lab-clients-output.txt (11 December 2026).
 export const measured = {
   keyBytes: 34,                  // card:v1:glaze:mug:en-GB:GBP:public
   cardBytes: 843,                // Deciding what and where to cache's card for the mug
@@ -58,13 +59,22 @@ export const measured = {
     readers: [[639672, 33552408, 642, 29629, 0], [1154040, 33533328, 1186, 29085, 0], [1606896, 33458400, 1682, 28589, 0], [1916224, 33570704, 1895, 28376, 0],
       [2348576, 33442480, 2423, 27848, 0], [2816792, 33468960, 2855, 27416, 0], [3392704, 33509000, 3399, 26872, 0], [3866064, 33457040, 3895, 26376, 0]],
     waiting: { buffers: 3804648, used: 33395624, evicted: 3895, held: 26376 },
-    withLimit: {
-      full: { cards: 30265, used: 33567088 },
-      readers: [[639672, 33572624, 668, 29597, 0], [1133536, 33541192, 1164, 29101, 0], [1565888, 33515448, 1612, 28653, 0], [1545384, 33494936, 1612, 28653, 1],
-        [1586392, 33535960, 1612, 28653, 2], [1565888, 33515448, 1612, 28653, 3], [1545384, 33494936, 1612, 28653, 4], [1565888, 33515448, 1612, 28653, 5]],
-      waiting: { buffers: 1524944, used: 33474504, evicted: 1612, held: 28653, clientsEvicted: 5 },
+    // Glaze's own budget, from the third run (evidence/lab-clients-output.txt, 11 December
+    // 2026): 10,000 cards saved, Glaze's 200 pooled connections open, maxmemory-clients 25%.
+    // Buffers are mem_clients_normal less its value before the first reader (the pool and
+    // the test client), so they are the slow readers' own.
+    glaze: {
+      run: 'lab-clients-output.txt', cap: '25%', pool: 200, poolKept: 200,
+      full: { cards: 10000, used: 16007912, clients: 4477696 },
+      readers: [[1411400, 17494392, 0, 10000, 0], [1411400, 17494392, 0, 10000, 1], [1411400, 17494392, 0, 10000, 2], [1411400, 17494392, 0, 10000, 3],
+        [1411400, 17494392, 0, 10000, 4], [1411400, 17494392, 0, 10000, 5], [1411400, 17494392, 0, 10000, 6], [1411400, 17494392, 0, 10000, 7]],
+      waiting: { buffers: 1390928, used: 17473920, evicted: 0, held: 10000, clientsEvicted: 7 },
     },
   },
+  // The same run, other settings: 5% kept 43 of the 200 pooled connections; with no cap,
+  // 24 slow readers left 3,441 of the 10,000 cards (the first went at the 17th reader);
+  // at 25%, 24 slow readers: 22 disconnected, no card evicted, all 200 connections kept.
+  clientCap: { fivePercentPoolKept: 43, uncapped: { readers: 24, firstEvictionAt: 17, held: 3441 }, capped: { readers: 24, disconnected: 22, evicted: 0 } },
   snapshotCow: 13492224, snapshotUsed: 33332624, // K
   churn: { full: { used: 102286688, rss: 110080000 }, half: { used: 52737088, rss: 110080000, frag: 1.94 }, refilled: { used: 68716576, rss: 121352192 }, purged: { rss: 121352192 } }, // L
 };

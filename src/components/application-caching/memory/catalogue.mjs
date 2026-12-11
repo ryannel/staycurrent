@@ -91,7 +91,7 @@ export const workingset = makeScene({
   draw: drawWorkingSet,
   alt: `Glaze’s ${fmt(CARDS)} cards drawn as 400 squares of 25, most popular first. Over a minute of shop time the popular squares fill with copies at once and stay filled; quieter squares fill later and their copies keep expiring and coming back. At any moment about ${fmt(WORKING)} cards have a copy. The first two rows, the top 1,000 cards, receive ${pct(top1000)} of all requests.`,
   textAlternative: `The cache starts empty. Within a fraction of a second every popular card has been asked for, built and saved, and because it is asked for again long before its 30 seconds run out, its copy is renewed on the first request after each expiry and is almost always there. Quieter cards are asked for once every few seconds or less, so their copies appear later, expire, and stay missing until the next request. For the first 30 seconds nothing expires, so the count climbs to nearly 8,000; at 30 seconds the first wave of copies expires together and the count falls back. After a minute the picture settles: about ${fmt(WORKING)} of the ${fmt(CARDS)} cards have a copy at any moment. The top 1,000 cards receive ${pct(top1000)} of all requests.`,
-  caption: 'Glaze’s whole catalogue during its first minute with an empty cache, simulated. Each square follows one typical card from a group of 25 neighbours in popularity, and is filled while that card has a copy. The count overshoots at first, because nothing expires until 30 seconds have passed.',
+  caption: 'Glaze’s whole catalogue during its first minute with an empty cache, simulated. Each square follows one typical card from a group of 25 neighbours in popularity, and is filled while that card has a copy. The count overshoots at first, because nothing expires until 30 seconds have passed, and dips a little before it settles.',
 });
 
 // ---- What each amount of room serves -----------------------------------------------
@@ -183,7 +183,7 @@ function drawRecheck(t, _v, small) {
   labels += text((X0 + X1) / 2, Y0 + 56, 'cards of room', { size: 15, colour: '--muted' });
   labels += text(X0 - 10, Y1 - 30, 'requests served from the cache', { size: 15, colour: '--muted', anchor: 'start' });
   lines += path(`M${x(ROOM)} ${Y1 - 6}V${Y0}`, { colour: '--muted', width: 1.4, dash: '4 4' });
-  labels += text(x(ROOM) - 8, Y1 - 12, small ? '32 MiB' : 'maxmemory 32mb', { size: 15, colour: '--muted', anchor: 'end' });
+  labels += text(x(ROOM) - 8, Y1 - 12, small ? '32 MiB' : 'maxmemory 32 MiB', { size: 15, colour: '--muted', anchor: 'end' });
   const series = [
     { pts: today, colour: '--cache', label: `today: ${fmt(CARDS)} products`, at: todayAt, from: 0.05, to: 0.4 },
     { pts: later, colour: '--c2', label: `after: ${fmt(G.products)} products`, at: laterAt, from: 0.45, to: 0.8 },

@@ -138,7 +138,7 @@ function drawFeed(t, variant, small) {
   // The feed arriving.
   // It travels in below the grid, so it never sits on the squares.
   const from = [X0, Y0 + gridH + 30], to = [X0 + gridW, Y0 + gridH + 30];
-  if (arrive > 0 && arrive < 1) labels += chip(from[0] + (to[0] - from[0]) * ease(arrive), from[1], 'price feed 1.6 MB', '--c2', { size: 15, anchor: arrive < 0.5 ? 'start' : 'end' });
+  if (arrive > 0 && arrive < 1) labels += chip(from[0] + (to[0] - from[0]) * ease(arrive), from[1], 'price feed 1.6 MiB', '--c2', { size: 15, anchor: arrive < 0.5 ? 'start' : 'end' });
   if (!keep && arrive >= 1) labels += chip(X0 + gridW, Y0 + gridH + 30, 'feed over 64 KB: sent, not kept', '--c2', { anchor: 'end', size: 15 });
   // The balance of work saved.
   const by = Y0 + gridH + (small ? 110 : 96), bx0 = small ? X0 : 290, bx1 = small ? 410 : 700;
