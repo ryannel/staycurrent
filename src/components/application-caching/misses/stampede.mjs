@@ -72,7 +72,7 @@ export const missWindow = makeScene({
   alt: windowAlts.mug,
   altFor: v => windowAlts[v] ?? windowAlts.mug,
   textAlternative: `The mug: ${windowAlts.mug} A sale: ${windowAlts.sale} A slow fill: ${windowAlts.slow} In each case the number of misses is the arrival rate multiplied by the window.`,
-  caption: 'Every request that arrives between the expiry and the saved card misses. The crowd is the arrival rate multiplied by that window, so it grows with traffic and with fill time alike.',
+  caption: 'Every request that arrives after the card runs out and before the new one is saved misses, so the count grows with the traffic and with the time the build takes.',
 });
 
 // ---- Fill time under load (observed) -------------------------------------------------
@@ -120,7 +120,7 @@ export const slowdown = makeScene({
   draw: drawSlowdown,
   alt: 'A bar chart of how long each 20 ms build took on the test machine with several running at once: 21 ms alone, 22 ms with two, 37 with four, 52 with eight, 109 with sixteen, 178 with thirty-two and 310 with sixty-four.',
   textAlternative: 'Measured on a test machine with four processors, a build that takes about 21 ms on its own took a median of 22 ms with two running at once, 37 ms with four, 52 ms with eight, 109 ms with sixteen, 178 ms with thirty-two and 310 ms with sixty-four. Beyond the number of processors, builds take turns and each one takes longer.',
-  caption: 'The same 20 ms build on the test machine, with more and more running at once. Beyond its four processors, each build waits its turn, so a bigger crowd makes every fill slower and the window wider.',
+  caption: 'The same 20 ms build on a four-processor test machine, with more and more copies running at once. Past four, the builds take turns and each one takes longer.',
 });
 
 // ---- Where the misses land ------------------------------------------------------------
@@ -186,6 +186,6 @@ export const servers = makeScene({
   alt: serverAlts.mug,
   altFor: v => serverAlts[v] ?? serverAlts.mug,
   textAlternative: `${serverAlts.mug} ${serverAlts.sale} Sharing within each server leaves one database read for every server that received a miss.`,
-  caption: 'Each server shares its own misses down to one read. With twenty servers and a handful of misses, most servers see only one, so sharing within a server saves little until the crowd grows.',
+  caption: 'Each server shares its own misses down to one database read. Five misses on twenty servers usually land on five different servers, so sharing within a server only helps once the crowd is bigger.',
 });
 
