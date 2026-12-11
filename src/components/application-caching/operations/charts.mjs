@@ -389,7 +389,7 @@ function drawRollout(t, variant, small) {
   const peak = Math.max(...series), at = series.indexOf(peak);
   const refused = data.rolloutRefused[v].reduce((a, b) => a + b, 0);
   const shown = refused > 5000 ? `about ${fmt(Math.round(refused / 1000) * 1000)} refused` : `${fmt(Math.round(refused / 10) * 10)} refused`;
-  const label = refused > 5000 ? (small ? shown : `a minute at 1,000, ${shown}`) : refused ? `${fmt(peak)} a second, ${shown}` : `peak ${fmt(peak)} a second, none refused`;
+  const label = refused > 5000 ? (small ? shown : `a minute at the limit, ${shown}`) : refused ? `${fmt(peak)} a second, ${shown}` : `peak ${fmt(peak)} a second, none refused`;
   // A long stretch at the limit is labelled after it ends, above the line; a peak beside it.
   const lx = refused > 5000 ? x(80) + 10 : Math.min(x(at) + 10, X1 - chipWidth(label, 14));
   const showAt = refused > 5000 ? 81 : at + 1;
