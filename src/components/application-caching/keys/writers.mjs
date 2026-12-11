@@ -138,7 +138,7 @@ export const shared = makeScene({
   alt: alts.env,
   altFor: v => alts[v] ?? alts.env,
   textAlternative: `${alts.env} ${alts.prefix}`,
-  caption: 'Staging and production, each with its own database, pointed at one Redis. Unless the key names the environment, whichever writes first decides what the other reads. Keys are shortened in the middle.',
+  caption: 'Staging and production, each with its own database, pointed at the same Redis. Unless the key names the environment, whichever fills the card first decides what the other shows. Keys are shortened in the middle.',
 });
 
 export const framework = makeScene({
@@ -149,5 +149,5 @@ export const framework = makeScene({
   alt: alts.spring,
   altFor: v => alts[v] ?? alts.spring,
   textAlternative: `${alts.spring} ${alts.named}`,
-  caption: 'Two methods in one program, caching into one named cache. Spring’s default key is built from the arguments only, so methods that take the same argument share a key unless you name them in it.',
+  caption: 'Two Java methods caching into one named cache. Spring’s default key is made from the arguments alone, so two methods that take the same argument share a key unless the key also names the method.',
 });

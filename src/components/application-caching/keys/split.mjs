@@ -107,5 +107,5 @@ export const split = makeScene({
   alt: alts.shop,
   altFor: v => alts[v] ?? alts.shop,
   textAlternative: `${alts.shop} ${alts.language} ${alts.customer}`,
-  caption: 'The bowl’s eight views in a minute and a half, with each copy living 30 seconds. Each part added to the key divides the same views between more keys, and fewer of them find a copy.',
+  caption: 'Eight views of Glaze’s bowl in a minute and a half, with each cached copy living 30 seconds. With each part added to the key, the same views are spread over more keys and fewer of them find a copy an earlier view left behind.',
 });

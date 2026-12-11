@@ -103,94 +103,103 @@ def test_same_list_same_key():
     assert len(keys) == 1, keys`;
 
 ---
+<p>Glaze and Trove are two online shops that happen to sell the same blue mug. Glaze charges £20 for it and Trove £18. Each shop shows a small card on the product page with the mug’s name and price. To avoid building that card on every visit, the two shops keep their cards in one shared cache.</p>
 
-<p>Glaze and Trove are two online shops, and both sell the same blue mug: £20 at Glaze, £18 at Trove. Each product page shows a card, with the product’s name and price, and the cards are cached. Suppose both shops’ cards go into one cache, and the mug’s card is saved under the key <code>card:mug</code>. A Trove customer asks for that key and is given Glaze’s card, at Glaze’s price. Nothing reports an error, because to the cache it was a fast, successful hit.</p>
+<p>Say the mug’s card is stored under the key <code>card:mug</code>. Glaze builds the card first and saves it. A minute later a Trove customer opens the mug’s page, and Trove’s server looks up <code>card:mug</code>, finds Glaze’s card and shows it. The Trove customer is quoted Glaze’s price. As far as the cache is concerned that was a perfectly good hit, and a quick one, so no error is logged anywhere.</p>
 
-<p>The opposite mistake is quieter still. Add a customer’s ID to the key of a public card, and every customer gets a private copy that nobody else can reuse.</p>
+<p>You can make the opposite mistake too, and it’s even harder to notice. Put each customer’s ID into the key of a card that is the same for everyone, and no customer ever finds a copy someone else saved. Every customer still sees the right card. The cache just saves the database very little work, and nothing tells you so.</p>
 
-<p>Both come from one decision. A key is a promise: any two requests that build this string may be given the same answer. Keeping that promise exactly means that requests share a copy whenever their answers are the same, and never when they differ.</p>
+<p>Both mistakes come from the same choice. When two requests build the same key, the cache gives them the same stored answer. So the key has to include everything that makes their answers differ, and ideally nothing else.</p>
 
-<h2 id="promise">What a cache key promises</h2>
+<h2 id="promise">What a cache key has to include</h2>
 
-<p>A shared cache such as Redis or Memcached compares keys as strings of bytes, and nothing more. Redis does not know that <code>card:glaze:mug</code> is about a mug, or that <code>en-GB</code> names a language. Two requests whose keys match byte for byte share an entry, and two whose keys differ by one character never do. So every decision about sharing is made by the code that builds the key.</p>
+<p>A shared cache such as Redis or Memcached treats a key as a string of bytes and compares it with other keys byte by byte. It has no idea that <code>card:glaze:mug</code> is about a mug, or that <code>en-GB</code> is a language. If two requests build keys that match exactly, they share an entry. If the keys differ by a single character, they don’t. So which requests share an answer is decided entirely by your code, at the moment it builds the key.</p>
 
-<p>That code can go wrong in two directions. If the key leaves out something that changes the answer, requests with different answers build the same key, and one receives the other’s answer. That was the Trove mug. It is a correctness bug, and a silent one, because the wrong answers arrive as hits and the hit ratio looks healthy.</p>
+<p>Leaving something out, as with the Trove mug, is a bug that nothing reports, because the wrong answers arrive as hits and the hit ratio looks healthy. Putting too much in, as with the per-customer key, gives nobody a wrong answer. But it costs more than you might expect, because each part you add to a key divides an answer’s traffic between more keys.</p>
 
-<p>If the key includes something that does not change the answer, requests with the same answer build different keys, and each fills its own copy. Every answer is still right, but the cache does more fills and hits less often. That was the per-customer key. It is a cost rather than a bug, and quiet too.</p>
+<p>Glaze’s bowl shows how quickly that adds up. It’s a quieter product than the mug. Someone looks at it every ten seconds or so and a cached card lives for 30 seconds, so in a minute and a half the bowl gets eight views. If the key is just the shop and the product, the first view misses and saves a card, and the next two find it. The fourth arrives after that card has expired and saves a new one. Five of the eight views hit.</p>
 
-<p>The second half matters more than it seems, because every part you add divides one answer’s traffic between more keys. Take Glaze’s bowl, a quieter product than the mug. Someone views it every ten seconds or so, and each copy lives 30 seconds, so in a minute and a half it is viewed eight times. With one key per shop, five of those views find a copy waiting.</p>
+<p>Now suppose Glaze starts writing its cards in French as well, and three of those eight views come from French readers. A French card has a French name, so the language has to go into the key. The five English views still share copies between them. The three French views, though, are more than 30 seconds apart, so each French copy has expired by the time the next French reader turns up. Only two views hit now.</p>
 
-<p>Now suppose Glaze also writes its cards in French, and three of the eight views come from French readers. The French card needs the language in its key, because it has a French name. The English views still find each other’s copies. But the French views are more than 30 seconds apart, so each French copy expires before the next French reader arrives. Only two of the eight views hit.</p>
-
-<p>Put the customer in the key as well, and none do, because no single customer comes back within 30 seconds.</p>
+<p>Put the customer in the key as well and none of them do, because nobody comes back to the bowl within 30 seconds.</p>
 
 <KeyFigure kind="split" number={1} />
 
-<p>The language was worth paying for, because a French reader needs a French card. The customer bought nothing. A busy answer like the mug’s can afford several parts, because each version still gets plenty of traffic. A quiet answer cannot. So it pays to find exactly what changes an answer, and no more.</p>
+<p>The language was worth that cost, because a French reader needs the French card. The customer ID cost just as much and bought nothing. A product as busy as the mug can carry several parts in its key, because each version still gets plenty of traffic, but a quiet product like the bowl can’t. So it’s worth working out exactly what changes each answer and keeping everything else out.</p>
 
-<h2 id="inputs">Finding the inputs: follow the build</h2>
+<h2 id="inputs">Finding what changes the answer</h2>
 
-<p>The surest way to find what changes an answer is to read the code that builds it. A request carries far more than the build uses, so the key should follow the build, not the request.</p>
+<p>The most reliable way to find what changes an answer is to read the code that builds it. A request carries far more than the build ever looks at, so start from the build and work back to the request.</p>
 
-<p>Follow one request for the mug’s card, from a reader in France. It arrives with Glaze’s address, the path <code>/products/mug</code> and a header listing the reader’s languages. It also brings a cookie saying the reader chose euros, a customer ID, a tracking parameter from a newsletter link and a request ID for the logs.</p>
+<p>Take a reader in France asking for the mug’s card. The request arrives at Glaze’s address with the path <code>/products/mug</code>. It has an <code>Accept-Language</code> header listing the languages the reader’s browser prefers, and a cookie recording that the reader chose to see prices in euros. It also carries their customer ID, a tracking parameter from the newsletter link they clicked, and a request ID that Glaze uses in its logs.</p>
 
-<p>The card holds the mug’s name, price, whether it is in stock, a rating summary and the day an order would arrive, which the build gets by calling Glaze’s delivery service. Look at what each of those reads is given, and four things from the request turn up.</p>
+<p>The card shows the mug’s name and price, whether it’s in stock, a summary of its rating, and the day an order would arrive. The build gets that last one by asking Glaze’s delivery service. If you look at what each of those reads is given, four things from the request turn up.</p>
 
-<p>The shop, from the address, chooses whose products and prices to read. The product, from the path, chooses the row. The <strong>locale</strong> is the language and region the card is written for, so it chooses the words. “Blue mug, in stock, delivered Thursday” and “Mug bleu, en stock, livré jeudi” are two cards. The currency chooses the price, which Glaze keeps in pounds and in euros: £20 or €23.</p>
+<p>The shop, which comes from the address, decides whose products and prices are read. The product, from the path, decides which row. The <strong>locale</strong> is the language and region the card is written for, and it decides the words. “Blue mug, in stock, delivered Thursday” and “Mug bleu, en stock, livré jeudi” are two different cards. And the currency decides the price, which Glaze stores in both pounds and euros, so the mug is either £20 or €23.</p>
 
-<p>Stock, rating and delivery day add no parts. They depend on the product, which is already in the key, and on nothing about the reader. Everything Glaze sells ships from one warehouse, so every reader is promised the same day.</p>
+<p>The stock, the rating and the delivery day don’t add anything to the key. They depend on the product, which is already in it, and on nothing about the reader. Everything Glaze sells ships from one warehouse, so every reader is promised the same day.</p>
 
-<p>A fifth part comes from the code, not the request: a version number for the card’s stored format, so that new code can change the card’s shape safely. Everything else makes no difference to the card, so it stays out: the customer ID, the tracking parameter, the request ID and the server that handles the request.</p>
+<p>There’s one more part, and it comes from the code rather than the request. Glaze puts a version number for the card’s stored format in the key, so that a later release can change what a card holds without confusing servers still running the old code.</p>
 
-<p>The server builds the key before the card, and the build runs only on a miss. So the key has to come from the values the build will read, which is why the figure gathers them first.</p>
+<p>Everything else in the request leaves the card exactly as it was, so it stays out of the key. That means the customer ID, the tracking parameter and the request ID, and also which of Glaze’s servers happens to handle the request.</p>
+
+<p>The order of events matters here. The server builds the key first, to look in the cache, and it builds the card only if that lookup misses. So the key has to come from the values the build is going to use, gathered before anything else happens.</p>
 
 <KeyFigure kind="inputs" number={2} />
 
-<p>The key for this reader is <code>card:v1:glaze:mug:fr-FR:EUR</code>, and for a reader in Britain it is <code>card:v1:glaze:mug:en-GB:GBP</code>.</p>
+<p>For the reader in France the key is <code>card:v1:glaze:mug:fr-FR:EUR</code>. For a reader in Britain it’s <code>card:v1:glaze:mug:en-GB:GBP</code>.</p>
 
 <h3 id="hidden-inputs">Hidden inputs</h3>
 
-<p>The danger is an input the build reads without anyone noticing. A default currency picked from the reader’s country, a feature flag that shows a new design to some customers, or a setting read deep inside a helper can each change the answer without appearing in the key. Security researchers call these <strong>unkeyed inputs</strong>, and James Kettle showed how a web cache can store a response shaped by one and serve it to other users.</p>
+<p>What catches people out is an input the build uses without anyone noticing. Think of a helper that picks a default currency from the reader’s country, or a feature flag that shows a new design to some customers, or a setting read three calls deep. Each of them can change the card without appearing in the key. Security researchers call these <strong>unkeyed inputs</strong>, and James Kettle has shown how a web cache can store a response shaped by one and then serve it to other people.</p>
 
-<p>The delivery day shows how easily one arrives. Suppose the delivery service started to give a date for the reader’s own postcode. The call from the build looks the same, but the card now depends on where the reader lives. Leave the postcode out of the key, and a reader in Inverness is promised the day worked out for a reader in London. Put it in, and every card splits thousands of ways and almost never hits. The better answer is to take the delivery day out of the shared card and add it for each request, as Glaze does with anything personal, below.</p>
+<p>The delivery day shows how easily one slips in. Suppose the delivery service started quoting a date for the reader’s own postcode. The call from the build looks exactly as it did before, but now the card depends on where the reader lives. If the postcode stays out of the key, a reader in Inverness is promised the day worked out for someone in London. If it goes in, every card splits thousands of ways and hardly ever hits.</p>
 
-<p>The cure is to make the build take all its inputs as one value, and build the key from that same value. In Glaze’s code that value is a small record, the card’s context. The key function reads every field of it, and the build is given nothing else. In the code below, <code>part</code> is Glaze’s own small function. It checks each value against what that part may hold, and refuses anything else.</p>
+<p>The better move is to take the delivery day out of the shared card altogether and add it to each response separately. That’s what Glaze does with anything personal.</p>
+
+<p>The way to stop hidden inputs creeping in is to hand the build all of its inputs as a single value, and build the key from that same value. In Glaze’s code that value is a small record called the card’s context. The key function reads every field of it, and the build is given the context and nothing else. In the code below, Glaze’s helper <code>part</code> checks each value against what that part of the key is allowed to hold, and refuses anything else.</p>
 
 <Code code={cardContext} lang="python" theme="css-variables" />
 
-<p>Now the build cannot use an input the key does not name, unless someone reaches around the context, through a global setting or the clock. No test finds every shortcut. What protects Glaze is the shape of the code: the build is never handed the request, so reaching around means importing something new, and a reviewer can ask why. When a new input appears, such as the bucket of a design experiment, it goes into the context, and the key function changes with it.</p>
+<p>Someone can still reach around the context, by reading a global setting or the clock, and no test will catch every such shortcut. But the build never sees the request, so using anything else means importing something new, which a reviewer will notice and ask about. When a genuinely new input comes along, such as which group of a design experiment the reader is in, it goes into the context and the key function changes with it.</p>
 
 <h3 id="resolved-values">Key on the value the build used</h3>
 
-<p>Notice what the context holds: the values the build used, not raw pieces of the request. For the locale, that difference is large.</p>
+<p>The context holds the values the build actually used, rather than raw pieces of the request, and for the locale that makes a big difference.</p>
 
-<p>Browsers send the reader’s languages in a header called <code>Accept-Language</code>, and its contents vary enormously. A British reader might send <code>en-GB,en;q=0.9</code>, an American <code>en-US,en;q=0.8</code>, and another browser just <code>en</code>. A reader in France might send <code>fr-FR,fr;q=0.9,en;q=0.8</code>, and one in Quebec <code>fr-CA</code>. Glaze writes its cards in only two locales, British English and French. If the raw header went into the key, every distinct header would fill its own copy of one of those two cards, and a quiet product would almost never hit.</p>
+<p>Browsers tell the server which languages the reader prefers in the <code>Accept-Language</code> header, and what they send varies a lot. A British reader’s browser might send <code>en-GB,en;q=0.9</code>, an American’s <code>en-US,en;q=0.8</code>, and another browser just <code>en</code>. A reader in France might send <code>fr-FR,fr;q=0.9,en;q=0.8</code> and one in Quebec <code>fr-CA</code>. A German reader who also reads French might send <code>de-DE,fr;q=0.7</code>.</p>
 
-<p>So Glaze resolves the header first. It takes the reader’s languages in order of preference, highest weight (<code>q</code>) first. For each it tries an exact match with <code>en-GB</code> or <code>fr-FR</code>, then a match on the language alone. The first match wins. If nothing matches, the card is in British English.</p>
+<p>Glaze writes cards in only two locales, British English and French. If the raw header went into the key, each of those six headers would get its own key and its own copy of one of the two cards. A quiet product would hardly ever hit.</p>
 
-<p>Six headers come down to two locales, and only the output of that matching goes into the key, never its input. The same rule holds for every part: put in the value the build used, after defaults and tidying, and the number of keys follows the number of different answers.</p>
+<p>So Glaze settles the locale before it builds the key. It goes through the reader’s languages from most to least preferred, using the <code>q</code> weights. For each one it tries an exact match with <code>en-GB</code> or <code>fr-FR</code> and then a match on the language alone, and the first match wins. If nothing matches, the card is in British English. The six headers above come out as two locales, and only those two ever reach the key.</p>
 
 <KeyFigure kind="locale" number={3} />
 
-<p>HTTP caches face the same choice. A response’s <code>Vary</code> header names the request headers a shared HTTP cache must add to its key. A page sent with <code>Vary: Accept-Language</code> may be stored once for every distinct header, as in the figure’s first tab. A CDN in front of Glaze has to tell apart everything Glaze’s own keys tell apart, or it brings back the collision the key avoided.</p>
+<p>The same goes for every other part. Use the value after defaults have been applied and the input tidied up, and you get about as many keys as there are different answers.</p>
 
-<h3 id="not-inputs">Changes are not inputs</h3>
+<p>HTTP caches have the same decision to make. A response’s <code>Vary</code> header lists the request headers a shared HTTP cache must add to its key. So a page sent with <code>Vary: Accept-Language</code> may be stored once for every distinct header, six times for the six headers above. If Glaze puts a CDN in front of its pages, the CDN has to tell apart everything Glaze’s own keys tell apart, or the Trove collision comes back one layer further out.</p>
 
-<p>One thing that changes the card is deliberately missing from the key: time. The mug’s card changes when its price, its rating or its stock changes, and its delivery day turns from Thursday to Friday when the day’s dispatch cut-off passes.</p>
+<h3 id="not-inputs">Time is not part of the key</h3>
 
-<p>But at any moment, every reader is owed the same card. Time does not choose between two cards that are both right; it replaces one with the next. That is freshness, not identity. Most changes are handled by deleting the copies when something changes: Glaze’s price updater, a separate program written in JavaScript, does that after every price change. A change that no write announces, such as the cut-off, needs another route. <a href={hrefFor('freshness')}>Freshness and invalidation</a> covers both.</p>
+<p>One thing that does change the card is left out of the key on purpose, and that’s time. The mug’s card changes when its price, rating or stock changes. Its delivery day moves from Thursday to Friday once the day’s dispatch cut-off has passed.</p>
 
-<h3 id="environments">Who else writes to the store</h3>
+<p>At any given moment, though, every reader is owed the same card. Time replaces one card with the next rather than choosing between two that are both correct. So it’s a question of how long a copy stays right, which is handled separately.</p>
 
-<p>One more input comes from where the code runs. Glaze’s staging servers run the same code against a test database, where the mug is priced at £1 so that testers can buy it cheaply. Point staging at the production Redis, by a mistake in a setting, and both build <code>card:v1:glaze:mug:en-GB:GBP</code>. If staging fills first, customers are shown the £1 test price. Nothing fails, because the key is exactly right for the request; it just says nothing about who built the answer.</p>
+<p>Most changes are dealt with by deleting the cached copies when the data changes. Glaze’s price updater, a separate program written in JavaScript, deletes the mug’s cards after every price change. A change that nothing writes, like the cut-off passing, needs another approach, and <a href={hrefFor('freshness')}>Freshness and invalidation</a> covers both.</p>
+
+<h3 id="environments">Other environments writing to the same store</h3>
+
+<p>One input comes from where the code is running. Glaze’s staging servers run the same code as production, against a test database in which the mug costs £1 so that testers can buy it cheaply. Suppose a mistake in a setting points staging at the production Redis. Both now build <code>card:v1:glaze:mug:en-GB:GBP</code>, and if staging happens to fill the card first, customers see the £1 test price. Nothing fails along the way, because the key is exactly right for the request. It just says nothing about who built the answer.</p>
 
 <KeyFigure kind="shared" number={4} />
 
-<p>Glaze’s defence is to give every environment its own Redis. Where programs or environments do share one store, each puts its own name at the front of every key, such as <code>staging:</code> or <code>prod:</code>, as Django’s <code>KEY_PREFIX</code> setting does.</p>
+<p>Glaze’s defence is to give each environment its own Redis. Where programs or environments do have to share one store, each can put its own name at the start of every key, such as <code>staging:</code> or <code>prod:</code>. Django’s <code>KEY_PREFIX</code> setting exists for exactly this.</p>
 
 <h2 id="query-keys">Keys for queries with options</h2>
 
-<p>The cheap-products list on Glaze’s home page is a query with options: products under £21, cheapest first, 24 at a time. Even with an index the query runs on every visit to the busiest page, so Glaze caches the list: the 24 product ids in order, whose cards the page then fetches. There is a price limit, <code>under</code>, a <code>sort</code> order, a <code>page</code> and a page <code>size</code>, each with a default when it is missing. An address makes a poor key for this, because one question can be written in many ways. These four addresses all ask for the home page’s list:</p>
+<p>Glaze’s home page shows a list of cheap products, everything under £21, cheapest first and 24 at a time. Even with a good index, that query would otherwise run on every visit to the busiest page on the site. So Glaze caches the list, which is just the 24 product ids in order.</p>
+
+<p>The query has four options, and each has a default if the address leaves it out. There’s a price limit, <code>under</code>, a <code>sort</code> order, a <code>page</code> and a page <code>size</code>. The address makes a poor key, because the same question can be written in several ways. All four of these ask for the home page’s list:</p>
 
 <ul>
 <li><code>?under=21&amp;sort=price</code></li>
@@ -199,142 +208,160 @@ def test_same_list_same_key():
 <li><code>?under=21&amp;sort=price&amp;utm_source=mail</code></li>
 </ul>
 
-<p>Key on the address as it arrives, and Glaze builds the same list four times and keeps four copies. A common fix is to sort the parameters before building the key. That merges the first two addresses and leaves the others apart, because sorting text knows nothing about defaults, number formats or ignored parameters. And it can go wrong in the other direction too.</p>
+<p>Key on the address as it arrives and Glaze builds the same list four times and keeps four copies. A common fix is to sort the parameters before making the key. That merges the first two addresses. But sorting text knows nothing about defaults, or that <code>21</code> and <code>21.00</code> are the same number, or that <code>utm_source</code> has nothing to do with the list. So the other two stay separate. Worse, sorting can merge addresses that ought to stay apart.</p>
 
-<p>Glaze’s list can be sorted by more than one field. <code>sort=price&amp;sort=name</code> means cheapest first, and among equal prices, by name. <code>sort=name&amp;sort=price</code> means alphabetical, with price only breaking ties. Those are different lists. Sort the whole <code>name=value</code> pairs as text, as Python’s <code>sorted(parse_qsl(…))</code> does, and both addresses become <code>sort=name&amp;sort=price&amp;under=21</code>. One reader is then given the other reader’s list. The tidying that was meant to save fills has made a collision.</p>
+<p>Glaze’s list can be sorted on more than one field. <code>sort=price&amp;sort=name</code> means cheapest first, with products at the same price in alphabetical order. <code>sort=name&amp;sort=price</code> means alphabetical, with price used only to break ties. Those are two different lists. If you sort the whole <code>name=value</code> pairs as text, as Python’s <code>sorted(parse_qsl(…))</code> does, both addresses turn into <code>sort=name&amp;sort=price&amp;under=21</code>. Whoever asks second is then given the first person’s list.</p>
+
+<p>JavaScript’s <code>URLSearchParams.sort()</code> sorts by name only and keeps repeated parameters in their original order, so it doesn’t make this particular mistake. It still knows nothing about defaults or number formats, though.</p>
 
 <KeyFigure kind="query" number={5} />
 
-<p>A canonical form has to follow the query’s meaning, and the code that knows the meaning is the code that runs the query. So Glaze parses the address once, into the query the database will actually run: a price limit in whole pence, the sort fields in order, and the page and size, with defaults filled in. The database query and the key are both built from that parsed value.</p>
+<p>To get exactly one key per list, the key has to follow what the query means, and the code that knows what it means is the code that runs it. So Glaze parses the address once, into the query the database will actually run. That’s a price limit in whole pence, the sort fields in the order given, and the page and size, with the defaults filled in. Both the database query and the key are built from that parsed value.</p>
 
 <Code code={listCode} lang="python" theme="css-variables" />
 
-<p>All four of the home page’s addresses now make the same key, <code>list:v1:glaze:en-GB:GBP:under=2100:sort=price:page=1:size=24</code>, while the two sort orders stay apart as <code>sort=price,name</code> and <code>sort=name,price</code>. The price is read as an exact decimal and turned into whole pence, because floating point is a trap here: in Python, <code>int(0.29 * 100)</code> is 28, not 29.</p>
+<p>Now all four of the home page’s addresses make the same key, <code>list:v1:glaze:en-GB:GBP:under=2100:sort=price:page=1:size=24</code>, and the two sort orders stay apart as <code>sort=price,name</code> and <code>sort=name,price</code>. The price is read as an exact decimal and turned into whole pence, because floating point gets this wrong in a way that’s easy to miss. In Python, <code>int(0.29 * 100)</code> is 28.</p>
 
-<p>Fold the variations that real traffic produces, and leave rare equivalences as separate keys: an extra copy costs one more fill, but a wrong merge costs a wrong answer.</p>
+<p>You don’t have to fold every possible equivalence into one key. Fold the variations that real traffic produces and let rare ones have keys of their own, because an extra copy costs one more fill, whereas a wrong merge gives someone the wrong answer.</p>
 
-<h2 id="encoding">Encoding the parts so different inputs never meet</h2>
+<h2 id="encoding">Encoding the parts so different requests can’t share a key</h2>
 
-<p>So far the parts have been joined with colons. That is safe for the card and the list, because every part comes from a restricted set: names of lower-case letters, digits and hyphens, short lists of locales and currencies, sort fields checked against a list, and numbers. None can contain a colon, so a colon always marks a boundary.</p>
+<p>So far the parts have been joined with colons. That’s safe for the card and the list, because every part comes from a restricted set. Shop and product names are made of lower-case letters, digits and hyphens. Locales, currencies and sort fields are checked against short lists, and the rest are numbers. None of them can contain a colon, so a colon always marks the boundary between two parts.</p>
 
-<p>Free text breaks that. Glaze’s search box takes a search term, and results can be narrowed to a tag that shoppers type in themselves. Every search key starts with the same readable prefix, <code>search:v1:glaze:en-GB:GBP</code>. Join the term and tag after it with colons, and a search for <code>blue:mug</code> tagged <code>gift</code> makes <code>search:v1:glaze:en-GB:GBP:blue:mug:gift</code>. So does a search for <code>blue</code> tagged <code>mug:gift</code>. Two different searches make one key, and whichever is cached first is served to both.</p>
+<p>Free text breaks that. Glaze has a search box, and shoppers can narrow their results to a tag, which they also type in themselves. Every search key starts with the same readable prefix, <code>search:v1:glaze:en-GB:GBP</code>, and the term and tag are added after it. A search for <code>blue:mug</code> tagged <code>gift</code> makes <code>search:v1:glaze:en-GB:GBP:blue:mug:gift</code>. So does a search for <code>blue</code> tagged <code>mug:gift</code>. Two different searches share a key, and whichever is cached first is served to both.</p>
 
 <KeyFigure kind="encoding" number={6} />
 
-<p>The inputs come from the public, so anyone can choose text that builds a key someone else will ask for. In a cache-aside cache, the request that misses decides what is stored, so a deliberate collision lets an outsider choose the answer the next reader receives. That is <strong>cache poisoning</strong>, and any key built from what the public types has to be safe against it.</p>
+<p>Because that text comes from the public, anyone can choose text that builds a key someone else is going to ask for. In a cache-aside cache, the request that misses decides what gets stored. A deliberate collision therefore lets an outsider decide what the next reader sees. That’s <strong>cache poisoning</strong>, and any key built from what the public types has to be safe against it.</p>
 
-<p>There are two dependable ways to make sure different parts can never make the same key. The first is to <strong>escape</strong> each part, so the separator cannot appear inside it. Percent-encoding turns a colon into <code>%3A</code>, so the two searches end in <code>blue%3Amug:gift</code> and <code>blue:mug%3Agift</code>. The second is to write the parts as a <strong>structured value</strong>, such as a JSON array of strings and whole numbers. <code>["blue:mug","gift"]</code> and <code>["blue","mug:gift"]</code> are different text, because the quotes mark where each part begins and ends.</p>
+<p>There are two dependable ways to make sure different parts can never produce the same key. One is to <strong>escape</strong> each part so that the separator can’t appear inside it. Percent-encoding turns a colon into <code>%3A</code>, so the two searches end in <code>blue%3Amug:gift</code> and <code>blue:mug%3Agift</code>. The other is to write the parts as a <strong>structured value</strong>, such as a JSON array of strings and whole numbers. <code>["blue:mug","gift"]</code> and <code>["blue","mug:gift"]</code> are different text, because the quotes show where each part starts and ends.</p>
 
 <h3 id="digests">Long keys and digests</h3>
 
-<p>Free text is also long, and caches have limits: Memcached refuses a key longer than 250 characters, or one containing spaces. So Glaze keeps the search key’s readable prefix and replaces the free text with a <strong>digest</strong>, the SHA-256 hash of the structured value. The key becomes <code>search:v1:glaze:en-GB:GBP:38f301ac…</code>, with 64 hexadecimal digits at the end: always the same length, and safe for any cache.</p>
+<p>Free text can also be long, and caches have limits. Memcached refuses a key longer than 250 characters, or one with a space in it. So Glaze keeps the readable prefix of the search key and replaces the free text with a <strong>digest</strong>, the SHA-256 hash of the structured value. The key becomes <code>search:v1:glaze:en-GB:GBP:38f301ac…</code>, ending in 64 hexadecimal digits. That’s always the same length, and safe in any cache.</p>
 
-<p>The rule is whether the code controls a part’s length and characters. Parts from short fixed lists stay readable. Parts the public decides go into the digest. Before hashing, the code lower-cases and trims the term and the tag, because Glaze’s search ignores case and outer spaces, and writes accented letters in one Unicode form, NFC, because an <code>é</code> can arrive as one character or as an <code>e</code> and a combining accent.</p>
+<p>Which parts stay readable depends on whether your code controls their length and characters. Parts that come from short fixed lists can stay as they are, and parts the public decides go into the digest.</p>
+
+<p>Before hashing, Glaze lower-cases the term and the tag and trims spaces from their ends, because its search ignores case and outer spaces anyway. It also writes accented letters in one Unicode form, NFC. An <code>é</code> can arrive either as one character or as an <code>e</code> followed by a combining accent, and the two would otherwise hash differently.</p>
 
 <Code code={searchCode} lang="python" theme="css-variables" />
 
-<p>Hash the structured value, never the joined string, because the joined text of the two searches is identical and so is its hash. Use a hash with plenty of bits: with SHA-256’s 256 the chance of two requests sharing a digest is negligible, and with 32 it is not. Log the structured value beside the digest, because the digest hides it.</p>
+<p>Hash the structured value and never the joined string, because the joined strings of the two searches are identical and so are their hashes. Use a hash with plenty of bits. With SHA-256’s 256 bits the chance of two requests sharing a digest is negligible, and with 32 bits it isn’t. And log the structured value next to the digest, because once it’s hashed you can’t read it back.</p>
 
 <h3 id="framework-keys">Keys your framework builds</h3>
 
-<p>Much caching code never builds a key by hand. A decorator or annotation caches a function’s result, and the framework builds the key. Those keys answer to the same two-part rule, and they break it in predictable ways.</p>
+<p>A lot of caching code never builds a key by hand. You put a decorator or an annotation on a function, and the framework caches its result under a key it makes for you. Those keys can go wrong in the same two ways.</p>
 
-<p>Spring’s <code>@Cacheable</code>, by default, builds the key from the method’s arguments and nothing else. The method is not part of it. So two methods that cache into the same named cache and take the same argument build the same key. If Glaze’s card and the mug’s reviews were both cached in a cache called <code>products</code> and looked up by the product, the reviews method could be handed the card. The same default fails the other way too, because every argument goes into the key, including flags that only change how the lookup is done.</p>
+<p>Spring’s <code>@Cacheable</code>, for example, builds its default key from the method’s arguments and nothing else. The method itself isn’t part of it. So two methods that cache into the same named cache and take the same argument build the same key. If Glaze’s card and the mug’s reviews were both cached in a cache called <code>products</code> and looked up by product, the reviews method could be handed the card.</p>
+
+<p>The same default goes wrong the other way as well, because every argument goes into the key, including flags that only change how the lookup is done.</p>
 
 <KeyFigure kind="framework" number={7} />
 
-<p>Python’s <code>functools.lru_cache</code> keeps one cache per function, so two functions never meet. Django’s page cache keys a page on its full address, so Glaze’s four cheap-products addresses would be four copies. So treat a generated key like your own: find out what it is made of, by reading the documentation or logging one, and apply both halves of the rule. Where the default falls short, you can write the key yourself, as Spring’s <code>key</code> attribute does.</p>
+<p>Other tools make other choices. Python’s <code>functools.lru_cache</code> keeps a separate cache for each function, so two functions never meet. Calling one with its keyword arguments in a different order may store the same result twice, though. Django’s page cache keys a page on its full address, so Glaze’s four cheap-products addresses would be four copies.</p>
 
-<h2 id="access">Access: a key separates audiences, never grants permission</h2>
+<p>Whatever you use, find out what a generated key is made of, by reading the documentation or logging one, and check it as you would your own. Where the default falls short you can usually supply the key yourself, as Spring’s <code>key</code> attribute lets you do.</p>
 
-<p>Glaze has trade customers, businesses that buy in bulk and see trade prices. To them the mug costs £16. Their card is a different answer from the public card, so the audience is an input. It joins the card’s context as a new field, and the key gains a new last part: <code>card:v1:glaze:mug:en-GB:GBP:public</code> and, beside it, <code>card:v1:glaze:mug:en-GB:GBP:trade</code>. From here on the card’s context has five fields and its key seven parts.</p>
+<h2 id="access">Access: a key separates audiences but doesn’t grant permission</h2>
 
-<p>The part names the audience, not the customer. Every trade customer sees the same card, so they can all share one copy. Key by the largest group whose members all get the same answer.</p>
+<p>Glaze also sells to trade customers, businesses that buy in bulk and get trade prices. For them the mug costs £16. Their card is a different answer from the public one, so the audience is an input. It joins the card’s context as a new field, and the key gains a new last part. There’s <code>card:v1:glaze:mug:en-GB:GBP:public</code> and, beside it, <code>card:v1:glaze:mug:en-GB:GBP:trade</code>. From here on the context has five fields and the key seven parts.</p>
 
-<p>Where the audience comes from matters even more. Glaze works it out on the server from the signed-in account: <code>trade</code> for a verified trade account, <code>public</code> for everyone else. Suppose instead it came from an <code>audience=trade</code> parameter that trade pages add to their links. The key would still work perfectly, and that is the problem. A member of the public who adds the parameter builds the trade key, finds the trade card and sees £16. The cache did exactly what the key asked.</p>
+<p>The new part names the audience rather than the individual customer. Every trade customer sees the same card, so they can all share one copy. In general you want to key by the largest group whose members all get the same answer.</p>
+
+<p>Where the audience comes from matters even more than what it’s called. Glaze works it out on the server from the account the reader is signed in with. A verified trade account gets <code>trade</code>, and everyone else gets <code>public</code>.</p>
+
+<p>Imagine instead that it came from an <code>audience=trade</code> parameter that the trade pages add to their links. The key would work perfectly well, which is the trouble. A member of the public who adds the parameter to an address builds the trade key, finds the trade card in the cache and sees the £16 price. The cache has done exactly what the key asked of it.</p>
 
 <KeyFigure kind="audience" number={8} />
 
-<p>So hold this line. A key separates audiences, but it never decides who belongs to one. That decision is a permission check. It happens in the application, before the key is built, using an identity the application has verified. The cache cannot help: an entry is there whoever asks, and a hit has checked nothing. The same goes for answers only some people may see at all, such as a preview of a product before it goes on sale. Code that simply returned a staff copy whenever one was cached would show it to anyone who guessed its address.</p>
+<p>A key can keep audiences apart, but it can’t decide who belongs to which audience. That’s a permission check. It has to happen in the application, before the key is built, using an identity the application has verified. The cache can’t help with it, because an entry is there for whoever asks and a hit hasn’t checked anything.</p>
+
+<p>The same applies to answers that only some people may see at all, such as a preview of a product before it goes on sale. Code that simply returned the staff copy whenever one was cached would show it to anyone who found the right address.</p>
 
 <h3 id="personal-data">Personal data in a shared answer</h3>
 
-<p>The opposite mistake leaks private data. Suppose the card greets a signed-in customer, “Hello, Alice, 2 in your basket”, and is still saved under the public key. The next customer to open the mug’s page is greeted as Alice. Valve described this kind of failure after Christmas Day 2015: a caching configuration “incorrectly cached web traffic for authenticated users”, and pages generated for about 34,000 users may have been shown to others.</p>
+<p>The opposite mistake leaks private data. Suppose the card greets a signed-in customer, “Hello, Alice, 2 in your basket”, and is still saved under the public key. The next person to open the mug’s page is greeted as Alice. Steam had exactly this on Christmas Day 2015. Valve said afterwards that a caching configuration had “incorrectly cached web traffic for authenticated users”, and that pages generated for about 34,000 users may have been shown to others.</p>
 
-<p>The fix is to keep personal parts out of shared answers. Glaze caches the public card under its public key and adds the greeting and basket for each request. Where a personal answer is worth caching, it gets a key with the customer’s ID, which, like the audience, comes from the verified session and never from the address.</p>
+<p>The fix is to keep personal parts out of shared answers. Glaze caches the public card under the public key and adds the greeting and basket to each response separately. Sometimes a personal answer is worth caching on its own. Then it gets a key with the customer’s ID in it, and like the audience, that ID comes from the verified session and never from the address.</p>
 
 <h2 id="format-versions">Format versions and rolling deploys</h2>
 
-<p>So far the key has been built. The sections from here are about keeping a key scheme right once it is running; read them when you meet the problem.</p>
+<p>Glaze deploys new code to its twenty servers a few at a time, so for several minutes old and new code run side by side, sharing one cache. Suppose the new release changes what a card holds. The old card stores the price as text in pounds, <code>"20.00"</code>. The new one stores whole pence and a currency, <code>2000</code> and <code>"GBP"</code>. Both are saved under the same key.</p>
 
-<p>Glaze deploys new code to its twenty servers a few at a time. For several minutes, old and new code run side by side, sharing one cache. Suppose the new code changes what the card holds. The old card stores the price as text in pounds, <code>"20.00"</code>. The new card stores whole pence and a currency, <code>2000</code> and <code>"GBP"</code>. Both are saved under the same key.</p>
+<p>Here’s what happens when the two meet. A new server builds the mug’s card and saves 2000. An old server reads it, takes 2000 to mean pounds, and shows the mug at £2,000. Later, once that copy has expired, an old server saves <code>"20.00"</code>. A new server expects a whole number and can’t read it, so its request fails. Nothing in the key told the two versions apart.</p>
 
-<p>Watch the two versions meet. A new server builds the mug’s card and saves 2000. An old server reads it, takes 2000 to be pounds and shows the mug at £2,000. Later, once that copy has expired, an old server saves <code>"20.00"</code>. A new server, expecting a whole number, cannot read it, and its request fails. Nothing in the key told the two versions apart.</p>
+<p>Glaze uses two defences together. The first is a check inside the value. Every card records its format, as <code>"format": 2</code>, and a reader that finds an entry in a format it doesn’t know treats it as a miss. It builds the card from the database and returns it, but it leaves the entry where it is. If each reader saved its own format over an entry it couldn’t use, old and new servers would keep replacing each other’s copies, and every request would miss.</p>
 
-<p>Glaze has two defences, and uses both. The first is a check inside the value: cards carry their format, as <code>"format": 2</code>, and an entry in a format the reader does not know is treated as a miss. The reader builds the card from the database and returns it, but leaves the entry where it is, because if each reader saved its own format over an entry it cannot use, old and new servers would keep replacing each other’s copies and every request would miss.</p>
-
-<p>The second is a version in the key. The new code builds <code>card:v2:glaze:mug:…</code> and the old code <code>card:v1:glaze:mug:…</code>, so each version reads and fills only its own entries. The figure plays six requests four ways: one key with no check, the two ways of refusing, and the version in the key. Halfway through, the copies expire.</p>
+<p>The second is a version in the key. The new code builds <code>card:v2:glaze:mug:…</code> and the old code <code>card:v1:glaze:mug:…</code>, so each version reads and fills only its own entries.</p>
 
 <KeyFigure kind="deploy" number={9} />
 
-<p>The version in the key has a cost during the deploy: each copy of the mug’s card is built twice, once in each format. Once every server runs the new code, nothing reads the old entries, and they expire on their own. Glaze keeps the check as well, because the version in the key depends on someone remembering to change it, and the check protects only readers that already contain it. So it goes in with the very first version, which is why even Glaze’s first cards say <code>"format": 1</code>.</p>
+<p>The version in the key costs something during the deploy, because each copy of the mug’s card is built twice, once in each format. Once every server runs the new code, nothing reads the old entries any more and they expire by themselves.</p>
 
-<p>Change the version whenever an old reader would misread a new entry, or a new reader an old one, including a change of meaning without a change of shape, such as prices that start to include tax. A new version empties the cache for that kind of answer: a brief rise in fills for a card that lives 30 seconds, a cold start for an expensive answer with heavy traffic.</p>
+<p>Glaze keeps the check in the value as well, for two reasons. The version in the key depends on someone remembering to change it. And the check protects only readers that already contain it, which is why it went in with the very first release. Even Glaze’s first cards say <code>"format": 1</code>.</p>
 
-<p>The price updater’s deletes must cover every version still being read, <code>v1</code> and <code>v2</code> during the deploy and again after a rollback, or an old server can serve the old price until its copy expires. Glaze keeps the live versions in one setting that the servers and the updater both read.</p>
+<p>Change the version whenever an old reader would misread a new entry or a new reader an old one. That includes a change of meaning without any change of shape, such as prices that start to include tax. A new version empties the cache for that kind of answer. For a card that lives 30 seconds that means a brief rise in fills, but for an expensive answer with heavy traffic it means a cold start.</p>
+
+<p>The price updater has to delete every version that’s still being read, which means <code>v1</code> and <code>v2</code> during the deploy, and again after a rollback. Otherwise an old server can keep serving the old price until its copy expires. Glaze keeps the list of live versions in one setting, <code>LIVE_CARD_FORMATS</code>, which the servers and the updater both read.</p>
 
 <h2 id="absence">Caching absence</h2>
 
-<p>Not every request finds a product. Old links still point to a teapot Glaze stopped selling years ago, people mistype addresses, and crawlers walk through product names. For each of these, the server misses, asks the database and gets nothing back. With nothing to save, the next request misses too, and so does every one after it.</p>
+<p>Not every request finds a product. Old links still point to a teapot Glaze stopped selling years ago, people mistype addresses, and crawlers try product names to see what’s there. For each of these the server misses, asks the database and gets nothing back. With nothing to save, the next request for the same thing misses too, and so does every one after it.</p>
 
-<p>So Glaze caches absence as well. When the database says the teapot does not exist, Glaze saves a small entry under the teapot’s key that says so: <code>&#123;"format": 1, "found": false&#125;</code>. The next request finds it and returns “not found” without touching the database.</p>
+<p>So Glaze caches absence as well. When the database says the teapot doesn’t exist, Glaze saves a small entry under the teapot’s key saying so, <code>&#123;"format": 1, "found": false&#125;</code>. The next request finds that entry and returns “not found” without touching the database.</p>
 
 <KeyFigure kind="absence" number={10} />
 
-<p>A cached absence needs care that a cached card does not. The reader must tell the two cases apart: no entry means “ask the database”, and an entry saying “not found” means the answer is known, and it is no. Code that turns both into <code>None</code> throws the second away. An absence also ends in a way that a price change does not reveal, so the code that launches a product must delete any not-found entries under its keys. Glaze gives absence a shorter life than a card, 10 seconds against 30, so that if some path forgets the delete, a new product is hidden only briefly. And it only helps when the same missing thing is asked for again: a crawler that tries a million made-up names never asks twice, so each absence is saved, never read, and takes memory.</p>
+<p>A cached absence needs a bit more care than a cached card. The reader has to tell two cases apart. No entry means “go and ask the database”, while an entry saying “not found” means the answer is already known, and it’s no. Code that turns both into <code>None</code> throws the second away.</p>
+
+<p>An absence also ends in a way that no price change will announce, so the code that launches a product must delete any not-found entries under its keys. Glaze gives absence a shorter life than a card, 10 seconds against 30. If some path forgets that delete, a new product stays hidden only briefly.</p>
+
+<p>And caching absence helps only when the same missing thing is asked for again. A crawler that tries a million made-up names never asks for any of them twice. Each absence is saved, never read, and just takes up memory.</p>
 
 <h3 id="timeouts">A timeout is not “not found”</h3>
 
-<p>One mistake turns a database hiccup into an outage. Suppose the database is briefly overloaded and the mug’s fill times out. Code that reads the database like this cannot tell the difference:</p>
+<p>There’s one mistake here that can turn a database hiccup into an outage. Suppose the database is briefly overloaded and a fill for the mug times out. Code that reads the database like this can’t tell the difference:</p>
 
 <Code code={badRead} lang="python" theme="css-variables" />
 
-<p>A timeout and an empty result both come back as <code>None</code>, and <code>None</code> is saved as “not found”. Glaze’s most popular product now has a cached absence. At 250 views a second, about 2,500 people in the next 10 seconds are told the mug does not exist, all because of one slow query. If the database is struggling across the shop, every failed fill is saved the same way, and the cache keeps the outage going after the database recovers.</p>
+<p>A timeout and an empty result both come back as <code>None</code>, and <code>None</code> is saved as “not found”. Glaze’s most popular product now has a cached absence. At 250 views a second, about 2,500 people over the next 10 seconds are told the mug doesn’t exist, all because one query took longer than 50 milliseconds. If the database is struggling across the whole shop, every failed fill is saved the same way. The cache then keeps the outage going after the database has recovered.</p>
 
-<p>So the build must give three different outcomes, and only two may be saved. Found means save the card. Absent means save the absence. Could not tell means save nothing and treat the request as failed. Absent has a strict meaning: the database ran the query and returned no rows. A timeout, a refused connection, an error, or a card missing a piece that failed to load all mean “could not tell”.</p>
+<p>So the build has to report three outcomes, and only two of them may be saved. Found means save the card. Absent means save the absence. Couldn’t tell means save nothing and treat the request as failed. Absent has a strict meaning here: the database ran the query and returned no rows. A timeout, a refused connection or any other error counts as “couldn’t tell”, and so does a card missing a piece that failed to load.</p>
 
 <Code code={goodRead} lang="python" theme="css-variables" />
 
-<p>DNS draws the same line. RFC 2308 lets a resolver remember that a server failed, but only briefly, and as a failure, never as “no such name”.</p>
+<p>DNS draws the same line. RFC 2308 lets a resolver remember that a server failed, but only briefly, and only as a failure, never as “no such name”.</p>
 
 <h2 id="testing">Testing a key scheme</h2>
 
-<p>A key scheme fails silently in both directions, so its tests have to look for each failure on purpose, rather than wait for a Trove customer to notice Glaze’s price. Glaze’s tests check four things.</p>
+<p>A key scheme fails silently in both directions, so its tests have to look for each kind of failure on purpose, rather than wait for a Trove customer to notice Glaze’s price. Glaze tests four things.</p>
 
 <ol>
-<li><strong>Every input changes the key.</strong> Change one field of the card’s context at a time and check that the key changes. This fails the day someone adds a field and forgets the key.</li>
-<li><strong>Nothing else changes it.</strong> Different ways of asking the same question, such as reordered parameters or tracking parameters, must give equal keys.</li>
-<li><strong>Different inputs never meet.</strong> Awkward values, such as separators inside parts, must give different keys, or be refused.</li>
-<li><strong>The build reads only its context.</strong> Build the same card twice while changing everything outside the context, such as the customer and the server. The cards must be identical.</li>
+<li><strong>Every input changes the key.</strong> Change one field of the card’s context at a time and check that the key changes too. This is the test that fails on the day someone adds a field and forgets to add it to the key.</li>
+<li><strong>Nothing else changes it.</strong> Different ways of asking the same question, such as reordered parameters or an added tracking parameter, must give the same key.</li>
+<li><strong>Different inputs never meet.</strong> Awkward values, such as a separator inside a part, must give different keys or be refused.</li>
+<li><strong>The build reads only its context.</strong> Build the same card twice while changing everything outside the context, such as the customer and the server, and check that the two cards are identical.</li>
 </ol>
 
 <Code code={testCode} lang="python" theme="css-variables" />
 
 <h3 id="other-programs">Keys built by another program</h3>
 
-<p>The card’s key is built in two places. The shop’s servers build it to read and fill, and the price updater builds it to delete the card. If the two disagree by a single byte, the delete removes nothing, and nothing reports a problem. Redis simply answers that it deleted 0 keys.</p>
+<p>The card’s key is built in two places. The shop’s servers build it to read and fill the card, and the price updater builds it to delete the card after a price change. If the two disagree by a single byte, the delete removes nothing and nobody is told. Redis simply replies that it deleted 0 keys.</p>
 
-<p>Here is how that happens. When the card’s key gained its new parts, the servers moved to <code>card:v1:glaze:mug:en-GB:GBP:public</code>, but the updater still deleted <code>card:glaze:mug</code>. After every price change, customers saw the old price until the copy expired. And a change now has to delete eight keys rather than one, one for each locale, currency and audience, so Glaze builds that list in one function, from the same sets the key function checks against and the live format versions. That would be impossible if a part were free text, which is one more reason to resolve values before they reach the key.</p>
+<p>Suppose that when the card’s key gained its new parts, the servers moved to keys like <code>card:v1:glaze:mug:en-GB:GBP:public</code>, but the updater carried on deleting <code>card:glaze:mug</code>. After every price change, customers would see the old price until their copy expired.</p>
+
+<p>A price change also now has to delete eight keys rather than one, one for each combination of locale, currency and audience. Glaze builds that list in one function, <code>card_keys</code>, from the same sets the key function checks against and from the live format versions. That’s only possible because every part comes from a known set, which is another reason to settle values before they reach the key.</p>
 
 <KeyFigure kind="vectors" number={11} />
 
-<p>The other half is bytes. Python’s <code>json.dumps</code> writes a space after each comma and escapes accented letters, so <code>"café"</code> comes out as <code>"caf&#92;u00e9"</code>; JavaScript’s <code>JSON.stringify</code> writes neither. Hash either, and the digests differ completely.</p>
+<p>Keys with digests are harder still, because two programs have to produce exactly the same bytes before hashing. Python’s <code>json.dumps</code> puts a space after each comma and escapes accented letters, so <code>"café"</code> comes out as <code>"caf&#92;u00e9"</code>. JavaScript’s <code>JSON.stringify</code> does neither. Hash the output of each and the two digests have nothing in common.</p>
 
-<p>So Glaze fixes the encoding in words, as compact JSON of strings and whole numbers with accented letters left as they are, and in a file of <strong>test vectors</strong>, each a set of inputs with the exact key it must produce, which both programs run. Sharing the key function as one small library is better still where the languages allow it.</p>
+<p>So Glaze pins the encoding down twice. It’s described in words, as compact JSON of strings and whole numbers with accented letters left as they are. And it’s fixed in a file of <strong>test vectors</strong>, which both programs run in their tests. Each vector is a set of inputs with the exact key it must produce. Where the languages allow it, sharing the key function as one small library is better still.</p>
 
 <h2 id="glaze-keys">Glaze’s key scheme</h2>
 
-<p>Here is where Glaze’s keys have ended up. Each was found the same way: follow the code that builds the answer, keep the values it used and drop what it ignored, then write the parts so that two different requests can never meet. None carries an environment prefix, because each of Glaze’s environments has its own Redis.</p>
+<p>These are the keys Glaze ended up with. None of them carries an environment prefix, because each of Glaze’s environments has its own Redis.</p>
 
 <div class="cache-table-scroll"><table>
 <thead><tr><th scope="col">Answer</th><th scope="col">Key</th><th scope="col">What decides it</th></tr></thead>
@@ -346,7 +373,7 @@ def test_same_list_same_key():
 </tbody>
 </table></div>
 
-<p>The keys decide which requests share a copy. They do not decide how long a copy stays right, and a price change does not by itself reach the cached list; that is <a href={hrefFor('freshness')}>Freshness and invalidation</a>.</p>
+<p>What the keys don’t settle is how long each copy stays right. A price change has to reach every card the updater knows about. It can also change which products belong in the cached cheap-products list, which no card delete touches. <a href={hrefFor('freshness')}>Freshness and invalidation</a> deals with both.</p>
 
 <section class="essay-sources" aria-labelledby="sources">
 <h2 id="sources">Sources and further reading</h2>

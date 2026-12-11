@@ -90,5 +90,5 @@ export const query = makeScene({
   alt: alts.raw,
   altFor: v => alts[v] ?? alts.raw,
   textAlternative: `${alts.raw} ${alts.sorted} ${alts.parsed}`,
-  caption: 'Six addresses for three different lists. The figure leaves out the start of each key, list:v1:glaze:en-GB:GBP, which is the same for all six. Only the parsed query gives one key per list.',
+  caption: 'Six addresses that ask for three different lists, keyed three ways. Every key starts with list:v1:glaze:en-GB:GBP, which is left out here. Only the parsed query gives each list exactly one key.',
 });
