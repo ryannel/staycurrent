@@ -54,7 +54,7 @@ function drawEvicted(t, small) {
     if (small) labels += text(X0, cy + 24, `${E.left} were left ${E.seconds} s later.`, { size: 16, anchor: 'start' });
     labels += text(X0, cy + (small ? 54 : 30), `evicted_keys ${fmt(E.evicted)} · expired_keys ${E.expired}`, { size: 15, anchor: 'start', colour: '--muted' });
   }
-  if (t >= 0.9) labels += outcomeLine(W, H, ['Its 30 seconds were a limit, not a reservation', '30 s was a limit, not a reservation'], small);
+  if (t >= 0.9) labels += outcomeLine(W, H, ['Saved for 30 seconds, gone after 2', 'Saved for 30 s, gone after 2'], small);
   return svg(lines + marks + labels, small, W, H);
 }
 
@@ -150,18 +150,18 @@ function drawDead(t, small) {
   rows.forEach(([s, c, w], i) => { labels += text(tx, ty + 36 + i * 32, s, { size: 16, colour: c, weight: w, anchor: 'start' }); });
   // Key.
   const ky = small ? ty + 36 + rows.length * 32 + 20 : ty + 36 + rows.length * 32 + 30;
-  [['--cache', 'valid', 'fill'], ['--muted', 'expired, not yet freed', 'fill'], ['--miss', 'valid, evicted', 'line']].forEach(([c, label, kind], i) => {
+  [['--cache', 'valid', 'fill'], ['--muted', 'expired, not yet freed', 'fill'], ['--miss', 'valid, evicted', 'line'], ['--muted', 'expired, evicted', 'dash']].forEach(([c, label, kind], i) => {
     const kx = tx, kyy = ky + i * 28;
-    marks += kind === 'fill' ? `<rect x="${kx}" y="${kyy - 13}" width="16" height="16" rx="2" fill="var(${c})"/>` : `<rect x="${kx}" y="${kyy - 13}" width="16" height="16" rx="2" fill="none" stroke="var(${c})" stroke-width="1.4"/>`;
+    marks += kind === 'fill' ? `<rect x="${kx}" y="${kyy - 13}" width="16" height="16" rx="2" fill="var(${c})"/>` : `<rect x="${kx}" y="${kyy - 13}" width="16" height="16" rx="2" fill="none" stroke="var(${c})" stroke-width="1.4"${kind === 'dash' ? ' stroke-dasharray="3 2"' : ''}/>`;
     labels += text(kx + 26, kyy + 1, label, { size: 15, anchor: 'start', colour: '--muted' });
   });
-  const H = small ? ky + 3 * 28 + 60 : Y0 + gridH + 80;
-  if (t >= 0.9) labels += outcomeLine(W, H, ['Dead copies kept their room while valid ones were evicted', 'Valid copies went; dead ones stayed'], small);
+  const H = small ? ky + 4 * 28 + 60 : Math.max(Y0 + gridH + 80, ky + 4 * 28 + 50);
+  if (t >= 0.9) labels += outcomeLine(W, H, [`${fmt(D.validLost)} of the ${fmt(D.evicted)} keys evicted were still valid`, `${fmt(D.validLost)} of ${fmt(D.evicted)} evicted were valid`], small);
   return svg(marks + labels, small, W, H);
 }
 
 const ttlAlts = {
-  evicted: `The vase’s copy is saved with 30 seconds to live and not read again. Two seconds later ${fmt(measured.early.others)} other cards are saved into a cache with room for about ${fmt(measured.room32)}, and the vase’s copy is evicted with ${Math.round(30 - measured.early.seconds)} seconds left; its next request misses and builds it again. The vase’s next request, at 9 seconds, misses and builds a new copy, which may live 30 seconds from then, to 39 seconds. In the test, of ${fmt(measured.early.saved)} cards saved like it, ${measured.early.left} were left ${measured.early.seconds} seconds later: Redis counted ${fmt(measured.early.evicted)} evictions and no expiries.`,
+  evicted: `The vase’s copy is saved with 30 seconds to live and not read again. Two seconds later ${fmt(measured.early.others)} other cards are saved into a cache with room for about ${fmt(Math.round((measured.early.saved + measured.early.others - measured.early.evicted) / 1000) * 1000)}, and the vase’s copy is evicted with ${Math.round(30 - measured.early.seconds)} seconds left; its next request misses and builds it again. The vase’s next request, at 9 seconds, misses and builds a new copy, which may live 30 seconds from then, to 39 seconds. In the test, of ${fmt(measured.early.saved)} cards saved like it, ${measured.early.left} were left ${measured.early.seconds} seconds later: Redis counted ${fmt(measured.early.evicted)} evictions and no expiries.`,
   lingering: `Redis holds 110,000 cards: 100,000 kept for an hour and 10,000 that expire after 2 seconds. Once they expire they can no longer be read, but they still occupy memory. Thirteen seconds later, Redis’s background expiry had removed ${fmt(L.at13)} of them, and a minute later ${fmt(L.at60)}, so ${fmt(L.expiring - L.at60)} still held memory; used memory had barely moved from ${MiB(L.used0).toFixed(1)} MiB. Afterwards, reading each expired card once removed all of them, and used memory fell to ${MiB(L.usedAfterReads).toFixed(1)} MiB.`,
   dead: `Redis holds 95,000 valid cards and ${fmt(D.dead)} that have expired but not yet been freed. Its limit is lowered by 4 MiB, so it must evict. evicted_keys rises by ${fmt(D.evicted)}, but only ${fmt(D.deadEvicted)} of those were expired copies; ${fmt(D.validLost)} were valid, while ${fmt(D.deadHeld)} expired copies kept their room.`,
 };
@@ -174,5 +174,5 @@ export const ttl = makeScene({
   alt: ttlAlts.evicted,
   altFor: v => ttlAlts[v] ?? ttlAlts.evicted,
   textAlternative: `Evicted early: ${ttlAlts.evicted} Expired, still in memory: ${ttlAlts.lingering} Evicting at the limit: ${ttlAlts.dead}`,
-  caption: 'Three runs on a test Redis 7.0.15 server, measured. A copy’s lifetime says when it must go; memory decides whether it stays that long, and when its bytes are actually freed.',
+  caption: 'Three runs on a test Redis 7.0.15 server, measured: a copy evicted long before its TTL ran out, expired copies still holding memory a minute later, and a full server evicting valid copies while expired ones stayed.',
 });
