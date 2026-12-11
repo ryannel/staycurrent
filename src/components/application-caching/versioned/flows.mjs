@@ -77,7 +77,7 @@ export const reachScene = makeScene({
   alt: reachAlts.plain,
   altFor: v => reachAlts[v] ?? reachAlts.plain,
   textAlternative: `Plain fill: ${reachAlts.plain} With a fill token: ${reachAlts.token}`,
-  caption: 'The delete can only remove what is in the cache. During a fill the £20 card is in Server A’s memory, out of its reach. A token puts something of the fill in the cache, where the delete can remove it.',
+  caption: 'During a plain fill the £20 card sits in Server A’s memory, where the delete can’t reach it. With a fill token, part of the fill is in the cache from the start, and the delete removes it.',
 });
 
 // ---- The card key's states --------------------------------------------------------------
@@ -175,7 +175,7 @@ export const statesScene = makeScene({
   alt: stateAlts['publish-first'],
   altFor: v => stateAlts[v] ?? stateAlts['publish-first'],
   textAlternative: `The key is empty, holds a token, or holds a card. Reserve moves it from empty to the token; a publish whose token matches moves it from the token to the card; a delete or expiry empties it from either. Publish first: ${stateAlts['publish-first']} Delete first: ${stateAlts['delete-first']}`,
-  caption: 'A fill and a delete can meet in only two orders. If the publish lands first, the delete removes the card; if the delete lands first, the publish finds no token. Either way, no £20 is left.',
+  caption: 'The key holds nothing, a token or a card. If A’s publish lands before the delete, the delete removes the card it saved, and if the delete lands first, the publish finds no token. Both orders end without the £20 card.',
 });
 
 // ---- A token that survives a failover ------------------------------------------------
@@ -237,5 +237,5 @@ export const failoverScene = makeScene({
   alt: foAlts.token,
   altFor: v => foAlts[v] ?? foAlts.token,
   textAlternative: `Token only: ${foAlts.token} Token and run ID: ${foAlts.run}`,
-  caption: 'Losing a token is safe; getting an old one back is not. A promoted replica, or a restore from a snapshot, can hold a token that a delete already removed. Writing the server’s run ID into the token makes such a copy useless.',
+  caption: 'A promoted replica, or a restore from a snapshot, can hold a token that the delete had already removed, and A’s publish then matches it. With the server’s run ID written into the token, the old copy no longer matches.',
 });

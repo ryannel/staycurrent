@@ -92,7 +92,7 @@ export const lateSave = makeScene({
   draw: (t, v, small) => lateDraws.plain(t, small),
   alt: late.plain.alt,
   textAlternative: late.plain.alt,
-  caption: 'The mug’s card has just expired. Server A reads £20 before the price change and saves it after the delete, over Server C’s correct £22 card. Teal marks a card that matches the database; red, one that does not.',
+  caption: 'The mug’s card has just expired. Server A reads £20 before the price change and saves it after the delete, over Server C’s correct £22 card. Teal marks a card that matches the database, and red one that doesn’t.',
 });
 
 export const replay = makeScene({
@@ -104,7 +104,7 @@ export const replay = makeScene({
   alt: late.token.alt,
   altFor: v => (late[v] ?? late.token).alt,
   textAlternative: `Plain save: ${late.plain.alt} Fill token: ${late.token.alt} Delete arrives late: ${late['late-delete'].alt}`,
-  caption: 'The same schedule replayed. The fill token makes the delete revoke A’s right to save, so its late £20 is refused. A token can only act on a delete that has arrived: a late delete leaves nothing to refuse.',
+  caption: 'The same schedule with a fill token. The delete removes A’s token, so A’s late £20 is refused. If the delete arrives after A publishes, the token is still there when A saves, and £20 is served until the delete comes.',
 });
 
 // ---- Look-alikes that pass a fill-and-read-back test -------------------------------
@@ -189,7 +189,7 @@ export const lookalikes = makeScene({
   alt: alikes.check.alt,
   altFor: v => (alikes[v] ?? alikes.check).alt,
   textAlternative: Object.entries({ 'Check, then write': 'check', 'Reserve after reading': 'after', WATCH: 'watch', 'A separate lock': 'lock' }).map(([k, v]) => `${k}: ${alikes[v].alt}`).join(' '),
-  caption: 'Four guards that pass a test which fills the card and reads it back, because in that test nothing happens between the read and the save. Each lets £20 back in once a delete lands there.',
+  caption: 'Four guards that pass a test which fills the card and reads it back, since in that test nothing happens between the read and the save. Each one lets £20 back in when a delete lands in between.',
 });
 
 // ---- How long a fill token lives -----------------------------------------------------
@@ -257,7 +257,7 @@ export const lifetime = makeScene({
   alt: life.slow.alt,
   altFor: v => (life[v] ?? life.slow).alt,
   textAlternative: `A slow fill: ${life.slow.alt} A crashed server: ${life.crash.alt} A failed fill: ${life.release.alt}`,
-  caption: 'The token’s lifetime never makes a wrong save possible; it decides how much work is wasted. Too short, and slow fills lose their token. Too long, and a crashed server stops anyone saving the card. A fill that fails gives its token back at once.',
+  caption: 'What a token’s lifetime costs. A fill slower than the lifetime loses its token, and the database reads the mug twice. A crashed server’s token makes every request miss until it expires. A fill that fails gives its token back, so the next request can fill straight away.',
 });
 
 // ---- Comparing source revisions ------------------------------------------------------
@@ -329,7 +329,7 @@ export const revisions = makeScene({
   alt: revs.remembered.alt,
   altFor: v => (revs[v] ?? revs.remembered).alt,
   textAlternative: `Revision remembered: ${revs.remembered.alt} Record lost: ${revs.lost.alt} Redis restarts: ${revs.restart.alt}`,
-  caption: 'The cache remembers the newest revision it has heard of and refuses anything older. A record it has lost must not read as “nothing heard”; the server’s run ID tells fills that began before a restart from those that began after.',
+  caption: 'The cache keeps the newest revision it has heard of and refuses older cards. If the record is lost, the script reads it as “nothing heard” and saves £20, unless a changed run ID shows that Redis restarted after the fill began.',
 });
 
 // ---- xmin against a revision column ------------------------------------------------------
