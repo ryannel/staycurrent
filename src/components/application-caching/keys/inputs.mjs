@@ -140,5 +140,5 @@ export const inputs = makeScene({
   alt: alts.fr,
   altFor: v => alts[v] ?? alts.fr,
   textAlternative: `${alts.fr} ${alts.gb}`,
-  caption: 'The values the build uses become one context. The key is built from that context before the cache is asked, and on a miss the build reads the same context, so the two cannot disagree. Whether it is in stock and the delivery day are read for the product alone, so they add no parts; the customer, the tracking parameter and the request ID make no difference to the card.',
+  caption: 'A reader’s request for the mug’s card. The values the build will use are gathered into one context first, the key is made from that context before the cache is asked, and on a miss the build reads the same context. Stock and the delivery day are read for the product alone, and the customer, the tracking parameter and the request ID make no difference to the card.',
 });

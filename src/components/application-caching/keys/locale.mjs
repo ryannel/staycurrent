@@ -86,5 +86,5 @@ export const locale = makeScene({
   alt: alts.raw,
   altFor: v => alts[v] ?? alts.raw,
   textAlternative: `${alts.raw} ${alts.resolved}`,
-  caption: 'Six ways of asking for two cards. Resolved to the locale the build will use, they make one key per card.',
+  caption: 'Six Accept-Language headers for the two cards Glaze writes. Keyed on the raw header they make six keys; settled first to the locale the build will use, they make two.',
 });

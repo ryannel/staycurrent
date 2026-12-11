@@ -95,5 +95,5 @@ export const encoding = makeScene({
   alt: alts.join,
   altFor: v => alts[v] ?? alts.join,
   textAlternative: `${alts.join} ${alts.escape} ${alts.digest}`,
-  caption: 'Two different searches, each joined behind the same readable prefix. Joined with colons, they make one key; escaped, or encoded and hashed, they make two. The digests are cut short here; each is 64 hexadecimal digits.',
+  caption: 'Two different searches behind the same readable prefix. Joined with colons they make one key; escaped, or encoded and hashed, they make two. The digests are cut short here, and each is really 64 hexadecimal digits.',
 });

@@ -23,7 +23,9 @@ const tallies = {
   sorted: ['4 keys, and one of them is wrong', 'two different sort orders share a key', '--miss'],
   parsed: ['3 keys for 3 different lists', 'one copy of each, and none shared wrongly', '--cache'],
 };
-const IDS = ['--c1', '--c2', '--c3', '--c0', '--muted', '--db'];
+// Colour says which list a key holds: the home page's list, then the two two-field
+// sorts. A key that holds two different lists is the failure colour.
+const LISTS = ['--c1', '--c3', '--c2'];
 
 function draw(t, variant, small) {
   const keys = keysFor[variant] ?? keysFor.raw;
@@ -38,7 +40,7 @@ function draw(t, variant, small) {
   const KX = small ? 26 : 736;
   // A key is wrong when addresses with different meanings share it.
   const wrong = k => new Set(keys.map((kk, i) => kk === k ? MEANING[i] : null).filter(m => m !== null)).size > 1;
-  const colourOf = k => wrong(k) ? '--miss' : IDS[distinct.indexOf(k) % IDS.length];
+  const colourOf = k => wrong(k) ? '--miss' : LISTS[MEANING[keys.indexOf(k)]];
   const at = i => 0.6 + i * 0.85;
   let s = text(AX, small ? 22 : 24, 'Address', { size: small ? 17 : 18, weight: 600, anchor: 'start', colour: '--muted' });
   if (small) s += text(W - 16, 22, 'Key', { size: 17, weight: 600, anchor: 'end', colour: '--muted' });
@@ -90,5 +92,5 @@ export const query = makeScene({
   alt: alts.raw,
   altFor: v => alts[v] ?? alts.raw,
   textAlternative: `${alts.raw} ${alts.sorted} ${alts.parsed}`,
-  caption: 'Six addresses for three different lists. The figure leaves out the start of each key, list:v1:glaze:en-GB:GBP, which is the same for all six. Only the parsed query gives one key per list.',
+  caption: 'Six addresses that ask for three different lists, keyed three ways. Colour shows which list a key holds. Every key starts with list:v1:glaze:en-GB:GBP, which is left out here. Only the parsed query gives each list exactly one key.',
 });
