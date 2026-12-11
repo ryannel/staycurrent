@@ -27,4 +27,5 @@ with a preview, for the owner to read before anything is published.
 
 | Stage | State |
 |---|---|
-| Example names chosen and applied | in progress |
+| Example names chosen and applied | done: Glaze (main shop) and Trove (second), with their forms in code and keys recorded in the example file; labs and late-save test rerun |
+| Rewrites (Opus, medium), nine articles | in progress, branches `c3/<key>` |
