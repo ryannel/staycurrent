@@ -388,8 +388,10 @@ function drawRollout(t, variant, small) {
   s += poly(pts, DB, 2);
   const peak = Math.max(...series), at = series.indexOf(peak);
   const refused = data.rolloutRefused[v].reduce((a, b) => a + b, 0);
-  const shown = refused > 5000 ? `about ${fmt(Math.round(refused / 1000) * 1000)} refused` : `${fmt(Math.round(refused / 10) * 10)} refused`;
-  const label = refused > 5000 ? (small ? shown : `a minute at the limit, ${shown}`) : refused ? `${fmt(peak)} a second, ${shown}` : `peak ${fmt(peak)} a second, none refused`;
+  // A minute at the limit is the same state as an unreachable cache, so it is labelled as
+  // that is in the text: three requests in five refused.
+  const shown = `${fmt(Math.round(refused / 10) * 10)} refused`;
+  const label = refused > 5000 ? (small ? '3 in 5 refused' : 'a minute at the limit, 3 in 5 refused') : refused ? `${fmt(peak)} a second, ${shown}` : `peak ${fmt(peak)} a second, none refused`;
   // A long stretch at the limit is labelled after it ends, above the line; a peak beside it.
   const lx = refused > 5000 ? x(80) + 10 : Math.min(x(at) + 10, X1 - chipWidth(label, 14));
   const showAt = refused > 5000 ? 81 : at + 1;
@@ -401,18 +403,18 @@ function drawRollout(t, variant, small) {
   s += axis(X0, X1, y1 + 2, [0, 50, 100, 150, 200], x, v2 => `${v2} s`, { size: tick(small) });
   const H = y1 + (small ? 150 : 130);
   const outcome = {
-    once: ['About 280 refused, nearly all in the first second', 'About 280 refused'],
+    once: ['About 280 refused, most in the first second', 'About 280 refused'],
     steps: ['Builds stay below about 380 a second, and nothing is refused', 'Nothing refused'],
-    faultyOnce: ['A minute at the limit, and about 89,000 refused', 'A minute at the limit'],
+    faultyOnce: ['A minute at the limit, and three customers in five refused', 'A minute at the limit'],
     faultySteps: ['Builds rise to about 330 a second, and nothing is refused', 'Nothing refused'],
   }[v];
   return svg(s + outcomeLine(now, 8.4, W, H, outcome, small), small, W, H);
 }
 const sumRefused = v => data.rolloutRefused[v].reduce((a, b) => a + b, 0);
 const rolloutAlts = {
-  once: `Card builds a second over 200 seconds while Glaze moves to a new card format that works. All twenty servers switch at 20 seconds and every v2 key starts empty, as after a restart. With at most 20 builds in flight, ${fmt(Math.max(...data.rollout.once))} builds start in that second and about ${fmt(Math.round(sumRefused('once') / 10) * 10)} requests are refused, nearly all of them in the first second. Builds fall back within a few seconds; 30 seconds later the cards filled in the first rush expire together, and a smaller second wave of builds follows. Then builds settle near 210.`,
+  once: `Card builds a second over 200 seconds while Glaze moves to a new card format that works. All twenty servers switch at 20 seconds and every v2 key starts empty, as after a restart. With at most 20 builds in flight, ${fmt(Math.max(...data.rollout.once))} builds start in that second and about ${fmt(Math.round(sumRefused('once') / 10) * 10)} requests are refused, most of them in the first second. Builds fall back within a few seconds; 30 seconds later the cards filled in the first rush expire together, and a smaller second wave of builds follows. Then builds settle near 210.`,
   steps: `The same good release in steps: one server at 20 seconds, five at 60, ten at 100 and all twenty at 140. Builds rise a little at each step and peak at ${fmt(Math.max(...data.rollout.steps))} a second, far below the fill limit of 1,000, and nothing is refused. While half the servers use each version, builds settle around 330 a second, because each version’s cards are reused by half the traffic, so in total this costs more builds than going all at once.`,
-  faultyOnce: `A faulty release, whose new format its own readers cannot use, goes to all twenty servers at 20 seconds and is rolled back at 80 seconds. Every request needs a build, so builds sit at the fill limit for the whole minute and about ${fmt(Math.round(sumRefused('faultyOnce') / 1000) * 1000)} requests, nearly 1,500 a second, are refused. The rollback is a cold start too, because the old cards expired while nobody read them, so builds jump again at 80 seconds and, 30 seconds later, rise in a second wave as the cards saved in that rush expire together.`,
+  faultyOnce: `A faulty release, whose new format its own readers cannot use, goes to all twenty servers at 20 seconds and is rolled back at 80 seconds. Every request needs a build, so builds sit at the fill limit for the whole minute and about three requests in five are refused, as when the cache is unreachable. The rollback is a cold start too, because the old cards expired while nobody read them, so builds jump again at 80 seconds and, 30 seconds later, rise in a second wave as the cards saved in that rush expire together.`,
   faultySteps: `The same faulty release on one server first, at 20 seconds, rolled back at 80 seconds when the canary’s charts show it. Only that server’s 5% of the traffic needs builds for every card, so builds rise to about 330 a second, peak at ${fmt(Math.max(...data.rollout.faultySteps))}, and nothing is refused.`,
 };
 export const rollout = makeScene({

@@ -89,7 +89,7 @@ const { hrefFor } = Astro.props;
 
 <ul>
 <li><strong>The client.</strong> If the pool has too few connections, requests queue up before anything is sent. If it opens a fresh connection for each lookup, it pays for that every time. On one machine, with no network in the way, a <code>GET</code> on a reused connection took a median of 0.02 ms and one that opened its own connection took 0.24 ms. Across a network it costs more, because setting up TCP takes a round trip, and TLS at least one more, before the <code>GET</code> can be sent. From Redis’s side the only sign is <code>total_connections_received</code> climbing.</li>
-<li><strong>The size of the reply.</strong> Sending a large value takes time the slow log doesn’t count. A 20 MB value took about 10 ms to run according to the slow log, but the client waited around 60 ms to receive it. Glaze’s cards are under a kilobyte, so this is rarely its problem. Valkey, since version 8.1, has a <code>COMMANDLOG</code> that records large requests and large replies as well as slow commands.</li>
+<li><strong>The size of the reply.</strong> Sending a large value takes time the slow log doesn’t count. A 20 MB value took about 10 ms to run according to the slow log, but the client waited around 60 ms to receive it. Glaze’s cards are under a kilobyte, so this is rarely its problem. Valkey, the open-source fork of Redis, has had a <code>COMMANDLOG</code> since version 8.1 that records large requests and large replies as well as slow commands.</li>
 <li><strong>The machine or the network.</strong> A host that’s swapping, or a network link in trouble, slows everything down while Redis’s own counters look normal. Running <code>redis-cli --latency</code> from one of the application’s servers measures the round trips.</li>
 </ul>
 
@@ -117,17 +117,55 @@ const { hrefFor } = Astro.props;
 
 <p>Two habits make this quicker. Mark every deploy and configuration change on the same timeline as the charts, because a key change or a lifetime change starts at exactly the moment of a release. And split the usable-hit ratio by kind of answer, so that cards and search results show up as different lines. After a fix, check the same charts. Lowering the fill limit, for instance, does cut the database’s work, but only by giving more customers the reduced card.</p>
 
+<h2 id="deployment">Choosing a deployment by the failure you can recover from</h2>
+
+<p>A restart is the gentlest way to lose the cache, because the process comes straight back. Now suppose that one busy evening the machine Glaze’s Redis runs on dies, and nothing comes back.</p>
+
+<p>Every card request now wants a build. The fill limit holds the database to about 1,000 builds a second, and the other 1,450 or so requests each second get the reduced card. The database and checkout carry on, but three customers in five don’t get a full card for as long as Redis is missing. Getting a new machine running Redis and the servers pointed at it usually takes minutes, and each minute costs about 87,000 reduced cards.</p>
+
+<p>If only the Redis process had died, a supervisor could have restarted it in a few seconds. Nothing in Glaze’s cache matters for longer than 30 seconds, so all a crash loses is warmth. A three-second restart refuses about 4,400 requests, and the empty cache then refills under the fill limit at a cost of about 280 more reduced cards. So what a failure costs Glaze depends almost entirely on how long the cache is unreachable.</p>
+
+<p>To survive losing the machine, Glaze needs a second Redis ready, a <strong>replica</strong>, which receives a copy of every write. When the primary fails, the replica is promoted to take its place, already holding the cards. Something has to notice the failure and carry out the promotion. In Redis that’s <strong>Sentinel</strong>, a set of small watcher processes, or a managed service doing the same job.</p>
+
+<p>Sentinel decides a primary has failed when it hasn’t answered for <code>down-after-milliseconds</code>, which a freshly configured Sentinel had at 30,000, thirty seconds. We tried it with three Sentinels (Redis’s guide asks for at least three, on machines that fail independently) watching a primary and one replica. We killed the primary, and a probe reading the mug’s card every 100 ms got its first answer from the promoted replica about 32 seconds later. The card was there and still warm. But that’s 32 seconds without a cache and about 47,000 refused requests, ten times what a quick restart costs, and warm cards are worth very little to a cache that refills in a few seconds.</p>
+
+<p>So Glaze lowers the detection time. The Sentinel guide uses 5,000 as one of its example values, though it doesn’t recommend any of them. With that setting the same test got the mug’s card about 8 seconds after the kill, and about 12,000 requests were refused. That’s still slower than a quick restart, but much faster than replacing a dead machine, and a dead machine is what the replica is really for. The price is that a primary that merely pauses for five seconds gets declared dead and replaced. The replica holds the same cards, so for a cache that’s an easy trade, though for a database it might not be.</p>
+
+<OpsFigure kind="deploy" number={6} />
+
+<h2 id="persistence">Persistence: what a restart keeps warm</h2>
+
+<p>If a restart only loses warmth, couldn’t a lone Redis keep its cards across one by saving them to disk? Redis can save a periodic <strong>snapshot</strong>, or an <strong>append-only file</strong> that logs every write, and load it again when it starts. For a cache of 30-second cards that mostly does nothing useful, and in one case it does harm.</p>
+
+<p>The snapshot gives back very little, because Redis stores each key’s expiry as a moment in time. Any card whose moment passed between the snapshot and the restart is dead when it comes back, and with 30-second cards that’s most of them. We saved a snapshot of 1,000 cards with 30-second lifetimes and loaded it 31 seconds later. Redis reported 1,000 keys loaded and 1,000 expired.</p>
+
+<p>The append-only file is worse. We had Redis write the file every second, saved the mug’s £20 card and killed Redis. Then the price changed to £22, and the delete that should have removed the card failed because Redis was down. When Redis restarted from its file, the mug’s card was back at £20, with 25 seconds left to live.</p>
+
+<OpsFigure kind="restart" number={7} />
+
+<p>So Glaze turns persistence off, with <code>save ""</code> and <code>appendonly no</code>, an option Redis’s persistence guide notes “is sometimes used when caching”. It has to be done on purpose. With no configuration file, Redis saves a snapshot whenever a minute has passed with at least 10,000 writes in it, among other rules, and at Glaze’s 210 saves a second that forks the process every minute.</p>
+
+<p>Turning persistence off brings one trap, which the replication guide describes and our test confirmed. A primary without persistence that restarts automatically comes back empty, and its replica empties itself to match. In our test, 5,000 cards on the replica were gone within six seconds. So a lone instance can be restarted automatically, but a primary with a replica mustn’t be. Its supervisor should leave it down, so that Sentinel promotes the replica first and then makes the old primary, when it comes back, a replica of the new one.</p>
+
+<h2 id="lost-deletes">What a failover forgets</h2>
+
+<p>A failover can bring back the £20 card too, by a different route. Redis copies writes to its replica <strong>asynchronously</strong>. The primary answers the client first and sends the write on afterwards, so a write the primary has acknowledged can be missing from the replica when a failover happens, even if the client waited for the replica with <code>WAIT</code>. For a cache, the write that matters most here is a delete.</p>
+
+<p>We tested it. The mug’s £20 card was saved and copied to the replica, and then the replica was promoted on its own, as Sentinel would do on the far side of a network split. The price changed to £22, and the delete went to the old primary, which replied that it had deleted one key. Reading the mug’s card from the new primary got £20, with 30 seconds left to live.</p>
+
+<p>Glaze promises that a price change will usually show within about a second, and that no card is ever served more than 30 seconds after it was read from the database. Left alone, the £20 card stays inside that promise, but only just. Glaze can do better than that cheaply.</p>
+
+<p>Every price change at Glaze also writes a row to an <strong>outbox</strong> table in the same transaction, and a relay works through the rows, retrying any delete that fails. The mug’s delete counted as done, because the old primary confirmed it. So Glaze keeps done rows for a few minutes, and after every failover it replays the last minute’s deletes against the new primary. A minute is plenty, because no card lives longer than 30 seconds. In the test, replaying the mug’s delete removed the £20 card, so the next read would miss and build a £22 one.</p>
+
+<OpsFigure kind="lostdelete" number={8} />
+
+<p>Redis’s <code>min-replicas-to-write</code> setting, which makes the primary refuse writes when too few replicas are in touch, doesn’t help with one replica. When we paused the replica for a few seconds, the primary refused the price updater’s delete as well as the read path’s fill token, so Glaze leaves it off and relies on the replay.</p>
+
 <h2 id="checking-answers">Checking cached answers against the database</h2>
 
-<p>Everything so far has been about speed, and none of those charts would notice the worst thing a cache can do, which is to be fast and wrong. A card with an old price, a trade price shown to the public, or the card for a different product all look like perfectly good usable hits.</p>
+<p>We knew those £20 cards were wrong because we’d set the tests up to make them. In service nobody would know. A card with an old price is a perfectly good usable hit to every chart on the dashboard, and so is a trade price shown to the public, or the card for a different product. The deletes and the age check are meant to keep Glaze’s promise, but the only way to know whether it holds is to go and look, as Meta’s Polaris and Uber’s Cache Inspector do for their caches.</p>
 
-<p>Glaze promises that the mug’s page will usually show a price change within about a second, and will never show a card more than 30 seconds out of date. There’s a delete for every price change and an age check on every read. But the only way to know whether the promise holds in service is to go and look, as Meta’s Polaris and Uber’s Cache Inspector do for their caches.</p>
-
-<h3 id="sampler">A sampler for Glaze’s cards</h3>
-
-<p>Glaze’s version is a small <strong>sampler</strong>. It copies one served card in every thousand onto a queue, about two a second at peak. With each card goes what the customer asked for, when the card was read from the database (its <code>observed_at</code>) and when it was served. A minute later a checker reads the same product from the primary database, with the time it last changed, and works out what the customer actually got.</p>
-
-<p>The minute’s wait lets the system put things right first: a card may have been overtaken just after it was served, which is fine, and a failed delete may still be being retried.</p>
+<p>Glaze’s version is a small <strong>sampler</strong>. It copies one served card in every thousand onto a queue, about two a second at peak. With each card goes what the customer asked for, when the card was read from the database (its <code>observed_at</code>) and when it was served. A minute later a checker reads the same product from the primary database, with the time it last changed, and works out what the customer actually got. The minute’s wait lets the system put things right first, since a card may have been overtaken just after it was served, which is fine, and a failed delete may still be being retried.</p>
 
 <p>The checker first makes sure the card is for what was asked for. A card for anything else is a <strong>wrong answer</strong>. Then it looks at three moments: when the card was read from the database, when it was served, and when the product last changed.</p>
 
@@ -138,81 +176,19 @@ const { hrefFor } = Astro.props;
 <li>If the product last changed after the card was served, an earlier change could have come between the read and the serving without the checker seeing it, so it says <strong>unknown</strong>.</li>
 </ul>
 
-<OpsFigure kind="sampler" number={6} />
+<OpsFigure kind="sampler" number={9} />
+
+<p>A sample of the mug’s £20 card after the failover would come back late, because the price changed after the card was read and before it was served, so a missed replay would show up there.</p>
 
 <p>The checker counts “unknown” instead of guessing, so its count of broken promises can be too low but never too high. If “unknown” starts turning up a lot for busy products, check sooner than a minute.</p>
 
-<p>The wrong-answer check is a backstop. In March 2023 a bug in redis-py made ChatGPT show some users other users’ data, and among OpenAI’s fixes were “redundant checks to ensure the data returned by our Redis cache matches the requesting user”. Glaze’s read path already makes that check, because every card carries the shop, product, locale, currency and audience it was built for. The sampler only finds a wrong answer if that check is missing or broken.</p>
+<p>The wrong-answer check is a backstop. Glaze’s read path already checks that every card carries the shop, product, locale, currency and audience it was asked for. OpenAI added the same kind of check after a redis-py bug in March 2023 showed some ChatGPT users other users’ data. The sampler only finds a wrong answer if that check is missing or broken.</p>
 
-<p>Two more alerts complete the set. One fires when the oldest delete still waiting to be retried is more than five seconds old, because every retried delete is queued behind it. The other fires when no samples have been checked for a minute, because a sampler that has stopped reports no broken promises either.</p>
-
-<h2 id="deployment">Choosing a deployment by the failure you can recover from</h2>
-
-<p>Up to now the cache has been a single Redis. To decide how to run it, go through the ways it can fail and ask how long each keeps customers from getting their cards.</p>
-
-<p>While Redis can’t be reached, every card request wants a build. The fill limit holds the database to about 1,000 builds a second, and the other 1,450 or so requests each second get the reduced card. The database and checkout survive, but three customers in five don’t get a full card for as long as the outage lasts, so what an outage costs Glaze depends mostly on how long it lasts.</p>
-
-<h3 id="single-instance">One replaceable instance</h3>
-
-<p>The simplest setup is one Redis process with a supervisor that restarts it within a few seconds if it dies. Nothing in it matters for longer than 30 seconds, so all a crash can lose is warmth. A three-second restart refuses about 4,400 requests, and the empty cache then refills under the fill limit at a cost of about 280 more reduced cards.</p>
-
-<p>If the machine dies, though, there’s nothing to restart. Until a new machine is running Redis and the servers have its address, which usually takes minutes, Glaze refuses about 87,000 requests every minute.</p>
-
-<h3 id="replica">A primary with a replica</h3>
-
-<p>The alternative is to run a second Redis, a <strong>replica</strong>, which receives a copy of every write. When the primary fails, the replica is promoted to take its place, already holding the cards. Something has to notice the failure and carry out the promotion. In Redis that’s <strong>Sentinel</strong>, a set of small watcher processes, or a managed service doing the same job.</p>
-
-<p>Sentinel decides a primary has failed when it hasn’t answered for <code>down-after-milliseconds</code>, which a freshly configured Sentinel had at 30,000, thirty seconds. In our test three Sentinels (Redis’s guide asks for at least three, on machines that fail independently) watched a primary and one replica. We killed the primary, and a probe reading the mug’s card every 100 ms got its first answer from the promoted replica about 32 seconds later. The card was there and still warm.</p>
-
-<p>For Glaze, though, that’s 32 seconds without a cache and about 47,000 refused requests, where a quick process restart would have refused about 4,400. With these settings the replica made recovery from a crash <em>slower</em>, and the warm cards it kept are worth very little to a cache that refills in a few seconds.</p>
-
-<p>Lowering the detection time changes that. The Sentinel guide uses 5,000 as one of its example values, though it doesn’t recommend any of them. With that setting the same test got the mug’s card from the promoted replica about 8 seconds after the kill, with about 12,000 requests refused. That’s still slower than a quick restart, but much faster than replacing a dead machine, and a dead machine is what the replica is really for.</p>
-
-<p>The price is that a primary that merely pauses for five seconds gets declared dead and replaced. The replica holds the same cards, so for a cache that’s an easy trade, though for a database it might not be.</p>
-
-<OpsFigure kind="deploy" number={7} />
-
-<p>Memcached is different, because it has no replication. A Memcached node that crashes starts empty, so every crash is a cold start for that node’s share of the keys, and the deployment decision is how to spread keys across nodes.</p>
-
-<h3 id="lost-deletes">What a failover forgets</h3>
-
-<p>Redis copies writes to its replica <strong>asynchronously</strong>. The primary answers the client first and sends the write on afterwards, so a write the primary has acknowledged can be missing from the replica when a failover happens. That’s true even if the client waited for the replica with <code>WAIT</code>. For a cache, the write that matters most here is a delete.</p>
-
-<p>We tested it. The mug’s £20 card was saved and copied to the replica, and then the replica was promoted on its own, as Sentinel would do on the far side of a network split. The price changed to £22, and the delete went to the old primary, which replied that it had deleted one key. Reading the mug’s card from the new primary got £20, with 30 seconds left to live.</p>
-
-<p>Left alone, that card would show £20 for up to 30 seconds, the worst case Glaze’s promise allows. Glaze can do better than that cheaply.</p>
-
-<p>Every price change at Glaze also writes a row to an <strong>outbox</strong> table in the same transaction, and a relay works through the rows, retrying any delete that fails. The mug’s delete counted as done, because the old primary confirmed it. So Glaze keeps done rows for a few minutes, and after every failover it replays the last minute’s deletes against the new primary. A minute is plenty, because no card lives longer than 30 seconds. In the test, replaying the mug’s delete removed the £20 card, so the next read would miss and build a £22 one.</p>
-
-<OpsFigure kind="lostdelete" number={8} />
-
-<p>Redis also has a setting called <code>min-replicas-to-write</code>, which makes the primary refuse writes when too few replicas have been in touch recently. With only one replica it costs more than it saves. When we paused the replica for a few seconds, the primary refused both the price updater’s delete and the read path’s fill token, so it would lose deletes whenever the replica was down for maintenance. Glaze leaves it off and relies on the replay.</p>
-
-<h3 id="persistence">Persistence: what a restart keeps warm</h3>
-
-<p>Redis can save its data to disk, as a periodic <strong>snapshot</strong> or as an <strong>append-only file</strong> that logs every write, and load it again when it starts. For a cache of 30-second cards that mostly does nothing useful, and in one case it does harm.</p>
-
-<p>Redis isn’t set up as a cache out of the box. With no configuration file it saves a snapshot once at least 10,000 writes have happened and 60 seconds have passed since the last save, among other rules. At Glaze’s 210 saves a second that’s a snapshot every minute, and each snapshot forks the process.</p>
-
-<p>The snapshot gives back very little anyway, because Redis stores each key’s expiry as a moment in time, so any key whose moment passes while Redis is down is dead when it comes back. We saved a snapshot of 1,000 cards with 30-second lifetimes and loaded it 31 seconds later. Redis reported 1,000 keys loaded and 1,000 expired.</p>
-
-<p>The append-only file is worse. We had Redis write the file every second, saved the mug’s £20 card and killed Redis. Then the price changed to £22, and its delete failed because Redis was down. When Redis restarted from its file, the mug’s card was back at £20 with 25 seconds left, the one card that should have been deleted.</p>
-
-<OpsFigure kind="restart" number={9} />
-
-<p>So Glaze turns persistence off deliberately, with no snapshots and no append-only file (<code>save ""</code> and <code>appendonly no</code>). Redis’s persistence guide lists that as an option and notes that it “is sometimes used when caching”.</p>
-
-<p>There’s one trap, which the replication guide describes and our test confirmed. A primary without persistence that restarts automatically comes back empty, and its replica empties itself to match. In our test, 5,000 cards on the replica were gone within six seconds. So a primary that has a replica mustn’t be restarted automatically, though a lone instance can be. Its supervisor should leave it down, so that Sentinel promotes the replica first and then makes the old primary, when it comes back, a replica of the new one.</p>
-
-<h3 id="regions">More than one region</h3>
-
-<p>If Glaze runs in two regions, each keeps its own Redis and fills it from its own database, because a lookup across an ocean takes longer than building the card. <a href={hrefFor('freshness')}>Freshness and invalidation</a> covers how each region hears about a price change.</p>
-
-<p>When one region fails and the other takes its traffic, the surviving cache is warm only for the cards both regions ask for. Everything else is a cold start under that region’s fill limit, as in the last section of this article. To know how much of the moved traffic would find a warm card, count lookups by locale and currency in each region.</p>
+<p>Two more alerts go with the sampler. One fires when the oldest delete still waiting to be retried is more than five seconds old, because every retried delete is queued behind it. The other fires when no samples have been checked for a minute, because a sampler that has stopped reports no broken promises either.</p>
 
 <h2 id="access">Limiting who can reach the cache</h2>
 
-<p>A cache only holds copies, but anyone who can write to it can show every customer any price they like. Anyone who can run one command can empty it at peak and send the whole load to the database.</p>
+<p>The sampler can only tell you about a bad card after it’s been served. Keeping bad writes out in the first place comes down to who can reach the cache. A cache only holds copies, but anyone who can write to it can show every customer any price they like, and anyone who can run one command can empty it at peak and send the whole load to the database.</p>
 
 <p>Redis’s security guide says it “is designed to be accessed by trusted clients inside trusted environments”. A fresh Redis has a single user, <code>default</code>, with no password and permission to run every command on every key. Glaze’s Redis listens only on a private network and uses TLS. Each program gets its own Redis user with only the commands and key patterns that program needs, and <code>default</code> is switched off.</p>
 
@@ -224,73 +200,61 @@ const { hrefFor } = Astro.props;
 
 <p>So work out each user’s rules from what its code actually sends, and prove them by running the code. We then allowed the card servers those commands on <code>card:*</code> keys only, and the price updater only <code>DEL</code>. The read path ran unchanged and <code>ACL LOG</code> stayed empty, while <code>FLUSHALL</code> and a read of a session key were refused, even from inside a script.</p>
 
-<p>Two details are easy to miss. A key pattern only limits commands that name keys, so a user allowed <code>~card:*</code> and every command can still run <code>FLUSHALL</code>. And replication doesn’t copy the rules, so they belong in every node’s configuration file. None of these permissions decide which customer sees which answer; a trade card shown to the public is a problem with the <a href={hrefFor('cache-keys')}>cache key</a>.</p>
+<p>Two details are easy to miss. A key pattern only limits commands that name keys, so a user allowed <code>~card:*</code> and every command can still run <code>FLUSHALL</code>. And replication doesn’t copy the rules, so they belong in the replica’s configuration as well as the primary’s. None of these permissions decide which customer sees which answer; a trade card shown to the public is a problem with the <a href={hrefFor('cache-keys')}>cache key</a>.</p>
 
 <h2 id="scaling">Scaling a cache, and the hot key sharding cannot spread</h2>
 
-<p>When does one Redis stop being enough? When it runs out of memory, out of its single command thread, or out of network. Glaze isn’t close to any of them. In a test, all 80,000 cards, every variant of every product, took 82 MB. One Redis served over 100,000 <code>GET</code>s a second of a card-sized value, against Glaze’s 2,450. Check those numbers for your own cache before reaching for anything bigger. The first answers are usually a bigger machine and, if memory is what’s short, a better eviction policy.</p>
+<p>Then Glaze plans a sale on the mug, and expects the mug’s traffic to go up a hundredfold, from 250 requests a second to 25,000. Will one Redis cope?</p>
 
-<p>Past that point you split the data across several primaries, which is called <strong>sharding</strong>.</p>
+<p>One Redis stops being enough when it runs out of memory, out of its single command thread, or out of network. In a test, all 80,000 cards, every variant of every product, took 82 MB, and one Redis served over 100,000 <code>GET</code>s a second of a card-sized value. Even during the sale Glaze would ask for about 27,000 a second. Check those numbers for your own cache before reaching for anything bigger. The first answers are usually a bigger machine and, if memory is what’s short, a better eviction policy.</p>
 
-<p>Redis Cluster gives every key one of 16,384 <strong>hash slots</strong>, worked out from the key’s bytes, and gives each primary a share of the slots. A command that names several keys has to name keys in the same slot, so on a test cluster an <code>MGET</code> of the mug’s and the bowl’s cards was refused. redis-py’s cluster client refuses such a batch too, unless you ask it to split it with <code>mget_nonatomic</code>. So moving to Cluster changes how the read path does batched reads.</p>
-
-<p>A <strong>hash tag</strong>, a part of the key in braces, puts keys in the same slot. Tag every card the same way, though, and the whole shop lands on one primary, which is where you started.</p>
-
-<h3 id="hot-key">The hot key</h3>
-
-<p>A key can be perfectly well designed and still be too popular. Every British request for the mug’s public card is a lookup of one key, so it lands in one slot, on one primary, however many primaries there are. At 250 lookups a second that doesn’t matter.</p>
-
-<p>But suppose Glaze runs a sale and the mug’s traffic goes up a hundredfold, to 25,000 a second. With three primaries, the one that holds the mug’s slot gets about 25,600 lookups a second and the other two about 800 each. With six primaries the mug’s primary still gets about 25,300 a second, because sharding moves whole keys around and the mug’s card is one key.</p>
+<p>Past that point you split the data across several primaries, which is called <strong>sharding</strong>. Redis Cluster gives every key one of 16,384 <strong>hash slots</strong>, worked out from the key’s bytes, and gives each primary a share of the slots. That wouldn’t help with the sale, though. Every British request for the mug’s public card is a lookup of one key, so it lands in one slot, on one primary, however many primaries there are. With three primaries, the one holding the mug’s slot would get about 25,600 lookups a second and the other two about 800 each. With six, the mug’s primary would still get about 25,300.</p>
 
 <OpsFigure kind="hotkey" number={11} />
 
-<p>Is 25,600 a second a problem? Not for a card, because it’s about a quarter of what one Redis managed in our test. A hot key only becomes a crisis when it saturates the primary that holds it, so the thing to watch is that primary’s main-thread CPU. If it does saturate, there are three ways to cool it down, and each of them moves the problem somewhere else.</p>
+<p>Sharding changes the read path too. A command that names several keys has to name keys in the same slot, so on a test cluster an <code>MGET</code> of the mug’s and the bowl’s cards was refused. redis-py’s cluster client only splits such a batch if you ask, with <code>mget_nonatomic</code>. A <strong>hash tag</strong>, a part of the key in braces, puts keys in the same slot, but tag every card the same way and the whole shop lands on one primary again.</p>
 
-<ul>
-<li><strong>A local copy in each server.</strong> If each of Glaze’s twenty servers keeps the mug’s card in its own memory for five seconds, the shared cache sees about four lookups of the mug a second instead of 25,000. That’s <a href={hrefFor('cache-benefits')}>a second layer of cache with costs of its own</a>, since its copies need to hear about price changes too, and it’s what Glaze has ready for a sale.</li>
-<li><strong>Several copies of the key.</strong> Save the card under eight keys in different slots and have each reader pick one at random. The load spreads eight ways, but every price change has to delete all eight.</li>
-<li><strong>Reading from replicas.</strong> A replica lags behind its primary, so it can return a card the primary has already deleted.</li>
-</ul>
+<p>For the sale none of this matters, because 25,600 lookups a second is about a quarter of what one Redis managed in our test. A hot key only becomes a crisis when it saturates the primary that holds it, so the thing to watch is that primary’s main-thread CPU. If it ever does saturate, there are three ways to cool it down, and each moves the problem somewhere else.</p>
+
+<p>The one Glaze keeps ready for sales is a local copy in each server. Each of its twenty servers keeps the mug’s card in its own memory for five seconds, so the shared cache sees about four lookups of the mug a second instead of 25,000. That’s <a href={hrefFor('cache-benefits')}>a second layer of cache with costs of its own</a>, since its copies need to hear about price changes too. Saving the card under eight keys in different slots, and having each reader pick one at random, spreads the load eight ways, but every price change then has to delete all eight. Reading from replicas spreads it as well, but a replica lags behind its primary, so it can return a card the primary has already deleted.</p>
 
 <h2 id="rollout">Rolling out a format or key change</h2>
 
-<p>When the card’s format changes on purpose, Glaze puts a new version in the key, <code>card:v2:…</code> instead of <code>card:v1:…</code>, so that old and new servers never read each other’s entries. While both versions are running, the price updater deletes both. The new version starts empty, just as if the cache had restarted.</p>
+<p>Later, Glaze changes what goes into a card. This time the release puts a new version in the key, <code>card:v2:…</code> instead of <code>card:v1:…</code>, so that old and new servers never read each other’s entries. While both versions are running, the price updater deletes both. The new version starts empty, just as if the cache had restarted.</p>
 
-<p>The real reason to go slowly is a broken release. Suppose the new code writes a format it can’t read back. Every lookup it makes then finds an unusable entry and needs a build. Rolled out to all twenty servers at once, that’s every lookup in the shop. Builds sit at the fill limit and nearly 1,500 customers a second get the reduced card until someone rolls it back. If it takes Glaze a minute to notice, that’s close to 90,000 reduced cards, and the rollback itself starts from a cold cache.</p>
+<p>Glaze rolls a change like this out in steps, starting with one server, and the real reason is a broken release. Suppose the new code writes a format it can’t read back. Every lookup it makes then finds an unusable entry and needs a build. Rolled out to all twenty servers at once, that’s every lookup in the shop, and until someone rolls it back the shop is in the same state as when Redis was unreachable. Builds sit at the fill limit and about 1,450 customers a second get the reduced card. If it takes Glaze a minute to notice, that’s about 87,000 reduced cards, and the rollback itself starts from a cold cache.</p>
 
 <p>Rolled out to one server first, the same mistake affects that server’s 5% of the traffic. Builds rise to about 330 a second, nobody is refused, and the charts show the problem before the next step.</p>
 
 <OpsFigure kind="rollout" number={12} />
 
-<p>For a release that works, going in steps saves only a little. All at once, the empty <code>v2</code> cache behaves just like a restarted one: about 280 customers get a reduced card, nearly all of them in the first second. In steps, builds stay below about 380 a second and nobody is refused. But while the fleet is split between versions it costs more, about 330 builds a second rather than 210, because each version’s cards are only asked for by half the traffic. That’s fine for a few minutes and expensive for days, so finish the rollout or roll it back.</p>
+<p>For a release that works, going in steps saves only a little. All at once, the empty <code>v2</code> cache behaves just like a restarted one, and about 280 customers get a reduced card, most of them in the first second. In steps, builds stay below about 380 a second and nobody is refused. But while the fleet is split between versions it costs more, about 330 builds a second rather than 210, because each version’s cards are only asked for by half the traffic. That’s fine for a few minutes and expensive for days, so finish the rollout or roll it back.</p>
 
-<p>Take each step when the charts say it’s safe, not on a timer. Builds should be back below 500, the new version’s usable-hit ratio should be climbing with no unusable entries, and the sampler’s verdicts on <code>v2</code> cards should look like those on <code>v1</code>. The Amazon Builders’ Library suggests making new software always able to read what the previous version wrote. For cards that take 20 ms to build and live for 30 seconds, steps are simpler.</p>
-
-<h2 id="cache-disabled-test">The standing test with the cache disabled</h2>
-
-<p>The Amazon Builders’ Library has one more piece of advice, which is to test the service with caching switched off, so you know what it does without the cache. Glaze does this every quarter, because the answer changes whenever the database, the traffic or the cache does. In a test environment the size of production, it replays the busiest hour and switches the cache off in the read path for a few minutes, so lookups and saves are skipped but deletes still run. The result says which of three kinds of service you have.</p>
-
-<ul>
-<li><strong>The database can carry the peak on its own.</strong> It builds all 2,450 cards a second, and the cache is only there for speed.</li>
-<li><strong>The database can’t carry the peak, and a fill limit protects it.</strong> This is Glaze. The limit holds builds to 1,000 a second, checkout stays fast, and the other 1,450 requests a second, about three in five, get the reduced card until the cache comes back. That’s acceptable if it’s what you designed for, and the test shows that the limit really holds and the reduced card is what you meant.</li>
-<li><strong>The database can’t carry the peak, and nothing limits the fills.</strong> The database slows down and fills time out before they can be saved, so far fewer than 1,200 builds a second finish in time to be used, though the database is busier than ever. When the cache is switched back on, fills still time out before anything is saved, so the cache can’t refill and the overload carries on. This is the result the test exists to find before a real peak does.</li>
-</ul>
-
-<OpsFigure kind="disabled" number={13} />
-
-<p>Switching off the whole cache in production would be the very outage you’re rehearsing. In production, switch it off for one server, 5% of the traffic, which adds about 110 builds a second and proves the switch works. Run the full test again whenever the database is resized, the traffic grows or the fill limit changes.</p>
+<p>Take each step when the charts say it’s safe, not on a timer. Builds should be back below 500, the new version’s usable-hit ratio should be climbing with no unusable entries, and the sampler’s verdicts on <code>v2</code> cards should look like those on <code>v1</code>. (The Amazon Builders’ Library’s alternative is new software that can always read what the previous version wrote; for cards this cheap, steps are simpler.)</p>
 
 <h2 id="runbook">Bringing a cold cache back</h2>
 
-<p>Sooner or later the cache will be empty at a bad moment. It might be a restart, a failover to a cold standby, a mistaken flush, or a format change rolled out all at once. If the fill limit is working and the database is healthy, the cache refills by itself.</p>
+<p>Much of what can happen to Glaze’s cache can leave it empty at a bad moment: a restart, a failover to a cold standby, a mistaken flush, a new key version rolled out all at once, or fills quietly refused by a permission rule. A shop in two regions, each filling its own Redis from its own database, has one more. When one region fails, the other’s cache is warm only for the cards both regions ask for, and counting lookups by locale and currency in each region tells you how many that is.</p>
 
-<p>In a model of Glaze’s peak, about half of all lookups hit within the first second, because the most popular cards get filled almost straight away. About 280 requests get a reduced card, nearly all of them in that first second, and the usable-hit ratio passes 80% after three and a half seconds and 90% after about nine.</p>
+<p>If the fill limit is working and the database is healthy, the cache refills by itself. In a model of Glaze’s peak, about half of all lookups hit within the first second, because the most popular cards get filled almost straight away. About 280 requests get a reduced card, nearly all of them in that first second, and the usable-hit ratio passes 80% after three and a half seconds and 90% after about nine.</p>
 
-<p>Then, 30 seconds after the restart, it dips again. The cards saved in that first rush expire together and get rebuilt in a second, smaller wave. Glaze shortens each card’s lifetime by a small random amount, which spreads that wave out without getting rid of it, so expect to see it on the chart and don’t take it for a new problem.</p>
+<p>Then, 30 seconds after the restart, it dips again, as the cards saved in that first rush expire together and get rebuilt in a second, smaller wave. Glaze shortens each card’s lifetime by a small random amount, which spreads that wave out without getting rid of it, so expect to see it on the chart and don’t take it for a new problem.</p>
 
-<OpsFigure kind="refill" number={14} />
+<OpsFigure kind="refill" number={13} />
 
-<p>If the limit or the database isn’t healthy, work through steps written down beforehand, so that nobody has to invent them at peak.</p>
+<h3 id="cache-disabled-test">The standing test with the cache disabled</h3>
+
+<p>Whether a cache refills like that depends on what the database does with no cache at all, and the way to find out is to try it. The Amazon Builders’ Library recommends testing a service with caching switched off, and Glaze does it every quarter, because the answer changes whenever the database, the traffic or the cache does. In a test environment the size of production, it replays the busiest hour and switches the cache off in the read path for a few minutes, so lookups and saves are skipped but deletes still run.</p>
+
+<p>There are three possible results. If the database can carry the peak on its own, it builds all 2,450 cards a second, and the cache is only there for speed. If it can’t, but a fill limit protects it, as at Glaze, builds hold at 1,000 a second, checkout stays fast and three customers in five get the reduced card until the cache comes back. That’s fine if it’s what you designed for, and the test shows the limit really holds.</p>
+
+<p>The third result is the one the test is there to find. If the database can’t carry the peak and nothing limits the fills, it slows down until fills time out before they can be saved. It’s busier than ever, yet far fewer than 1,200 cards a second get built in time to be used, and when the cache is switched back on it can’t refill, so the overload carries on.</p>
+
+<OpsFigure kind="disabled" number={14} />
+
+<p>Switching off the whole cache in production would be the very outage you’re rehearsing. In production, switch it off for one server, 5% of the traffic, which adds about 110 builds a second and proves the switch works. Run the full test again whenever the database is resized, the traffic grows or the fill limit changes.</p>
+
+<p>The quarterly test is also when Glaze rehearses what to do if an empty cache doesn’t refill, so that nobody follows these steps for the first time at peak.</p>
 
 <ol>
 <li><strong>Hold the line.</strong> Check that builds are at or below 1,000, and don’t raise the limit to “help the cache fill faster”.</li>
@@ -299,11 +263,9 @@ const { hrefFor } = Astro.props;
 <li><strong>Let demand refill it.</strong> For Glaze that takes seconds. If it doesn’t, fills are timing out before they can be saved. Lower the limit until they complete, then raise it again in small steps. In Slack’s outage of February 2022 the first increase was too big and the database overloaded again, and the team “were forced to reduce the client boot rate limit once more, and then to increase by smaller increments”.</li>
 </ol>
 
-<p>Glaze rehearses these steps during the quarterly cache-disabled test, so nobody follows them for the first time in a real outage.</p>
-
 <section class="essay-sources" aria-labelledby="sources">
 <h2 id="sources">Sources and further reading</h2>
-<p id="numbers"><strong>About the numbers.</strong> Glaze, its products and its traffic are invented. The workload (about 2,450 card requests a second, 91% hits, about 210 builds a second, a database that builds about 1,200 a second and a fill limit near 1,000) comes from a model of the shop’s traffic, so it is a calculation, not a measurement. So are the hit ratios, build and expiry rates for each cause of a rise, the 1,330 builds a second of the half-deployed release (an estimate), the load on each primary, the rollout and refill curves and the half-split fleet, which come from the same workload and partly from seeded simulations. The rollout and refill simulations both treat the fill limit as 20 builds in flight that take 20 ms each, so a faulty release refuses a little more than 1,450 a second; room for 3,000 cards is simulated as 3,000 places with least-recently-used eviction, and the hot key’s slots use Redis Cluster’s own hash. The arrival times in the slow-command figure were chosen to show the queue, and the 0.3 ms network round trip in the figure of where a lookup waited is assumed. The curves in the cache-disabled figure show a shape. In the recovery figure the three-second restart and the lost machine are illustrative. Requests refused in an outage are the 1,450 a second above the limit, multiplied by the time the cache is unreachable. The alert thresholds, the one-in-a-thousand sampling rate, the ten-value experiment group, the hundredfold sale and the minute taken to roll back are this article’s own choices.</p>
+<p id="numbers"><strong>About the numbers.</strong> Glaze, its products and its traffic are invented. The workload (about 2,450 card requests a second, 91% hits, about 210 builds a second, a database that builds about 1,200 a second and a fill limit near 1,000) comes from a model of the shop’s traffic, so it is a calculation, not a measurement. So are the hit ratios, build and expiry rates for each cause of a rise, the 1,330 builds a second of the half-deployed release (an estimate), the load on each primary, the rollout and refill curves and the half-split fleet, which come from the same workload and partly from seeded simulations. The rollout and refill simulations both treat the fill limit as 20 builds in flight that take 20 ms each; room for 3,000 cards is simulated as 3,000 places with least-recently-used eviction, and the hot key’s slots use Redis Cluster’s own hash. The arrival times in the slow-command figure were chosen to show the queue, and the 0.3 ms network round trip in the figure of where a lookup waited is assumed. The curves in the cache-disabled figure show a shape. In the recovery figure the three-second restart and the lost machine are illustrative. Requests refused in an outage are the 1,450 a second above the limit, multiplied by the time the cache is unreachable. The alert thresholds, the one-in-a-thousand sampling rate, the ten-value experiment group, the hundredfold sale and the minute taken to roll back are this article’s own choices.</p>
 <p>The tests the article describes were run on 1 and 2 December 2026 on a shared virtual machine with four virtual CPUs, against disposable Redis 7.0.15 servers on the same host, with redis-py 8.2.0 and, where a test needed the read path, PostgreSQL 16.15 and the read path from the practice files unchanged apart from the user and password. The failover across a network split was modelled by promoting the replica with <code>REPLICAOF NO ONE</code>, and the access rules above were each run. Timings on one machine’s loopback show orders of magnitude, not a production network’s latency. The scripts and their output are kept with the article’s working files.</p>
 <ul>
 <li>Redis documentation: <a href="https://redis.io/docs/latest/commands/info/">INFO</a> (keyspace hits and misses as lookups in the main dictionary, evicted and expired keys, <code>run_id</code>, error statistics), <a href="https://redis.io/docs/latest/commands/config-resetstat/">CONFIG RESETSTAT</a>, <a href="https://redis.io/docs/latest/commands/slowlog-get/">SLOWLOG GET</a> (execution time excludes talking with the client and sending the reply), <a href="https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/">Diagnosing latency issues</a>, <a href="https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency-monitor/">Latency monitoring</a>, <a href="https://redis.io/docs/latest/commands/keys/">KEYS</a>, <a href="https://redis.io/docs/latest/commands/scan/">SCAN</a> and <a href="https://redis.io/docs/latest/commands/unlink/">UNLINK</a>.</li>
