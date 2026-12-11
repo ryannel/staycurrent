@@ -71,7 +71,7 @@ function draw(t, variant, small) {
 
 const alts = {
   none: 'With no cache, a hundred requests spread from about 5 to 64 ms: p50 18 ms, p95 40 ms, p99 56 ms, mean 20 ms.',
-  cached: 'With the card cache at 91% hits, 91 requests cluster around 0.4 ms and 9 spread from about 10 to 40 ms: p50 0.4 ms, p95 17 ms, p99 33 ms. The mean, 2.2 ms, falls in the gap between the two clumps.',
+  cached: 'With the card cache at 91% hits, 91 requests cluster around 0.4 ms and 9 spread from about 7 to 40 ms: p50 0.4 ms, p95 17 ms, p99 33 ms. The mean, 2.2 ms, falls in the gap between the two clumps.',
 };
 
 export const percentiles = makeScene({
@@ -83,5 +83,5 @@ export const percentiles = makeScene({
   alt: 'A hundred card requests drawn by how long each took.',
   altFor: v => alts[v] ?? alts.cached,
   textAlternative: `Each dot is one request, placed by its time on a logarithmic axis. ${alts.none} ${alts.cached}`,
-  caption: 'A hundred requests for cards, placed by how long each took. With the cache, the times split into two clumps; the median moves to the hits, while the p99 is still a miss.',
+  caption: 'A hundred requests for cards, placed by how long each took. With the cache, the times split into two clumps. The median is a hit and the p99 is a miss.',
 });

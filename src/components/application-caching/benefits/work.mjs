@@ -90,7 +90,7 @@ function drawSpared(now, small) {
     const by = top + order.length * rowH - 22;
     if (mark > 0) s += text(X[0], top + 28, `limit about ${DB_CAPACITY.toLocaleString('en-GB')}`, { size: 14, colour: '--muted', opacity: mark });
     const oy = by + 62;
-    if (done > 0) s += text(30, oy, `Only the cards take builds off the database, about ${n(card.hits)} a second`, { size: 20, weight: 600, anchor: 'start', opacity: done });
+    if (done > 0) s += text(30, oy, `The cards spare the database more builds than it can run`, { size: 20, weight: 600, anchor: 'start', opacity: done });
     return svg(s, small, W, oy + 16);
   }
   // Phone: one block per candidate, a line per resource.
@@ -110,7 +110,7 @@ function drawSpared(now, small) {
   });
   if (mark > 0) { s += text(24, y, `The database builds about ${DB_CAPACITY.toLocaleString('en-GB')} cards a second`, { size: 15, colour: '--muted', anchor: 'start', opacity: mark }); }
   y += 34;
-  if (done > 0) { s += text(24, y, 'Only the cards take builds off', { size: 19, weight: 600, anchor: 'start', opacity: done }); s += text(24, y + 26, `the database, about ${n(card.hits)} a second`, { size: 19, weight: 600, anchor: 'start', opacity: done }); y += 26; }
+  if (done > 0) { s += text(24, y, 'The cards spare the database', { size: 19, weight: 600, anchor: 'start', opacity: done }); s += text(24, y + 26, 'more builds than it can run', { size: 19, weight: 600, anchor: 'start', opacity: done }); y += 26; }
   return svg(s, small, W, y + 16);
 }
 
@@ -128,5 +128,5 @@ export const work = makeScene({
   alt: 'Glaze’s three candidates, counted by hits and by what their hits spare.',
   altFor: v => alts[v] ?? alts.hits,
   textAlternative: `${alts.hits} ${alts.spared}`,
-  caption: `Glaze’s three candidates, first by hits a second and then by what those hits spare each part of the system. The menu has the most hits, but only the card hits take builds off the database, about ${n(card.hits)} a second against the ${DB_CAPACITY.toLocaleString('en-GB')} it can run.`,
+  caption: `Glaze’s three candidates, counted by hits a second and then by what those hits spare each part of the system. The card hits spare the database about ${n(card.hits)} builds a second, and it can run about ${DB_CAPACITY.toLocaleString('en-GB')}.`,
 });

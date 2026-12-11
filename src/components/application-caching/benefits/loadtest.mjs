@@ -10,7 +10,7 @@ export const tests = [
   { label: 'Random products, a tenth of peak', short: 'Random, 1/10 rate', hit: keyHitRatio(totalRate / 10 / PRODUCTS, 30) },
   { label: 'Real mix, a tenth of peak', short: 'Real mix, 1/10 rate', hit: 0.723 },
   { label: 'Real log at peak, first 10 s', short: 'Real log, first 10 s', hit: 0.796 },
-  { label: 'Real log replayed at peak', short: 'Real log at peak', hit: REAL, real: true },
+  { label: 'Real log at peak, once warm', short: 'Real log, once warm', hit: REAL, real: true },
 ];
 
 function draw(t, _v, small) {
@@ -38,15 +38,15 @@ function draw(t, _v, small) {
     let from = top - 16, d = '';
     tests.forEach((tst, i) => {
       const y = top + i * rowH + (small ? 18 : 0);
-      const lx = x(tst.hit) + 10, w = `${Math.round(tst.hit * 100)}%`.length * 17 * 0.6;
-      if (!tst.real && X > lx - 4 && X < lx + w + 4) { d += `M${X} ${from}V${y - 14}`; from = y + 12; }
+      const lx = x(tst.hit) + 10, w = `${Math.round(tst.hit * 100)}%`.length * 17 * 0.72;
+      if (!tst.real && X > lx - 6 && X < lx + w + 8) { d += `M${X} ${from}V${y - 14}`; from = y + 12; }
     });
     d += `M${X} ${from}V${by - 18}`;
     s += path(d, { colour: '--cache', width: 1.4, dash: '4 4', opacity: rp });
   }
   for (const h of [0, 0.5, 1]) s += text(x(h), by + 4, `${h * 100}%`, { size: 15, colour: '--muted', anchor: small && h === 0 ? 'start' : 'middle' });
   const oy = by + (small ? 50 : 46);
-  if (now >= 5.6) s += text(small ? 24 : 30, oy, small ? 'The real log at peak gives 91%' : 'Replaying the real log at the peak rate gives 91%', { size: small ? 18 : 19, weight: 600, anchor: 'start' });
+  if (now >= 5.6) s += text(small ? 24 : 30, oy, small ? 'Once warm, the real log gives 91%' : 'Once warm, the real log at the peak rate gives 91%', { size: small ? 18 : 19, weight: 600, anchor: 'start' });
   return svg(s, small, W, oy + 16);
 }
 
@@ -54,7 +54,7 @@ export const loadtest = makeScene({
   title: 'What load tests report',
   duration: D * 1000,
   draw,
-  alt: 'Hit ratios reported by five load tests: the same card over and over 100%; random products at a tenth of peak 42%; the real mix at a tenth of peak 72%; the real log at peak, first 10 seconds from empty, 80%; the real log replayed at peak 91%.',
-  textAlternative: 'Five load tests of the same cache design report different hit ratios. Asking for the same card over and over reports 100%. Random products at a tenth of peak traffic report 42%. The real mix of products at a tenth of peak reports 72%. Replaying the real log at peak, with its reviews and price changes, reports 80% in its first ten seconds from an empty cache and settles at 91%, which is what service will see.',
-  caption: 'The hit ratio the same cache reports under five load tests. It depends on the mix of keys and the rate, and only the replay of the real log at peak matches what customers will see.',
+  alt: 'Hit ratios reported by five load tests: the same card over and over 100%; random products at a tenth of peak 42%; the real mix at a tenth of peak 72%; the real log at peak, first 10 seconds from empty, 80%; the real log at peak once warm, 91%.',
+  textAlternative: 'Five load tests of the same cache design report different hit ratios. Asking for the same card over and over reports 100%. Random products at a tenth of peak traffic report 42%. The real mix of products at a tenth of peak reports 72%. Replaying the real log at peak, with its reviews and price changes, reports 80% in its first ten seconds from an empty cache and settles at 91%, close to what the live shop will see.',
+  caption: 'The hit ratio the same cache reports under five load tests. It changes with the mix of keys and the rate. Only the real log replayed at peak, once the cache has warmed up, comes close to what the live shop will see.',
 });

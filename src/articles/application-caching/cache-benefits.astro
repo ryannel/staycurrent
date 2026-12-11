@@ -49,6 +49,8 @@ Revisit if:
 ---
 <p>Glaze is an online shop. Every product page on it shows a small card with the product’s name and price, whether it’s in stock, the average of its reviews, and when it would arrive if you ordered it now. Building one of those cards takes one of Glaze’s twenty servers about 20 milliseconds. At the busiest time of day customers ask for around 2,450 cards a second, and a tenth of those requests are for the same product, a blue mug.</p>
 
+<p>Glaze’s database was sized when the shop was smaller. Flat out, it can build only about 1,200 cards a second, half of what peak asks for.</p>
+
 <p>Most requests want a card that somebody else was shown a moment ago, so Glaze keeps copies. When a request finds a copy waiting, which is called a <strong>hit</strong>, it gets its answer in well under a millisecond. When it doesn’t, which is a <strong>miss</strong>, the server builds the card and saves a copy for the next person who asks. Each copy is thrown away after 30 seconds, or sooner if something on the card changes.</p>
 
 <p>Behind that simple idea are several decisions. Should the copy be of the database rows, the finished card, or something in between? How often will a copy actually be there when someone asks? Is what it saves worth running a cache for? And should the copies live inside each server, or in one cache that all twenty share? You can settle all of this before writing any caching code, from two things most systems already record: a trace of one request, and a log of lots of them.</p>
@@ -71,11 +73,11 @@ Revisit if:
 
 <p>More than half of the 20 ms goes on the call to the delivery service, and most of what’s left goes on working out the rating from thousands of review rows. Reading the name and price, which is the part most people think of as the product, takes about a hundredth of the time.</p>
 
-<p>Notice too who does the work in each span. While the delivery service works out its answer, Glaze’s server is only waiting, and can serve other requests in the meantime. The three queries are work for the database, and only the 2 ms of assembly is work for the server itself. That difference comes back when we work out what a hit is worth.</p>
+<p>Notice too who does the work in each span. While the delivery service works out its answer, Glaze’s server is only waiting, and can serve other requests in the meantime. The three queries are work for the database, and only the 2 ms of assembly is work for the server itself.</p>
 
-<p>The trace also shows a fix you’d want whether or not you cache anything. The delivery call doesn’t need anything from the database, so it could start alongside the queries, which would then finish while it was still waiting, and a build would take about 12.5 ms. Glaze hasn’t made that change yet, so its builds still take 20 ms in everything that follows.</p>
+<p>The trace also shows a fix you’d want whether or not you cache anything. The delivery call doesn’t need anything from the database, so it could start alongside the queries. They would finish while it was still waiting, and a build would take about 12.5 ms instead of 20.</p>
 
-<p>Collect traces over an hour and each span becomes a spread of times. Glaze’s builds take 20 ms on average, but one in a hundred takes 56 ms or more, nearly all of the extra spent waiting for the delivery service. Those slow builds matter again when we get to percentiles.</p>
+<p>Collect traces over an hour and each span becomes a spread of times. Glaze’s builds take 20 ms on average, but one in a hundred takes 56 ms or more, nearly all of the extra spent waiting for the delivery service.</p>
 
 <h3 id="lookup-cost">Timing the lookup where the application waits</h3>
 
@@ -83,11 +85,11 @@ Revisit if:
 
 <p>On a test machine, a Python program asked a Redis server on the same machine for an 843-byte copy of the mug’s card 20,000 times. Redis reported that each <code>GET</code> took 0.55 microseconds, but the program measured a median of 59 microseconds, about a hundred times as long, with no network between them at all. The rest went on the client library, the operating system and the socket, and decoding the card took another 3 microseconds.</p>
 
-<p>A real network inside a data centre adds more, so Glaze allows a cautious 0.4 ms for a lookup and the same again to save a copy. In your own system, put a span around the cache call, decoding included, and use the time it shows. Keep the store’s own timings for working out whether the store itself is slow.</p>
+<p>Put a real network between them, even inside one data centre, and each round trip adds roughly another hundred microseconds or more. Glaze allows a cautious 0.4 ms for a lookup and the same again to save a copy. In your own system, put a span around the cache call, decoding included, and use the time it shows. Keep the store’s own timings for working out whether the store itself is slow.</p>
 
 <h2 id="what-to-cache">What to cache: rows, a computed result or the whole card</h2>
 
-<p>With the trace in front of you, you can ask where a copy could go. There are three sensible places, and each one skips a different part of the request, is shared by a different set of requests, and goes out of date for different reasons.</p>
+<p>With the trace in front of you, you can ask where a copy could go. There are three sensible places, and each skips a different part of the request, is shared by a different set of requests, and goes out of date for different reasons. In general, a bigger piece saves more on each hit, and a smaller piece is shared by more requests and made wrong by fewer changes, so it can be kept for longer.</p>
 
 <p><strong>The row.</strong> The product row is the obvious thing to cache, because it feels like the data. But reading it takes 0.2 ms and a lookup in Redis takes 0.4 ms, so a hit would make the request slower and leave the other 19.8 ms alone.</p>
 
@@ -95,21 +97,19 @@ Revisit if:
 
 <p><strong>A computed result.</strong> The delivery promise is the slowest span, and it’s unusual in being the same for every product. Everything Glaze sells ships from one warehouse, so “Delivery on Thursday” is true of the mug, the spoon and the vase until the day’s dispatch cut-off passes, and then it’s Friday for all of them.</p>
 
-<p>So one saved copy would serve every card build in the shop, and it would hardly ever miss. You can’t simply give it a 30-second life, because the answer changes at the cut-off. Instead the copy carries the cut-off time and the delivery day on either side of it, so that nothing has to expire at that moment; <a href={hrefFor('freshness')}>Freshness and invalidation</a> shows how that works.</p>
+<p>So one saved copy would serve every card build in the shop, and it would hardly ever miss. You can’t simply give it a 30-second life, because the answer changes at the cut-off. Instead the copy carries the cut-off time and the delivery day on either side of it, so that nothing has to expire at that moment.</p>
 
 <p>The rating summary is a computed result too, but one you can make fast instead, which is usually better than keeping copies. It only changes when someone writes a review, yet every build adds up all 3,112 of the mug’s reviews. Keep a running count and total on the product’s row, updated in the same transaction as each review, and the summary comes free with the 0.2 ms row read and can’t drift out of step.</p>
 
-<p>The cost is a write to the product’s row with every review, so on a very popular product every reviewer updates the same busy row. Glaze hasn’t made this change either, so the 6.5 ms stays in every number below.</p>
+<p>The cost is a write to the product’s row with every review, so on a very popular product every reviewer updates the same busy row.</p>
 
 <p><strong>The whole card.</strong> The biggest thing you could cache is the finished card. A hit then skips the whole 20 ms build in exchange for a 0.4 ms lookup, which saves more than anything else could. A miss costs the lookup, the build and saving the new copy, 20.8 ms in all.</p>
 
 <p>The trouble is that a card belongs to one product and has a lot of parts that change. Products nobody looks at much will miss a lot. And a card is out of date as soon as any part of it is. A new price, a new review or the mug selling out all make it wrong, and the dispatch cut-off makes every card wrong at once.</p>
 
-<p>You’ll meet the same trade-off in any system. The bigger the piece you cache, the more each hit saves. The smaller the piece, the more requests share it, the longer it can live, and the fewer changes can make it wrong.</p>
-
 <BenefitsFigure kind="choose" number={2} />
 
-<p>Glaze caches the whole card, because one copy removes nearly the whole trace. Caching the delivery promise as well would make each miss about twice as fast, 10.7 ms instead of 20.8, but Glaze is keeping that in reserve. It would be a second copy with its own lifetime and its own ways of going wrong, and it would only speed up the misses, which a good card cache keeps rare.</p>
+<p>Glaze caches the whole card, because one copy removes nearly the whole trace. Caching the delivery promise as well would make each miss about twice as fast, 10.7 ms instead of 20.8, since the 10.5 ms call would become a 0.4 ms lookup. Glaze is keeping that in reserve. It would be a second copy with its own lifetime and its own ways of going wrong, and it would only speed up the misses, which a good card cache keeps rare.</p>
 
 <h2 id="reuse">Hit ratio: measuring reuse from request logs</h2>
 
@@ -123,9 +123,9 @@ Revisit if:
 
 <BenefitsFigure kind="replay" number={3} />
 
-<p>The imaginary cache never runs out of memory, so the replay gives you the best hit ratio you can get with that lifetime and those changes. A real cache can only do worse, and <a href={hrefFor('cache-memory')}>Cache memory and eviction</a> works out how much worse. If you leave the changes out, even the best case comes out too high.</p>
+<p>The imaginary cache never runs out of memory, so the replay gives you the best hit ratio you can get with that lifetime and those changes. A real cache can only do worse, because when it runs short of memory it throws some copies away early. If you leave the changes out, even the best case comes out too high.</p>
 
-<p>The replay is only as good as its log. Key the requests exactly as the cache will: a French customer’s card in euros has a key of its own, and gets only its share of the product’s traffic. Glaze’s cards come in eight variants per product, for language, currency and price list, which <a href={hrefFor('cache-keys')}>Cache keys</a> goes through. Nearly all of Glaze’s traffic is for the default one, so its replays key cards by product alone. If your traffic is spread more evenly across variants, replay with the full key.</p>
+<p>The replay is only as good as its log. Key the requests exactly as the cache will: a French customer’s card in euros has a key of its own, and gets only its share of the product’s traffic. Glaze’s cards come in eight variants per product, for language, currency and price list. Nearly all of Glaze’s traffic is for the default one, and the other seven add only a few per cent of keys and builds, so its replays key cards by product alone. If your traffic is spread more evenly across variants, replay with the full key.</p>
 
 <p>Include crawlers and monitoring too, because they ask for the same keys, and replay a stretch several lifetimes long, so every key has a chance to expire and be asked for again.</p>
 
@@ -155,9 +155,9 @@ Revisit if:
 
 <p>Those extra hits cost something in two ways. The copies being served are older, which is a question of freshness, and more of them are alive at once, which is a question of memory. With a 30-second life there are about 6,350 cards in the cache at any moment, and with a five-minute life there are about 9,400.</p>
 
-<p>How steeply popularity falls off matters as much as the lifetime, and real traffic is usually flatter than Glaze’s. Breslau and colleagues studied the logs of six web proxies and found “Zipf-like” popularity with exponents between 0.64 and 0.83, where Glaze’s is 1.</p>
+<p>How steeply popularity falls off matters as much as the lifetime. In a Zipf distribution the product at rank <em>k</em> gets traffic in proportion to 1 ÷ <em>k</em><sup><em>s</em></sup>, and Glaze’s exponent <em>s</em> is 1. A smaller exponent is flatter: the top products get less of the traffic and the tail gets more. Breslau and colleagues studied the logs of six web proxies and found “Zipf-like” popularity with exponents between 0.64 and 0.83, flatter than Glaze’s in every one.</p>
 
-<p>Spread Glaze’s 2,450 requests a second with an exponent of 0.64 and the mug gets 33 a second instead of 250. The hit ratio only drops from 91% to 89%, but misses go from 8.7% of requests to 11.2%, so the database builds nearly a third more cards. That’s why you replay your own log rather than borrow somebody else’s hit ratio.</p>
+<p>Spread Glaze’s 2,450 requests a second with an exponent of 0.64 and the mug gets 33 a second instead of 250. The shop’s hit ratio only falls from 91% to 89%, but the misses go up by nearly 30%, and every miss is a card the database has to build.</p>
 
 <h3 id="changes">How changes to the card shorten a copy’s life</h3>
 
@@ -173,7 +173,7 @@ Revisit if:
 
 <p>Prices and ratings still change the card, though not often for any one product. The mug’s price changes about once every 80 minutes, and at peak it gets a review about every three minutes. Most changes land on quiet products that have no copy in the cache to delete, so across the shop they cost almost nothing, and the hit ratio stays at 91%.</p>
 
-<p>The Redis documentation’s advice is to cache keys that are “requested often and change at a reasonable rate”, and how often a key changes depends on what you put in it. Choosing a coarse value like “in stock” can do more for the hit ratio than any tuning of the cache. Where the exact number matters, as it does at checkout, read it from the database.</p>
+<p>The Redis documentation’s advice is to cache keys that are “requested often and change at a reasonable rate”, and how often a key changes depends on what you put in it. Where the exact number matters, as it does at checkout, read it from the database.</p>
 
 <h2 id="work-saved">Weighing hits by the work they save</h2>
 
@@ -189,17 +189,13 @@ Revisit if:
 
 <BenefitsFigure kind="work" number={6} />
 
-<p>If you count hits, the menu has the most. The database sees it differently. The menu spares it 3,000 queries of 0.5 ms a second, while the cards spare it 2,230 builds of three queries each, and builds are what Glaze’s database is short of.</p>
+<p>If you count hits, the menu has the most. The database sees it differently. The menu spares it 3,000 small queries a second, while the cards spare it about 2,230 builds of three queries each, and builds are what Glaze’s database is short of. It can run about 1,200 a second, so the card hits are taking away nearly twice what it could manage, and without its cache Glaze couldn’t serve its busiest hour at all.</p>
 
-<p>It’s tempting to sum up the cards’ saving as one number. At 2,230 hits a second, each 19.6 ms faster, that comes to about 44 seconds saved every second. That’s a fair measure of how much less customers wait, and it’s why the pages feel quick.</p>
+<p>A saving counts for most on whatever is short of capacity. If the search service were the one struggling, its 38 hits a second would be the ones to care about. The menu’s hits make almost no difference to how long anyone waits, so the menu is still worth caching, but somewhere cheaper. In each server’s own memory a hit costs about a microsecond and saves nearly the whole 0.5 ms.</p>
 
-<p>It doesn’t mean the cache is doing the work of 44 servers, though. For more than half of each build the server was only waiting, and the queries were the database’s work. Take the cache away and the servers need their 4.5 seconds a second back, while the database and the delivery service need a great deal more.</p>
+<p>For customers, each card hit means 19.6 ms less waiting, and that’s why the pages feel quick. Most of that time the server was waiting for the database and the delivery service, though, so what the servers themselves get back is the 4.5 seconds a second of assembly.</p>
 
 <p>Misses go on the other side of the scale. Each one adds a lookup and a save, 0.8 ms, to work that had to happen anyway. That hardly matters on an 80 ms search, but for an answer that almost never repeats, misses are nearly all you get.</p>
-
-<p>Then there’s the question of whose work it is, because a saving on a service that’s short of capacity is worth far more than the same saving on one with room to spare. Glaze’s database was sized when the shop was smaller. Flat out, it can build about 1,200 cards a second, and peak asks for 2,450. So the cards’ hits are taking away nearly twice what the database could manage, and without its cache Glaze couldn’t serve its busiest hour at all.</p>
-
-<p>The search cache’s saving would matter if the search service were the one struggling. The menu’s hits make almost no difference to how long anyone waits, so the menu is still worth caching, but somewhere cheaper. In each server’s own memory a hit costs about a microsecond and saves nearly the whole 0.5 ms.</p>
 
 <h2 id="percentiles">Latency percentiles: why the average misleads</h2>
 
@@ -211,7 +207,7 @@ Revisit if:
 
 <p>Without a cache, Glaze’s cards have a p50 of about 18 ms and a p99 of 56 ms. With the cache, the p50 drops to 0.4 ms, because more than half of all requests are hits. The p95 is still 17 ms, though, and the p99 is 33 ms.</p>
 
-<p>The reason is that about 9% of requests are misses, and every miss is slower than every hit. So the slowest 1% of all requests are the slowest 1% out of that 9%, which is the slowest eleventh of the misses. In other words, the cache’s p99 is roughly the 89th percentile of the miss path.</p>
+<p>The reason is that about 9% of requests are misses, and every miss is slower than every hit. So the slowest 1% of requests are all misses, the slowest ninth of them, and the cache’s p99 is about the 89th percentile of a miss.</p>
 
 <p>To bring it down you have to make misses rarer or make the miss path faster, and it helps to mark each span as a hit or a miss so you can watch the two paths separately.</p>
 
@@ -221,7 +217,7 @@ Revisit if:
 
 <p>Pages that show lots of cards make the tail matter more. A category page with 24 products needs 24 cards. Even if the server looks them all up at once and builds any misses in parallel, the page isn’t ready until its slowest card is.</p>
 
-<p>If each card hits 91% of the time, all 24 hit together only 0.91<sup>24</sup> of the time, which is about one page in nine. On the other eight pages in nine, at least one card has to be built. For a page like this, waiting for a build is what normally happens.</p>
+<p>If each card hits 91% of the time, all 24 hit together only 0.91<sup>24</sup> of the time, which is about one page in nine. On the other eight pages in nine, at least one card has to be built.</p>
 
 <BenefitsFigure kind="fanout" number={8} />
 
@@ -257,13 +253,11 @@ Revisit if:
 
 <p>A shared cache stays full through a deploy, as the Builders’ Library points out, because only the application servers restart. It empties rarely, when it restarts or fails over without its data, but when it does, it empties for everyone. Every lookup misses. Until the first builds finish, the database is asked for cards at the full 2,450 a second, which is ten times its usual load and twice what it can run.</p>
 
-<p>Then the copies come back, the busiest products first, and the rate drops quickly. In Glaze’s model the first quarter of a second runs at about 1,400 builds a second, over the database’s limit of 1,200, while the first second as a whole averages about 1,000. Figure 10 counts whole seconds, so it shows the lower number, with the overload hidden inside the first point. Any count per second averages away a burst shorter than that.</p>
+<p>Then the copies come back, the busiest products first, and the rate drops quickly. In Glaze’s model the first second averages about 1,000 builds, which is under the database’s limit. Its first quarter-second runs at about 1,400 a second, which is over it. A graph of builds per second would show the 1,000 and hide the overload.</p>
 
-<p>Even that is generous, because the model saves each new copy the instant it’s needed. Real builds take 20 ms, requests for the same card that arrive meanwhile miss as well, and a database pushed past its limit slows down, so still more requests miss while they wait. Thirty seconds later the copies saved in that first rush all expire together and cause a smaller second wave. Refilling a cache without overwhelming the database is the subject of <a href={hrefFor('cache-misses')}>Handling cache misses</a>.</p>
+<p>Even that is generous, because the model saves each new copy the instant it’s needed. Real builds take 20 ms, requests for the same card that arrive meanwhile miss as well, and a database pushed past its limit slows down, so still more requests miss while they wait. Thirty seconds later the copies saved in that first rush all expire together and cause a smaller second wave.</p>
 
 <BenefitsFigure kind="coldstart" number={10} />
-
-<p>A local layer in front of a shared cache copes well here. When one server restarts, its local misses go to the shared cache, which is still full, and the database doesn’t notice.</p>
 
 <h3 id="two-layers">A local layer in front of a shared cache</h3>
 
@@ -273,14 +267,15 @@ Revisit if:
 
 <BenefitsFigure kind="layers" number={11} />
 
-<p>So the local layer didn’t raise the hit ratio. What it did was move about half the hits somewhere much cheaper, a microsecond instead of 0.4 ms. It also halved the lookups crossing the network, from 2,450 a second to about 1,270. That matters if the shared cache, or the network to it, is the part that’s busy.</p>
+<p>The share of requests answered without a build stays at about 91%, but about half of them are now answered in a microsecond instead of 0.4 ms. The lookups crossing the network halve too, from 2,450 a second to about 1,270. That matters if the shared cache, or the network to it, is the part that’s busy.</p>
 
 <p>You might also notice that the shared cache’s own hit ratio went down, from 91% to 83%, even though nothing got worse. That’s because each layer’s hit ratio is <strong>conditional</strong>. It only counts the requests that reached that layer, after the layer in front has already taken the easy ones. To get the share of requests answered without the database, take the first layer’s hit ratio and add the rest multiplied by the second layer’s.</p>
 
 <p class="cache-formula">48% + (52% × 83%) ≈ 91%</p>
 
-<p>That’s why comparing designs by one layer’s hit ratio leads you astray. Compare how much reaches the database, and how long requests take. Here are Glaze’s three placements side by side.</p>
+<p>So when you compare placements, look at how many requests reach the database and how long they take. Here are Glaze’s three side by side.</p>
 
+<div class="cache-table-scroll"><table>
 <caption>Glaze’s cards at peak in three placements, changes included (lifetimes in brackets)</caption>
 <thead><tr><th scope="col"></th><th scope="col">Local only (30 s)</th><th scope="col">Shared only (30 s)</th><th scope="col">Local (5 s) in front of shared (30 s)</th></tr></thead>
 <tbody>
@@ -294,33 +289,29 @@ Revisit if:
 </tbody>
 </table></div>
 
+<p>A local layer also changes what a cold start looks like. When one server restarts, its local misses go to the shared cache, which is still full, and the database doesn’t notice. When the shared cache restarts, the local copies are gone within 5 seconds, and the database sees much the same burst as with the shared cache alone.</p>
+
 <p>What the local layer costs is freshness. A local copy doesn’t hear the delete that commit-then-delete sends to the shared cache, so unless you add something, it can show an old price for up to 5 seconds. That’s why its life is kept short, and why a local layer suits small, popular answers that rarely change, such as the category menu.</p>
 
 <h3 id="client-side-caching">Server-assisted client-side caching</h3>
 
-<p>Redis can close that gap with <strong>client tracking</strong>, which its documentation calls server-assisted client-side caching. Redis remembers which keys each server has read, and when one of those keys changes it tells that server, so the server can drop its local copy. The one delete Glaze already sends to Redis then reaches every local copy as well, and the local layer can afford a longer life. It costs something in three places.</p>
+<p>Redis can close that gap with <strong>client tracking</strong>, which its documentation calls server-assisted client-side caching. Redis remembers which keys each server has read, and when one of those keys changes it sends that server a message, so the server can drop its local copy. The one delete Glaze already sends to Redis then reaches every local copy as well, and the local layer can keep its copies longer.</p>
 
-<ul>
-<li><strong>Redis.</strong> It keeps a table of which connections have read which keys. When the table fills up, Redis makes room by invalidating keys that haven’t changed, so local copies are dropped early. A broadcasting mode needs no table, but sends more messages.</li>
-<li><strong>Code in every server.</strong> Each server has to receive the messages, drop the right copies, and know what to do when messages are lost. Client libraries have started doing this for you; Redis’s Python client keeps a tracked local cache from version 5.1, against Redis 7.4 or later.</li>
-<li><strong>The store.</strong> Redis has had tracking since version 6, and Valkey supports the same commands. Memcached has nothing like it, because its servers never send a client anything the client didn’t ask for.</li>
-</ul>
+<p>Redis has had tracking since version 6, and Valkey has the same commands. Memcached has nothing like it, because a Memcached server never sends a client anything the client didn’t ask for. To remember who read what, Redis keeps a table, and when the table fills up it makes room by telling servers to drop copies of keys that haven’t changed.</p>
 
-<p>Even with tracking, a local copy isn’t quite as fresh as the shared one, because an invalidation message can be lost or arrive late.</p>
+<p>Each server needs code that receives the messages, drops the right copies and empties its local cache if the connection is lost. Redis’s Python client does this for you from version 5.1, against Redis 7.4 or later. Even then a local copy is a little less fresh than the shared one, because a message can be lost or arrive late.</p>
 
 <p>For now Glaze keeps its cards in the shared cache only, and the menu in each server’s memory, where it costs a microsecond and changes perhaps once a week. A tracked local layer for the busiest cards can wait until the shared cache or its network becomes the limit.</p>
 
 <h2 id="store">Choosing a shared store: Redis, Valkey or Memcached</h2>
 
-<p>A card cache only needs <code>GET</code>, <code>SET</code> with an expiry, and <code>DEL</code>. Any of the three common shared stores can do that, and none of them is so much faster than the others that speed settles it. These five properties are what decide it.</p>
+<p>A card cache only needs <code>GET</code>, <code>SET</code> with an expiry, and <code>DEL</code>. Redis, Valkey and Memcached all do those, and none is so much faster than the others that speed settles it. What does settle it is how each behaves when something fails, and what else you might want from it later.</p>
 
-<ul>
-<li><strong>Cold starts.</strong> Redis and Valkey have replicas that can take over with their copies intact, which avoids the burst from an empty cache. Replication is asynchronous, though, so a replica can take over without the last few writes, a delete among them, and serve an old card until it expires. They can also save their data to disk and reload it, but a cache reloaded that way has missed every delete since it was saved. Memcached nodes are independent, and a lost node’s keys simply start again empty.</li>
-<li><strong>Local copies.</strong> Redis and Valkey support tracking and Memcached doesn’t, so if you might want a tracked local layer later, that rules Memcached out.</li>
-<li><strong>Values.</strong> Redis and Valkey hold strings up to 512 MB, plus hashes, sets, sorted sets and other structures. Memcached holds bytes it doesn’t interpret, up to 1 MB an item by default. If you want counters or sorted lists kept in the cache, you need Redis or Valkey. Glaze’s cards are plain bytes, so this decides nothing for Glaze.</li>
-<li><strong>Using the cores.</strong> Redis runs commands on one main thread, with extra threads for network work, and grows by adding nodes; Valkey moves more of the network work onto threads from version 8. Memcached spreads its work across several threads, four by default, so it does best as a very busy cache of plain values on big machines. Across several nodes, Redis and Valkey offer Cluster or let the client choose the node, and Memcached clients hash the key.</li>
-<li><strong>Licence and who runs it.</strong> Redis was BSD-licensed up to 7.2, became source-available from 7.4, and has offered AGPLv3 as well since Redis 8. Valkey is BSD-licensed, continuing from Redis 7.2.4, and so is Memcached. This matters if you or your provider host the store. Amazon ElastiCache, for example, offers Redis only in its BSD-licensed versions, alongside Valkey and Memcached.</li>
-</ul>
+<p>Redis and Valkey can keep a replica ready to take over with its copies intact, which spares the database the burst from an empty cache. Replication is asynchronous, though, so a replica can take over without the last few writes, a delete among them, and serve an old card until it expires. They can also save their data to disk and reload it, but a cache reloaded that way has missed every delete since it was saved. Memcached nodes are independent, and when one is lost its keys start again empty.</p>
+
+<p>Redis and Valkey also have the client tracking described above, and they can hold hashes, sets, sorted sets and counters as well as plain values. Memcached holds bytes it doesn’t interpret, up to 1 MB an item by default. It spreads its work across several threads, four by default. Redis runs commands on one main thread and grows by adding nodes, and Valkey 8 moves more of the network work onto extra threads. So Memcached suits a very busy cache of plain values on big machines.</p>
+
+<p>The licences differ too, which matters if you or your provider host the store. Valkey and Memcached are BSD-licensed. Redis was too, up to 7.2, then became source-available from 7.4, and since Redis 8 it has also been offered under the AGPLv3. Amazon ElastiCache, for example, offers Redis only in its BSD-licensed versions, alongside Valkey and Memcached.</p>
 
 <p>Glaze picks Redis, which it already runs, with a replica ready to take over. Valkey would do just as well, since it takes the same commands and the same client code. Memcached would be a sound choice for a shop that kept only plain values on large machines and was content for a lost node to start empty.</p>
 
@@ -330,7 +321,7 @@ Revisit if:
 
 <p>So measure that first. Replay the peak hour against the service with no cache. Record the card’s p50 and p99 and the page’s p99, how many builds a second the database does and how busy it is, and how many calls go to the delivery service. That’s the <strong>baseline</strong>, and everything you claim for the cache is a claim about how much better than this it does.</p>
 
-<p>Glaze’s baseline agrees with the arithmetic. Without a cache, peak asks for 2,450 card builds a second and the database can manage about 1,200. Builds queue, card times climb, and the replay reaches the database’s limit at about half of peak traffic. So the cache isn’t only making Glaze faster. It’s carrying load the database can’t, which makes it part of the shop’s capacity.</p>
+<p>For Glaze, the arithmetic says what the baseline should show. Without a cache, peak asks for 2,450 card builds a second and the database can manage about 1,200. Builds queue and card times climb, and the replay reaches the database’s limit at about half of peak traffic.</p>
 
 <p>The Amazon Builders’ Library describes how services slide into depending on a cache. The cache works, “dependencies reduce their fleet sizes accordingly, and the database is scaled down”, and then a cold or failed cache sends the full load to a database that can no longer take it. It calls such a service “addicted to its cache”.</p>
 
@@ -345,24 +336,25 @@ Revisit if:
 <li><strong>A start from empty</strong>, run long enough to see the warm-up, the settled state and several lifetimes.</li>
 </ul>
 
-<p>Tests that skip these give misleading answers, some too good and some too bad. Asking for the same card over and over reports 100% hits. Picking products at random, at a tenth of peak, reports 42%. The real mix at a tenth of peak reports 72%. Only the real log at the real rate, with its changes, shows Glaze’s 91%, and its first ten seconds from empty show 80%.</p>
+<p>Tests that skip these give misleading answers, some too good and some too bad. Asking for the same card over and over reports 100% hits. Picking products at random, at a tenth of peak, reports 42%. The real mix at a tenth of peak reports 72%. Only the real log at the real rate, with its changes, shows Glaze’s 91% once the cache is warm, and its first ten seconds from empty show 80%.</p>
 
 <BenefitsFigure kind="loadtest" number={12} />
 
 <p>The design passes if four things hold. The cached card’s p99 is no worse than the baseline’s. The database’s builds a second stay within what it can carry, warm-up included. The settled hit ratio and the builds spared match the replay to within a few points. And with the cache switched off at peak, the database stays under its limit, even if some customers wait longer or see a simpler page.</p>
 
-<p>Glaze passes the first three but can’t pass the fourth as things stand. With the cache off, peak asks for twice what the database can run, and even a cache that just restarts empty sends about 1,400 builds a second through its first quarter-second.</p>
+<p>In Glaze’s model the design passes the first three, though the replay of the real log has still to confirm them. It can’t pass the fourth as things stand. With the cache off, peak asks for twice what the database can run, and even a cache that just restarts empty sends about 1,400 builds a second through its first quarter-second.</p>
 
-<p>So before rollout Glaze needs a <strong>fill limit</strong>, a cap on the card builds a second that the whole shop sends to the database. A request over the cap gets a reduced card, just the name and price, instead of a build. <a href={hrefFor('cache-misses')}>Handling cache misses</a> sets that limit at 1,000 builds a second.</p>
+<p>So before rollout Glaze needs a <strong>fill limit</strong>, a cap on the card builds a second that the whole shop sends to the database. A request over the cap gets a reduced card, just the name and price, instead of a build. Glaze’s is about 1,000 builds a second, and <a href={hrefFor('cache-misses')}>Handling cache misses</a> shows how it’s built.</p>
 
 <h2 id="decision">Glaze’s decision, and what would overturn it</h2>
 
-<p>A caching decision should be short enough to write down, and it should say what evidence would change it. If nobody writes down why a cache exists, nobody notices when the reason has gone away. This is Glaze’s.</p>
+<p>A caching decision should be short enough to write down, and it should say what evidence would change it. This is Glaze’s.</p>
 
 <pre class="cache-code"><code>{decision}</code></pre>
 
 <p>Each line rests on something the trace, the log or the test showed, and each “revisit” names something someone can check. The last one is there because a cache always serves something slightly old. Some answers, like the price a customer pays at checkout, have to be read from the database every time.</p>
 
+<section class="essay-sources" aria-labelledby="sources">
 <h2 id="sources">Sources and further reading</h2>
 <p id="numbers"><strong>About the numbers.</strong> Glaze and its products are invented, and the other articles on application caching share them. Its trace, its build times (20 ms on average, about 56 ms at the 99th percentile), its 10,000 products and their Zipf-shaped popularity, its rates of change, its database capacity of about 1,200 card builds a second, and the menu and search candidates are all chosen at a realistic scale. Glaze’s Zipf exponent of 1 is steeper than the published web traces cited below, and its catalogue was chosen to land near a round 90% hit ratio, so the model shows how such a number arises rather than confirming it. The hit ratios, copy counts, build rates, percentiles, cold-start curves and load-test results are calculated from that workload, partly by replaying a simulated log with a fixed random seed. They are calculations, not measurements of a running service. Where changes arrive at random, δ a second, a copy with a 30-second lifetime lives (1 − e<sup>−30δ</sup>) ÷ δ seconds on average, which is where the rough rule for changing keys comes from. The bowl’s twelve requests in Figure 9 are drawn by hand to show the mechanism; the 66% beside it comes from the model. The model, and a script that prints every number taken from it, are kept with this article’s working files.</p>
 <p>Observed on 1 December 2026 on a shared four-core virtual machine, with Redis 7.0.15 and redis-py 8.2.0 on the same host: over 20,000 calls on one connection, the Python client saw the 843-byte card’s <code>GET</code> take a median of 59 microseconds and a 99th percentile of 106 microseconds, while Redis’s <code>INFO commandstats</code> reported 0.55 microseconds per call; decoding the card took 3 microseconds. One machine’s loopback shows an order of magnitude, not a production network’s latency.</p>
