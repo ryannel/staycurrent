@@ -89,7 +89,7 @@ const { hrefFor } = Astro.props;
 
 <ul>
 <li><strong>The client.</strong> If the pool has too few connections, requests queue up before anything is sent. If it opens a fresh connection for each lookup, it pays for that every time. On one machine, with no network in the way, a <code>GET</code> on a reused connection took a median of 0.02 ms and one that opened its own connection took 0.24 ms. Across a network it costs more, because setting up TCP takes a round trip, and TLS at least one more, before the <code>GET</code> can be sent. From Redis’s side the only sign is <code>total_connections_received</code> climbing.</li>
-<li><strong>The size of the reply.</strong> Sending a large value takes time the slow log doesn’t count. A 20 MB value took about 10 ms to run according to the slow log, but the client waited around 60 ms to receive it. Glaze’s cards are under a kilobyte, so this is rarely its problem. Valkey, the open-source fork of Redis, has had a <code>COMMANDLOG</code> since version 8.1 that records large requests and large replies as well as slow commands.</li>
+<li><strong>The size of the reply.</strong> Sending a large value takes time the slow log doesn’t count. A 20 MB value took about 10 ms to run according to the slow log, but the client waited around 60 ms to receive it. Glaze’s cards are under a kilobyte, so this is rarely its problem. Valkey, a fork of Redis, has had a <code>COMMANDLOG</code> since version 8.1 that records large requests and large replies as well as slow commands.</li>
 <li><strong>The machine or the network.</strong> A host that’s swapping, or a network link in trouble, slows everything down while Redis’s own counters look normal. Running <code>redis-cli --latency</code> from one of the application’s servers measures the round trips.</li>
 </ul>
 
@@ -133,6 +133,10 @@ const { hrefFor } = Astro.props;
 
 <OpsFigure kind="deploy" number={6} />
 
+<p>Memcached has no replication, so there every crash is a cold start for that node’s share of the keys, and the deployment decision is how to spread keys across nodes.</p>
+
+<p>A second region is a separate decision. If Glaze served customers from two regions, each would keep its own Redis and fill it from its own database, because a lookup across an ocean takes longer than building the card. The two caches then have to hear about every price change separately, which <a href={hrefFor('freshness')}>Freshness and invalidation</a> covers, and when one region fails, its traffic arrives at a cache that’s warm only for the cards both regions ask for.</p>
+
 <h2 id="persistence">Persistence: what a restart keeps warm</h2>
 
 <p>If a restart only loses warmth, couldn’t a lone Redis keep its cards across one by saving them to disk? Redis can save a periodic <strong>snapshot</strong>, or an <strong>append-only file</strong> that logs every write, and load it again when it starts. For a cache of 30-second cards that mostly does nothing useful, and in one case it does harm.</p>
@@ -143,7 +147,7 @@ const { hrefFor } = Astro.props;
 
 <OpsFigure kind="restart" number={7} />
 
-<p>So Glaze turns persistence off, with <code>save ""</code> and <code>appendonly no</code>, an option Redis’s persistence guide notes “is sometimes used when caching”. It has to be done on purpose. With no configuration file, Redis saves a snapshot whenever a minute has passed with at least 10,000 writes in it, among other rules, and at Glaze’s 210 saves a second that forks the process every minute.</p>
+<p>So Glaze turns persistence off, with <code>save ""</code> and <code>appendonly no</code>, an option Redis’s persistence guide notes “is sometimes used when caching”. It has to be done on purpose. With no configuration file, Redis saves a snapshot once at least 10,000 writes have happened and 60 seconds have passed since the last save, among other rules, and at Glaze’s 210 saves a second that forks the process every minute.</p>
 
 <p>Turning persistence off brings one trap, which the replication guide describes and our test confirmed. A primary without persistence that restarts automatically comes back empty, and its replica empties itself to match. In our test, 5,000 cards on the replica were gone within six seconds. So a lone instance can be restarted automatically, but a primary with a replica mustn’t be. Its supervisor should leave it down, so that Sentinel promotes the replica first and then makes the old primary, when it comes back, a replica of the new one.</p>
 
@@ -153,7 +157,7 @@ const { hrefFor } = Astro.props;
 
 <p>We tested it. The mug’s £20 card was saved and copied to the replica, and then the replica was promoted on its own, as Sentinel would do on the far side of a network split. The price changed to £22, and the delete went to the old primary, which replied that it had deleted one key. Reading the mug’s card from the new primary got £20, with 30 seconds left to live.</p>
 
-<p>Glaze promises that a price change will usually show within about a second, and that no card is ever served more than 30 seconds after it was read from the database. Left alone, the £20 card stays inside that promise, but only just. Glaze can do better than that cheaply.</p>
+<p>Glaze promises that a price change will usually show within about a second, and that no card is ever served more than 30 seconds after it was read from the database. Left alone, the £20 card stays inside that promise, but only just.</p>
 
 <p>Every price change at Glaze also writes a row to an <strong>outbox</strong> table in the same transaction, and a relay works through the rows, retrying any delete that fails. The mug’s delete counted as done, because the old primary confirmed it. So Glaze keeps done rows for a few minutes, and after every failover it replays the last minute’s deletes against the new primary. A minute is plenty, because no card lives longer than 30 seconds. In the test, replaying the mug’s delete removed the £20 card, so the next read would miss and build a £22 one.</p>
 
@@ -222,7 +226,7 @@ const { hrefFor } = Astro.props;
 
 <p>Later, Glaze changes what goes into a card. This time the release puts a new version in the key, <code>card:v2:…</code> instead of <code>card:v1:…</code>, so that old and new servers never read each other’s entries. While both versions are running, the price updater deletes both. The new version starts empty, just as if the cache had restarted.</p>
 
-<p>Glaze rolls a change like this out in steps, starting with one server, and the real reason is a broken release. Suppose the new code writes a format it can’t read back. Every lookup it makes then finds an unusable entry and needs a build. Rolled out to all twenty servers at once, that’s every lookup in the shop, and until someone rolls it back the shop is in the same state as when Redis was unreachable. Builds sit at the fill limit and about 1,450 customers a second get the reduced card. If it takes Glaze a minute to notice, that’s about 87,000 reduced cards, and the rollback itself starts from a cold cache.</p>
+<p>Glaze rolls a change like this out in steps, starting with one server. The reason is the chance of a broken release. Suppose the new code writes a format it can’t read back. Every lookup it makes then finds an unusable entry and needs a build. Rolled out to all twenty servers at once, that’s every lookup in the shop, and until someone rolls it back the shop is in the same state as when Redis was unreachable. Builds sit at the fill limit and about 1,450 customers a second get the reduced card. If it takes Glaze a minute to notice, that’s about 87,000 reduced cards, and the rollback itself starts from a cold cache.</p>
 
 <p>Rolled out to one server first, the same mistake affects that server’s 5% of the traffic. Builds rise to about 330 a second, nobody is refused, and the charts show the problem before the next step.</p>
 
@@ -234,7 +238,7 @@ const { hrefFor } = Astro.props;
 
 <h2 id="runbook">Bringing a cold cache back</h2>
 
-<p>Much of what can happen to Glaze’s cache can leave it empty at a bad moment: a restart, a failover to a cold standby, a mistaken flush, a new key version rolled out all at once, or fills quietly refused by a permission rule. A shop in two regions, each filling its own Redis from its own database, has one more. When one region fails, the other’s cache is warm only for the cards both regions ask for, and counting lookups by locale and currency in each region tells you how many that is.</p>
+<p>By now there are plenty of ways for Glaze’s cache to end up empty at a bad moment: a restart, a failover to a cold standby, a mistaken flush, a new key version rolled out all at once, fills quietly refused by a permission rule, or another region’s traffic arriving after a regional failure. (Counting lookups by locale and currency in each region tells you how many of those moved requests would find a warm card.)</p>
 
 <p>If the fill limit is working and the database is healthy, the cache refills by itself. In a model of Glaze’s peak, about half of all lookups hit within the first second, because the most popular cards get filled almost straight away. About 280 requests get a reduced card, nearly all of them in that first second, and the usable-hit ratio passes 80% after three and a half seconds and 90% after about nine.</p>
 
@@ -253,6 +257,8 @@ const { hrefFor } = Astro.props;
 <OpsFigure kind="disabled" number={14} />
 
 <p>Switching off the whole cache in production would be the very outage you’re rehearsing. In production, switch it off for one server, 5% of the traffic, which adds about 110 builds a second and proves the switch works. Run the full test again whenever the database is resized, the traffic grows or the fill limit changes.</p>
+
+<h3 id="cold-cache-steps">When an empty cache doesn’t refill</h3>
 
 <p>The quarterly test is also when Glaze rehearses what to do if an empty cache doesn’t refill, so that nobody follows these steps for the first time at peak.</p>
 
