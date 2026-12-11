@@ -67,6 +67,8 @@ export const mixup = laneScene({
     reused: {
       items: [...askBowl,
         { mark: 'a', at: 0.34, label: 'connection back in the pool', anchor: 'start' },
+        { link: ['b', 'redis'], at: 0.56, colour: SLOT },
+        { mark: 'b', at: 0.48, label: 'borrows A’s connection', anchor: 'end' },
         { link: ['redis', 'b'], at: 0.4, to: 0.82, colour: STALE },
         { event: 'b', at: 0.82, label: 'bowl card', colour: STALE },
       ],
@@ -76,6 +78,7 @@ export const mixup = laneScene({
       items: [...askBowl,
         { mark: 'a', at: 0.34, label: 'connection closed', anchor: 'start' },
         { link: ['b', 'redis'], at: 0.56, colour: SLOT },
+        { mark: 'b', at: 0.48, label: 'opens a new connection', anchor: 'end' },
         { link: ['redis', 'b'], at: 0.62, to: 0.82, colour: GOOD },
         { event: 'b', at: 0.82, label: 'mug card', colour: GOOD },
       ],

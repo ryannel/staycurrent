@@ -1,7 +1,7 @@
 // Data-register figures for Caching with Redis: the time budget (budget), what a lookup
 // can return (answers), a stalled cache with and without a cool-off (cooloff), and many
-// cards in one round trip (batch). Values are the article's: its limits, its round
-// numbers, and the request times measured in its lab run.
+// cards in one round trip (batch). Values are the article's: its limits and its round
+// numbers.
 import { axis, bar, chip, chipWidth, makeScene, path, pulse, svg, text, ease, phase } from '../bounce/ink.mjs';
 
 // Cache calls are blue; red (--miss) is kept for no reply, a cut-off, a miss and the
@@ -16,13 +16,15 @@ const PARTS = { lookup: [REQ, 'lookup'], reserve: [REQ, 'reserve'], slot: [SLOT,
 const LEGEND = [[REQ, 'cache call', 1], [STALE, 'no reply', 0.45], [SLOT, 'fill slot', 1], [DB, 'database read', 1], [DB, 'read cut off', 0.4]];
 // The slowest one cache call can be: 2 ms for a pooled connection, 10 ms to connect
 // afresh and 10 ms for the reply. No step starts unless its worst case fits in what is
-// left, so in the last row the slot wait and the database read shrink to fit.
+// left. With the database stalled, the read is cut off at DB_LIMIT (50 ms). In the last
+// row every cache call takes 22 ms and the slot wait its shortened 29 ms, so the read is
+// given 5 ms; Glaze's 20 ms build can't finish, and the page shows its fallback at 100 ms.
 const ROWS = [
   { name: 'Hit', total: '0.4 ms', parts: [['lookup', 0.4]] },
   { name: 'Usual miss', total: '21.2 ms', parts: [['lookup', 0.4], ['reserve', 0.4], ['db', 20], ['save', 0.4]] },
   { name: 'Cache stalled', total: '30 ms', parts: [['wait', 10], ['db', 20]] },
-  { name: 'Database stalled', phone: 'Database stalled', total: 'fallback, 78 ms', fallback: true, parts: [['lookup', 0.4], ['reserve', 0.4], ['slot', 40], ['cut', 37], ['release', 0.4]] },
-  { name: 'Every limit reached', total: '100 ms', parts: [['lookup', 22], ['reserve', 22], ['slot', 29], ['db', 5], ['save', 22]] },
+  { name: 'Database stalled', total: 'fallback, 51 ms', fallback: true, parts: [['lookup', 0.4], ['reserve', 0.4], ['cut', 50], ['release', 0.4]] },
+  { name: 'Every limit reached', total: 'fallback, 100 ms', fallback: true, parts: [['lookup', 22], ['reserve', 22], ['slot', 29], ['cut', 5], ['release', 22]] },
 ];
 const BD = 9;
 function drawBudget(t, variant, small) {
@@ -67,16 +69,16 @@ function drawBudget(t, variant, small) {
       s += pulse(now, start + span, u(sum), y, row.fallback ? STALE : GOOD, 10);
     }
   });
-  return svg(s + outcome(now, 7.4, W, H, ['Four paths bring the card, one the fallback: all inside 100 ms', 'Four cards, one fallback: all in 100 ms'], small), small, W, H);
+  return svg(s + outcome(now, 7.4, W, H, ['Three paths bring the card and two the fallback, all by 100 ms', 'Three cards, two fallbacks, all by 100 ms'], small), small, W, H);
 }
-const budgetAlt = 'Five bars on a scale from 0 to 100 milliseconds, the card’s deadline. A hit takes one 0.4 ms lookup. A usual miss takes a lookup, a reservation, a 20 ms database read and a save: 21.2 ms. With the cache stalled, the lookup gives up at 10 ms and the database read brings the total to 30 ms. With the database stalled behind another fill, the request waits 40 ms for the fill slot, its read is cut off after the 37 ms that are left once room for one cache call is kept back, and it releases its token: at about 78 ms the page shows its fallback, not the card. With every cache call at its slowest, 22 ms each, the slot wait shrinks to 29 ms and the read to 5 ms, and the save still ends at 100 ms.';
+const budgetAlt = 'Five bars on a scale from 0 to 100 milliseconds, the card’s deadline. A hit takes one 0.4 ms lookup. A usual miss takes a lookup, a reservation, a 20 ms database read and a save: 21.2 ms. With the cache stalled, the lookup gives up at 10 ms and the database read brings the total to 30 ms. With the database stalled, the read is cut off at its 50 ms limit and the request releases its token: at about 51 ms the page shows its fallback, not the card. With every limit reached, the lookup, the reservation and the release take 22 ms each and the slot wait 29 ms, which leaves the read only 5 ms. A 20 ms build cannot finish in that, so the read is cut off and the page shows its fallback at 100 ms.';
 export const budget = makeScene({
   title: 'Where the card’s 100 ms go',
   duration: BD * 1000,
   draw: drawBudget,
   alt: budgetAlt,
   textAlternative: budgetAlt,
-  caption: 'The card has 100 ms. Each path through the read path, drawn to scale. No step starts unless its worst case fits in what is left: a stalled database ends in the fallback on time, and in the last bar, with every cache call at its slowest, the later steps shrink and the card is still on time.',
+  caption: 'Five paths through the read path, drawn to scale against the card’s 100 ms. Each answers in time, and two of them answer with the fallback rather than the card.',
 });
 
 // ---- What a lookup can return ------------------------------------------------------
@@ -129,45 +131,46 @@ export const answers = makeScene({
 });
 
 // ---- A stalled cache, with and without a cool-off ----------------------------------
-const MEASURED = [11.7, 12.5, 11.9, 11.8, 12.0, 1.2, 1.0, 1.0];   // lab run of 2 December, ms per request, as printed in the article
+// Glaze's round numbers, as in Figures 1, 2 and 8: a stalled lookup gives up at 10 ms and
+// the database read takes 20 ms. During the cool-off the cache is skipped, so the request
+// costs the read alone.
+const WAITED = 10, READ_MS = 20;
 const CO = 11;
 function drawCooloff(t, variant, small) {
   const now = t * CO;
   const cool = variant === 'cool';
-  const times = cool ? MEASURED : MEASURED.map((m, i) => (i < 5 ? m : MEASURED[0]));
+  const skips = Array.from({ length: 8 }, (_, i) => cool && i >= 5);
   const W = small ? 440 : 760;
   const X0 = small ? 110 : 200, X1 = small ? 416 : 720;
   const gap = small ? 46 : 40, top = 64;
-  const H = top + times.length * gap + (small ? 90 : 84);
-  const u = ms => X0 + (X1 - X0) * ms / 18;
-  let s = axis(X0, X1, top + times.length * gap - 12, [0, 5, 10, 15], u, v => `${v} ms`, { size: 15 });
+  const BREAK = 28;                       // room between requests 5 and 6 for the cool-off line
+  const rowY = i => top + i * gap + (i >= 5 ? BREAK : 0);
+  const H = top + skips.length * gap + BREAK + (small ? 90 : 84);
+  const u = ms => X0 + (X1 - X0) * ms / 40;
+  let s = axis(X0, X1, top + skips.length * gap + BREAK - 12, [0, 10, 20, 30, 40], u, v => `${v} ms`, { size: 15 });
   s += text(X1, top - 34, 'time each request took', { size: 15, colour: MUTED, anchor: 'end' });
-  let waited = 0;
-  times.forEach((ms, i) => {
-    const y = top + i * gap, start = 0.4 + i * 1.0;
+  skips.forEach((skipped, i) => {
+    const y = rowY(i), start = 0.4 + i * 1.0;
     s += text(X0 - 14, y + 6, small ? `${i + 1}` : `Request ${i + 1}`, { size: small ? 16 : 17, anchor: 'end', colour: now >= start ? '--ink' : MUTED });
     if (now < start) return;
     const p = ease(phase(now, start, start + 0.8));
-    const skipped = ms < 5;
-    const waitMs = skipped ? 0 : ms - 0.6;
+    const waitMs = skipped ? 0 : WAITED, ms = waitMs + READ_MS;
     const shown = ms * p;
     if (waitMs > 0) s += bar(u(0), u(Math.min(shown, waitMs)), y, STALE, 16, 0.45);
     if (shown > waitMs) s += bar(u(waitMs), Math.max(u(waitMs) + 3, u(shown)), y, DB, 16);
-    if (p >= 1) {
-      s += text(u(ms) + 10, y + 6, `${ms.toFixed(1)} ms${skipped ? ', skipped' : ''}`, { size: 15, anchor: 'start', colour: skipped ? GOOD : '--ink' });
-      if (!skipped) waited += waitMs;
-    }
+    if (p >= 1) s += text(u(ms) + 10, y + 6, `${ms} ms${skipped ? ', skipped' : ''}`, { size: 15, anchor: 'start', colour: skipped ? GOOD : '--ink' });
   });
-  if (cool && now >= 5.4) s += path(`M${X0 - 4} ${top + 4.5 * gap}H${X1}`, { colour: GOOD, width: 1.4, dash: '4 4' }) + text(X1, top + 4.5 * gap + 17, small ? 'cool-off' : 'five failures in a row: skip the cache for 1 s', { size: 14, colour: GOOD, anchor: 'end' });
+  const lineY = rowY(4) + 18;
+  if (cool && now >= 5.4) s += path(`M${X0 - 4} ${lineY}H${X1}`, { colour: GOOD, width: 1.4, dash: '4 4' }) + text(X1, lineY + 19, small ? 'cool-off' : 'five failures in a row: skip the cache for 1 s', { size: 14, colour: GOOD, anchor: 'end' });
   const outcomes = {
     plain: ['Every request spends 10 ms waiting on a cache that will not answer', 'Every request waits 10 ms'],
-    cool: ['After five timeouts, requests skip the cache and take under a millisecond', 'After five, the cache is skipped'],
+    cool: ['After five timeouts, requests go straight to the database', 'After five, the cache is skipped'],
   };
   return svg(s + outcome(now, 9.4, W, H, outcomes[variant] ?? outcomes.plain, small), small, W, H);
 }
 const coolAlts = {
-  plain: 'Redis has stopped answering. Eight requests for the mug in a row each wait about 10 milliseconds for the cache, then read the database, taking 12 to 13 milliseconds each.',
-  cool: 'Redis has stopped answering. Measured in the lab: the first five requests each waited about 10 milliseconds and took 11.7 to 12.5 milliseconds. After five failures in a row the code skipped the cache for a second, so requests six to eight went straight to the database and took 1.0 to 1.2 milliseconds.',
+  plain: 'Redis has stopped answering. Eight requests for the mug in a row each wait 10 milliseconds for the cache, then read the database for 20 milliseconds, taking 30 milliseconds each.',
+  cool: 'Redis has stopped answering. The first five requests each wait 10 milliseconds for the cache and take 30 milliseconds. After five failures in a row the code skips the cache for a second, so requests six to eight go straight to the database and take 20 milliseconds.',
 };
 export const cooloff = makeScene({
   title: 'Eight requests while Redis is stalled',
@@ -177,8 +180,8 @@ export const cooloff = makeScene({
   draw: drawCooloff,
   alt: coolAlts.plain,
   altFor: v => coolAlts[v] ?? coolAlts.plain,
-  textAlternative: `Wait every time: ${coolAlts.plain} Cool-off after five: ${coolAlts.cool}`,
-  caption: 'Eight requests for the mug while Redis is stalled. The pale red bars are time spent waiting for a cache that never answered, the solid bars the database read. The cool-off times are the lab’s, against a local database whose read takes well under a millisecond; without the cool-off, requests 6 to 8 are drawn at request 1’s time.',
+  textAlternative: `Wait every time: ${coolAlts.plain} Cool-off after five: ${coolAlts.cool} When the second is up, one request tries Redis again.`,
+  caption: 'Eight requests for the mug while Redis is stalled. The pale red is time spent waiting for a cache that never answers, and the solid bar is the 20 ms database read. When the second’s cool-off is up, one request tries Redis again.',
 });
 
 // ---- Many cards in one round trip --------------------------------------------------
