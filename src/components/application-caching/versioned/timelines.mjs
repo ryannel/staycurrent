@@ -58,8 +58,8 @@ const late = {
       { kind: 'bar', lane: 'c', from: 64, to: 84.4, colour: C, opacity: 0.3 },
       { kind: 'chip', lane: 'c', at: 64, label: 'reserves, reads £22, saves', phone: 'reserves, saves £22', colour: C, anchor: 'start' },
       { kind: 'bar', lane: 'cache', from: 0.4, to: 64, colour: A, ghost: true, label: 'filling A' },
-      { kind: 'bar', lane: 'cache', from: 64.5, to: 84.4, colour: C, ghost: true },
-      { kind: 'bar', lane: 'cache', from: 84.4, to: 200, colour: GOOD, label: '£22', open: true },
+      { kind: 'bar', lane: 'cache', from: 64.5, to: 84.4, colour: C, ghost: true, label: 'filling C', phone: '' },
+      { kind: 'bar', lane: 'cache', from: 84.4, to: 200, colour: GOOD, label: '£22', dx: 42, phoneDx: 0, open: true },
     ],
     outcome: ['A’s late £20 is refused; the cache keeps £22', 'Late £20 refused · cache keeps £22'],
     alt: 'The same schedule with a fill token. Server A reserves the key with its token, reads £20 and pauses. Server B finds the token, so it reads £20 for its own caller and saves nothing. The price change commits £22 and the delete removes A’s token. Server C reserves, reads £22 and saves it. At 150 ms A’s save is refused, and the cache keeps £22.',
@@ -78,7 +78,7 @@ const late = {
       { kind: 'bar', lane: 'cache', from: 0.4, to: 150, colour: A, ghost: true, label: 'filling A' },
       { kind: 'bar', lane: 'cache', from: 150, to: 165, colour: OLD, label: '£20', dx: -46, phoneDx: -50 },
     ],
-    outcome: ['No delete yet, nothing to refuse: £20 is served until the delete arrives', 'Old £20 until the late delete'],
+    outcome: ['Nothing removed A’s token in time: £20 is served until the late delete', 'Old £20 until the late delete'],
     alt: 'The fill token with a delete that arrives late. Server A reserves, reads £20 and pauses. The price change commits £22 at 60 ms, but its delete has not arrived. Servers B and C find A’s token, read the database for their own callers and save nothing; C reads £22. At 150 ms A’s save is accepted, because nothing has revoked its token, and the old £20 is served until the delete arrives at 165 ms and removes it.',
   },
 };
@@ -128,8 +128,8 @@ const alikes = {
     items: [
       ...dbAt(6.0, 6.3),
       { kind: 'chip', lane: 'a', at: 0.2, label: 'reserves', colour: A, anchor: 'start' },
-      { kind: 'chip', lane: 'a', at: 1.9, label: 'reads £20', phone: '', colour: A, anchor: 'start' },
-      { kind: 'chip', lane: 'a', at: 3.7, label: 'GET: still mine', phone: 'checks', colour: A, anchor: 'start' },
+      { kind: 'chip', lane: 'a', at: 1.9, label: 'reads £20', phone: '£20', phoneDx: 32, colour: A, anchor: 'start' },
+      { kind: 'chip', lane: 'a', at: 3.7, label: 'GET: still mine', phone: 'checks', phoneDx: 12, colour: A, anchor: 'start' },
       { kind: 'chip', lane: 'a', at: 8.6, label: 'SET XX £20', phone: 'SET XX', colour: A },
       { kind: 'chip', lane: 'b', at: 6.6, label: 'reserves, reads £22', phone: 'reads £22', colour: B, anchor: 'start' },
       { kind: 'chip', lane: 'b', at: 9.9, label: 'refused', colour: OLD, anchor: 'end', place: 'above' },
@@ -158,7 +158,7 @@ const alikes = {
     items: [
       ...dbAt(4.0, 4.3, 'delete: nothing there', 'delete'),
       { kind: 'chip', lane: 'a', at: 0.2, label: 'WATCH the key', phone: 'WATCH', colour: A, anchor: 'start' },
-      { kind: 'chip', lane: 'a', at: 2.75, label: 'reads £20', phone: '', colour: A, anchor: 'start' },
+      { kind: 'chip', lane: 'a', at: 2.75, label: 'reads £20', phone: '£20', colour: A, anchor: 'start' },
       { kind: 'chip', lane: 'a', at: 8.2, label: 'EXEC: saves £20', phone: 'EXEC', colour: A },
       { kind: 'bar', lane: 'cache', from: 8.2, to: 10, colour: OLD, label: '£20', open: true },
     ],
@@ -166,11 +166,11 @@ const alikes = {
     alt: 'Server A watches the card’s key while it is empty, then reads £20. The price commits £22 and the delete finds nothing to remove, so the watched key has not changed. A’s transaction runs and saves £20.',
   },
   lock: {
-    lanes: [base4[0], base4[1], { id: 'lock', name: 'Lock key' }, base4[2], base4[3]],
+    lanes: [base4[0], base4[1], base4[2], { id: 'lock', name: 'Lock key' }, base4[3]],
     items: [
       ...dbAt(4.0, 4.3),
       { kind: 'chip', lane: 'a', at: 0.2, label: 'takes the lock', phone: 'locks', colour: A, anchor: 'start' },
-      { kind: 'chip', lane: 'a', at: 2.8, label: 'reads £20', phone: '', colour: A, anchor: 'start' },
+      { kind: 'chip', lane: 'a', at: 2.8, label: 'reads £20', phone: '£20', colour: A, anchor: 'start' },
       { kind: 'chip', lane: 'a', at: 8.2, label: 'lock is mine: saves £20', phone: 'saves £20', colour: A },
       { kind: 'bar', lane: 'lock', from: 0.2, to: 9, colour: A, ghost: true, label: 'held by A' },
       { kind: 'bar', lane: 'cache', from: 8.2, to: 10, colour: OLD, label: '£20', open: true },
@@ -199,8 +199,8 @@ const life = {
   slow: {
     lanes: [{ id: 'db', name: 'Database' }, { id: 'cache', name: 'Cache' }, { id: 'a', name: 'Server A' }, { id: 'b', name: 'Server B' }],
     items: [
-      { kind: 'chip', lane: 'db', at: 2, label: 'read 1', colour: '--db', anchor: 'start' },
-      { kind: 'chip', lane: 'db', at: 205, label: 'read 2', colour: '--db', anchor: 'start' },
+      { kind: 'chip', lane: 'db', at: 2, label: 'A’s read', colour: '--db', anchor: 'start' },
+      { kind: 'chip', lane: 'db', at: 205, label: 'B’s read', colour: '--db', anchor: 'start' },
       { kind: 'bar', lane: 'cache', from: 0, to: 200, colour: A, ghost: true, label: 'filling A, 200 ms' },
       { kind: 'bar', lane: 'cache', from: 226, to: 300, colour: GOOD, label: '£20', open: true },
       { kind: 'bar', lane: 'a', from: 0, to: 250, colour: A, opacity: 0.3 },
@@ -210,8 +210,8 @@ const life = {
       { kind: 'bar', lane: 'b', from: 200, to: 226, colour: B, opacity: 0.3 },
       { kind: 'chip', lane: 'b', at: 200, label: 'reserves, saves', phone: 'saves', colour: B, anchor: 'start', dx: 3 },
     ],
-    outcome: ['Two database reads for one card: A’s work is thrown away', 'Two reads, one card'],
-    alt: 'Server A reserves the mug’s key for 200 milliseconds and reads the database, then pauses for 250 milliseconds. The token expires at 200 milliseconds. Server B then reserves, reads the database again and saves the card. At 250 milliseconds A’s save is refused. The cache holds a correct card, but the database did the work twice.',
+    outcome: ['The card is built twice, and A’s work is thrown away', 'Built twice, A’s work wasted'],
+    alt: 'Server A reserves the mug’s key for 200 milliseconds and reads the database, then pauses for 250 milliseconds. The token expires at 200 milliseconds. Server B then reserves, reads the database again and saves the card. At 250 milliseconds A’s save is refused. The cache holds a correct card, but it was built twice.',
   },
   crash: {
     lanes: [{ id: 'db', name: 'Database' }, { id: 'cache', name: 'Cache' }, { id: 'a', name: 'Server A' }, { id: 'others', name: 'Other requests' }],
@@ -235,8 +235,7 @@ const life = {
       { kind: 'chip', lane: 'db', at: 56, label: 'read 2', colour: '--db', anchor: 'start' },
       { kind: 'bar', lane: 'cache', from: 0, to: 52, colour: A, ghost: true, label: 'filling A' },
       { kind: 'bar', lane: 'cache', from: 56, to: 76, colour: B, ghost: true, label: 'filling B', phone: 'B' },
-      { kind: 'bar', lane: 'cache', from: 77, to: 112, colour: GOOD },
-      { kind: 'bar', lane: 'cache', from: 112, to: 160, colour: GOOD, label: '£20', open: true },
+      { kind: 'bar', lane: 'cache', from: 77, to: 160, colour: GOOD, label: '£20', dx: 125, phoneDx: 0, open: true },
       { kind: 'bar', lane: 'a', from: 0, to: 52, colour: A, opacity: 0.3 },
       { kind: 'chip', lane: 'a', at: 2, label: 'reserves, reads', phone: 'reserves', colour: A, anchor: 'start' },
       { kind: 'chip', lane: 'a', at: 52, label: 'releases', colour: A, anchor: 'start', dx: 3 },
@@ -257,7 +256,7 @@ export const lifetime = makeScene({
   alt: life.slow.alt,
   altFor: v => (life[v] ?? life.slow).alt,
   textAlternative: `A slow fill: ${life.slow.alt} A crashed server: ${life.crash.alt} A failed fill: ${life.release.alt}`,
-  caption: 'What a token’s lifetime costs. A fill slower than the lifetime loses its token, and the database reads the mug twice. A crashed server’s token makes every request miss until it expires. A fill that fails gives its token back, so the next request can fill straight away.',
+  caption: 'What a token’s lifetime costs. A fill slower than the lifetime loses its token, and the card is built twice. A crashed server’s token makes every request miss until it expires. A fill that fails gives its token back, so the next request can fill straight away.',
 });
 
 // ---- Comparing source revisions ------------------------------------------------------
@@ -311,7 +310,7 @@ const revs = {
       { kind: 'bar', lane: 'run', from: 6.3, to: 10, colour: '--muted', opacity: 0.5, label: 'run c21e' },
       { kind: 'bar', lane: 'marker', from: 2.9, to: 5.0, colour: UPD, label: '2', dx: 8 },
       { kind: 'chip', lane: 'a', at: 8.0, label: 'run changed: refused', phone: 'refused', colour: OLD },
-      { kind: 'chip', lane: 'b', at: 5.8, label: 'notes c21e, reads rev 2', phone: 'c21e, rev 2', colour: B, anchor: 'start' },
+      { kind: 'chip', lane: 'b', at: 6.5, label: 'notes c21e, reads rev 2', phone: 'c21e, rev 2', colour: B, anchor: 'start' },
       { kind: 'chip', lane: 'b', at: 9.3, label: 'saves £22', colour: B, place: 'above' },
       { kind: 'bar', lane: 'cache', from: 9.3, to: 10, colour: GOOD, label: '£22', dx: -40, open: true },
     ],

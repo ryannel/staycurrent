@@ -77,7 +77,7 @@ export const reachScene = makeScene({
   alt: reachAlts.plain,
   altFor: v => reachAlts[v] ?? reachAlts.plain,
   textAlternative: `Plain fill: ${reachAlts.plain} With a fill token: ${reachAlts.token}`,
-  caption: 'During a plain fill the £20 card sits in Server A’s memory, where the delete can’t reach it. With a fill token, part of the fill is in the cache from the start, and the delete removes it.',
+  caption: 'Server A’s fill on its own, without Server B. During a plain fill the £20 card sits in A’s memory, where the delete can’t reach it. With a fill token, part of the fill is in the cache from the start, and the delete removes it.',
 });
 
 // ---- The card key's states --------------------------------------------------------------
