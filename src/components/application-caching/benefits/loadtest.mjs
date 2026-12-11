@@ -46,7 +46,7 @@ function draw(t, _v, small) {
   }
   for (const h of [0, 0.5, 1]) s += text(x(h), by + 4, `${h * 100}%`, { size: 15, colour: '--muted', anchor: small && h === 0 ? 'start' : 'middle' });
   const oy = by + (small ? 50 : 46);
-  if (now >= 5.6) s += text(small ? 24 : 30, oy, small ? 'Only the real log at peak shows 91%' : 'Only the real log at the real rate shows what service will see', { size: small ? 18 : 19, weight: 600, anchor: 'start' });
+  if (now >= 5.6) s += text(small ? 24 : 30, oy, small ? 'The real log at peak gives 91%' : 'Replaying the real log at the peak rate gives 91%', { size: small ? 18 : 19, weight: 600, anchor: 'start' });
   return svg(s, small, W, oy + 16);
 }
 
@@ -56,5 +56,5 @@ export const loadtest = makeScene({
   draw,
   alt: 'Hit ratios reported by five load tests: the same card over and over 100%; random products at a tenth of peak 42%; the real mix at a tenth of peak 72%; the real log at peak, first 10 seconds from empty, 80%; the real log replayed at peak 91%.',
   textAlternative: 'Five load tests of the same cache design report different hit ratios. Asking for the same card over and over reports 100%. Random products at a tenth of peak traffic report 42%. The real mix of products at a tenth of peak reports 72%. Replaying the real log at peak, with its reviews and price changes, reports 80% in its first ten seconds from an empty cache and settles at 91%, which is what service will see.',
-  caption: 'The same cache, tested five ways. A test’s hit ratio depends on its mix of keys and its rate, so only a replay of real traffic at the real rate tells you what to expect.',
+  caption: 'The hit ratio the same cache reports under five load tests. It depends on the mix of keys and the rate, and only the replay of the real log at peak matches what customers will see.',
 });

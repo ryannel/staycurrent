@@ -94,5 +94,5 @@ export const choose = makeScene({
   alt: 'What each choice of cached piece leaves of the mug’s request.',
   altFor: v => alts[v] ?? alts.card,
   textAlternative: `Each bar is one request for the mug’s card, drawn to scale, against the uncached 20 ms. ${alts.row} ${alts.promise} ${alts.card} ${alts.both}`,
-  caption: 'Choose what to cache to see what is left of the request when the copy is there and when it is not. The larger the piece, the more a hit removes.',
+  caption: 'What is left of a card request on a hit and on a miss, for each thing Glaze could cache. Choose one to compare.',
 });

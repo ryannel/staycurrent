@@ -61,7 +61,7 @@ function draw(t, variant, small) {
   // Outcome and key.
   const oy = base + (small ? 72 : 70);
   const mean = hit ? hit * LOOKUP + (1 - hit) * (BUILD + 2 * LOOKUP) : BUILD;
-  if (now >= 7.4) s += text(small ? 24 : X0, oy, `Mean ${mean.toFixed(1)} ms${hit ? ', a time almost no request takes' : ''}`, { size: small ? 17 : 19, weight: 600, anchor: 'start' });
+  if (now >= 7.4) s += text(small ? 24 : X0, oy, `Mean ${mean.toFixed(1)} ms${hit ? ', between the two clumps' : ''}`, { size: small ? 17 : 19, weight: 600, anchor: 'start' });
   const ky = oy + 34;
   if (hit) s += disc((small ? 24 : X0) + 6, ky - 5, '--cache', 6) + text((small ? 24 : X0) + 18, ky, 'hit', { size: 15, colour: '--muted', anchor: 'start' }) + disc((small ? 24 : X0) + 70, ky - 5, '--miss', 6) + text((small ? 24 : X0) + 82, ky, 'miss', { size: 15, colour: '--muted', anchor: 'start' });
   else s += disc((small ? 24 : X0) + 6, ky - 5, '--db', 6) + text((small ? 24 : X0) + 18, ky, 'built every time', { size: 15, colour: '--muted', anchor: 'start' });
