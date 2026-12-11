@@ -219,7 +219,7 @@ export const causes = makeScene({
   actions: causeList.filter(c => c.id !== 'normal').map(c => ({ value: c.id, label: c.label })),
   draw: drawCauses, alt: causeAlts.lifetime, altFor: v => causeAlts[v] ?? causeAlts.lifetime,
   textAlternative: Object.values(causeAlts).join(' '),
-  caption: 'North’s gauges at a normal peak and after each of five changes. Each cause moves a different set of gauges.',
+  caption: 'Glaze’s gauges at a normal peak and after each of five changes. Each cause moves a different set of gauges.',
 });
 
 // ---- Recovering from each kind of failure -------------------------------------------
@@ -273,13 +273,13 @@ function drawDeploy(t, _v, small) {
     s += bar(lx, lx + 22, yy, colour, 12) + text(lx + 30, yy + 5, label, { size: 15, anchor: 'start' });
   });
   const H = ly + (small ? 3 * 30 + 50 : 60);
-  return svg(s + outcomeLine(now, 8, W, H, ['For north, time unreachable matters more than warmth', 'Unreachable time matters most'], small), small, W, H);
+  return svg(s + outcomeLine(now, 8, W, H, ['For Glaze, time unreachable matters more than warmth', 'Unreachable time matters most'], small), small, W, H);
 }
 const deployText = 'Four timelines of the minute after a failure at 5 seconds. One instance whose process crashes is unreachable for about 3 seconds, refusing about 1,450 requests a second, about 4,400 in all, then refills, giving about 270 more requests a reduced card, nearly all in its first second. One instance whose machine is lost is still unreachable at the end of the minute, and stays so for minutes, refusing about 87,000 a minute. A primary and replica with Sentinel’s default 30-second detection is unreachable for 32.4 seconds, then warm at once, refusing about 47,000. With 5-second detection it is unreachable for 8.4 seconds, refusing about 12,000. While the cache is unreachable, the fill limit holds the database to 1,000 builds a second and about three requests in five, 1,450 a second, are refused.';
 export const deploy = makeScene({
   title: 'Recovering from each failure', duration: DD * 1000, defaultVariant: 'story', draw: drawDeploy,
   alt: deployText, textAlternative: deployText,
-  caption: 'What north’s customers get in the minute after each kind of failure, with the fill limit holding the database to 1,000 builds a second.',
+  caption: 'What Glaze’s customers get in the minute after each kind of failure, with the fill limit holding the database to 1,000 builds a second.',
 });
 
 // ---- Load on each primary during a sale ---------------------------------------------
@@ -409,7 +409,7 @@ function drawRollout(t, variant, small) {
 }
 const sumRefused = v => data.rolloutRefused[v].reduce((a, b) => a + b, 0);
 const rolloutAlts = {
-  once: `Card builds a second over 200 seconds while north moves to a new card format that works. All twenty servers switch at 20 seconds and every v2 key starts empty. The read path wants a little over 1,000 builds in that second; the fill limit holds them to ${fmt(Math.max(...data.rollout.once))} and refuses about ${fmt(sumRefused('once'))} requests. Builds fall back within a few seconds; 30 seconds later the cards filled in the first rush expire together, and a smaller second wave of builds follows. Then builds settle near 210.`,
+  once: `Card builds a second over 200 seconds while Glaze moves to a new card format that works. All twenty servers switch at 20 seconds and every v2 key starts empty. The read path wants a little over 1,000 builds in that second; the fill limit holds them to ${fmt(Math.max(...data.rollout.once))} and refuses about ${fmt(sumRefused('once'))} requests. Builds fall back within a few seconds; 30 seconds later the cards filled in the first rush expire together, and a smaller second wave of builds follows. Then builds settle near 210.`,
   steps: `The same good release in steps: one server at 20 seconds, five at 60, ten at 100 and all twenty at 140. Builds rise a little at each step and peak at ${fmt(Math.max(...data.rollout.steps))} a second, far below the fill limit of 1,000, and nothing is refused. While half the servers use each version, builds settle around 330 a second, because each version’s cards are reused by half the traffic, so in total this costs more builds than going all at once.`,
   faultyOnce: `A faulty release, whose new format its own readers cannot use, goes to all twenty servers at 20 seconds and is rolled back at 80 seconds. Every request needs a build, so builds sit at the fill limit of 1,000 for the whole minute and about ${fmt(Math.round(sumRefused('faultyOnce') / 1000) * 1000)} requests, about 1,450 a second, are refused. The rollback is a cold start too, because the old cards expired while nobody read them.`,
   faultySteps: `The same faulty release on one server first, at 20 seconds, rolled back at 80 seconds when the canary’s charts show it. Only that server’s 5% of the traffic needs builds for every card, so builds rise to about 340 a second, peak at ${fmt(Math.max(...data.rollout.faultySteps))}, and nothing is refused.`,
@@ -419,7 +419,7 @@ export const rollout = makeScene({
   actions: [{ value: 'faultyOnce', label: 'Faulty, all at once' }, { value: 'faultySteps', label: 'Faulty, one server first' }, { value: 'once', label: 'Good, all at once' }, { value: 'steps', label: 'Good, in steps' }],
   draw: drawRollout, alt: rolloutAlts.faultyOnce, altFor: v => rolloutAlts[v] ?? rolloutAlts.faultyOnce,
   textAlternative: `Faulty, all at once: ${rolloutAlts.faultyOnce} Faulty, one server first: ${rolloutAlts.faultySteps} Good, all at once: ${rolloutAlts.once} Good, in steps: ${rolloutAlts.steps}`,
-  caption: 'Card builds a second as north’s servers move to a new card format under a new key version, when the release works and when it is faulty.',
+  caption: 'Card builds a second as Glaze’s servers move to a new card format under a new key version, when the release works and when it is faulty.',
 });
 
 // Cache-disabled test: schematic lines over a ten-minute test, cache off from 2 to 6.
@@ -461,14 +461,14 @@ function drawDisabled(t, variant, small) {
   s += `<rect x="${x(2)}" y="${p1.y0 - 10}" width="${x(6) - x(2)}" height="${p2.y1 - p1.y0 + 10}" fill="var(--muted)" opacity="0.14"/>`;
   s += text((x(2) + x(6)) / 2, p1.y0 - 18, 'cache switched off', { size: 14, colour: '--muted' });
   s += yAxis(X0, X1, yb, [0, 1000, 2450], fmt, small) + yAxis(X0, X1, yf, [0, 50, 100], val => `${val}%`, small);
-  // The database each result is about: one sized for no cache, or north's.
+  // The database each result is about: one sized for no cache, or Glaze's.
   if (v === 'sized') {
     s += path(`M${X0} ${yb(2750)}H${X1}`, { colour: '--muted', width: 1, dash: '2 4' });
     s += text(X1, yb(2750) - 8, small ? 'this database: over 2,450' : 'this database at full stretch: over 2,450', { size: ts, colour: '--muted', anchor: 'end' });
   } else {
     s += path(`M${X0} ${yb(1000)}H${X1}`, { colour: '--ink', width: 1.2, dash: '5 4' });
     s += path(`M${X0} ${yb(1200)}H${X1}`, { colour: '--muted', width: 1, dash: '2 4' });
-    s += text(X1, yb(1200) - 6, small ? 'database 1,200' : 'north’s database at full stretch 1,200', { size: ts, colour: '--muted', anchor: 'end' });
+    s += text(X1, yb(1200) - 6, small ? 'database 1,200' : 'Glaze’s database at full stretch 1,200', { size: ts, colour: '--muted', anchor: 'end' });
     s += text(X1, yb(1000) + ts + 5, 'fill limit 1,000', { size: ts, colour: '--muted', anchor: 'end' });
   }
   // Titles and a key for the two builds lines.
@@ -495,7 +495,7 @@ function drawDisabled(t, variant, small) {
 }
 const disabledAlts = {
   sized: 'A ten-minute test with the cache switched off from minute 2 to minute 6, against a database sized for no cache, which can build more than 2,450 cards a second. It builds every card asked for, 2,450 a second, and every customer gets a full card throughout. When the cache returns, builds briefly spike as it refills, then settle near 210.',
-  limited: 'The same test with north’s database, which cannot carry the peak alone and manages about 1,200 builds a second, and a working fill limit of 1,000. Requests ask for 2,450 builds a second; the limit lets 1,000 through, and the rest are refused and get the reduced card, so about two customers in five get a full card. When the cache returns, it refills within seconds and every customer gets a full card again.',
+  limited: 'The same test with Glaze’s database, which cannot carry the peak alone and manages about 1,200 builds a second, and a working fill limit of 1,000. Requests ask for 2,450 builds a second; the limit lets 1,000 through, and the rest are refused and get the reduced card, so about two customers in five get a full card. When the cache returns, it refills within seconds and every customer gets a full card again.',
   unlimited: 'The same test with no working limit. Requests ask for 2,450 builds a second. The builds the database finishes in time rise to its 1,200, then collapse to about 250 as the overloaded database slows and fills time out before they can be saved; only a few per cent of customers get a full card. When the cache is switched back on, nothing is saved, so requests still ask for 2,450 builds and the service stays in that state. The shape is illustrative, not a measurement.',
 };
 export const disabled = makeScene({
@@ -503,7 +503,7 @@ export const disabled = makeScene({
   actions: [{ value: 'sized', label: 'Sized for no cache' }, { value: 'limited', label: 'Sized for the cache, limited' }, { value: 'unlimited', label: 'No working limit' }],
   draw: drawDisabled, alt: disabledAlts.limited, altFor: v => disabledAlts[v] ?? disabledAlts.limited,
   textAlternative: `Sized for no cache: ${disabledAlts.sized} Sized for the cache, limited: ${disabledAlts.limited} No working limit: ${disabledAlts.unlimited}`,
-  caption: 'The three results the cache-disabled test can give, in a test environment replaying north’s peak hour, with the cache switched off for four minutes. The lines show the shape of each result, not a measurement.',
+  caption: 'The three results the cache-disabled test can give, in a test environment replaying Glaze’s peak hour, with the cache switched off for four minutes. The lines show the shape of each result, not a measurement.',
 });
 
 // Cold refill under the fill limit: usable hits and refused requests, 0 to 60 s.
@@ -537,9 +537,9 @@ function drawRefill(t, _v, small) {
   const H = p2.y1 + (small ? 110 : 90);
   return svg(s + outcomeLine(now, 8.4, W, H, ['Refusals nearly all in the first second; hits pass 90% in about 9 s', 'Refusals nearly all in second one'], small), small, W, H);
 }
-const refillText = `North’s shared cache restarts empty at peak, with the fill token sharing each card’s fill and at most 20 builds in flight, about 1,000 a second. In the first second, ${data.refill.hit[0]}% of lookups already hit, builds sit at the limit and ${data.refill.refused[0]} requests are refused and given a reduced card; after that, ${data.refill.refused.slice(1).reduce((a, b) => a + b, 0)} more in all. The usable-hit ratio passes 80% after three and a half seconds and 90% after about nine. At 30 seconds, the cards saved in the first rush expire together and the ratio dips to about ${data.refill.hit[30]}% before recovering.`;
+const refillText = `Glaze’s shared cache restarts empty at peak, with the fill token sharing each card’s fill and at most 20 builds in flight, about 1,000 a second. In the first second, ${data.refill.hit[0]}% of lookups already hit, builds sit at the limit and ${data.refill.refused[0]} requests are refused and given a reduced card; after that, ${data.refill.refused.slice(1).reduce((a, b) => a + b, 0)} more in all. The usable-hit ratio passes 80% after three and a half seconds and 90% after about nine. At 30 seconds, the cards saved in the first rush expire together and the ratio dips to about ${data.refill.hit[30]}% before recovering.`;
 export const refill = makeScene({
   title: 'A cold cache refilling under the limit', duration: FD * 1000, defaultVariant: 'story', draw: drawRefill,
   alt: refillText, textAlternative: refillText,
-  caption: 'The minute after north’s shared cache restarts empty at peak, with at most 20 builds in flight.',
+  caption: 'The minute after Glaze’s shared cache restarts empty at peak, with at most 20 builds in flight.',
 });

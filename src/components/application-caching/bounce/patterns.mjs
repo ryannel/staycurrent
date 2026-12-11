@@ -2,7 +2,7 @@
 // Reads: 'aside' (the application looks, reads the database on a miss and saves the copy)
 // 'through' (read-through: the cache's loader reads the database on a miss) and 'ahead'
 // (refresh-ahead: a copy is reloaded before it expires, so the reader that follows hits).
-// Writes: 'around' (write-around, North's: the update writes only the database and deletes
+// Writes: 'around' (write-around, Glaze's: the update writes only the database and deletes
 // the copy), 'write-through' (the database, then the cache) and 'behind' (write-behind:
 // the cache takes the update and writes the database later).
 // Only the paths a pattern uses are drawn, and each stays marked once used, so the settled
@@ -84,7 +84,7 @@ const alts = {
   aside: 'Cache-aside: the server asks the cache for the mug and misses, reads £20 from the database itself, saves a copy in the cache and answers the customer.',
   through: 'Read-through: the server asks the cache for the mug. On the miss, the cache’s own loader reads £20 from the database and saves it, and the cache hands the card to the server.',
   ahead: 'Refresh-ahead: the cache holds the mug’s card, close to its expiry. Before it expires, the server reads £20 from the database again and saves a fresh copy. A customer then asks for the mug, and the server finds the fresh copy in the cache: a hit.',
-  around: 'Write-around, as North does it: the merchant changes the mug to £22. The server commits £22 to the database and deletes the cached card, without writing the new card to the cache. The next read will miss and fill it from the database.',
+  around: 'Write-around, as Glaze does it: the merchant changes the mug to £22. The server commits £22 to the database and deletes the cached card, without writing the new card to the cache. The next read will miss and fill it from the database.',
   'write-through': 'Write-through: the merchant changes the mug to £22. The server writes £22 to the database, then writes the new card to the cache, so both hold £22.',
   behind: 'Write-behind: the merchant changes the mug to £22. The server writes it only to the cache and replies. For a while the cache holds £22 and the database still holds £20; later the cache writes £22 to the database.',
 };
@@ -98,5 +98,5 @@ export const patterns = makeScene({
   alt: 'A server, a cache and a database, showing who reads and writes each.',
   altFor: v => alts[v] ?? alts.aside,
   textAlternative: `Three ways to read: ${alts.aside} ${alts.through} ${alts.ahead} Three ways to write: ${alts.around} ${alts['write-through']} ${alts.behind} Only the paths each pattern uses are drawn, and they stay marked when it finishes.`,
-  caption: 'Three read patterns and three write patterns. The reads differ in who goes to the database, and when; the writes in where a change lands first. North reads with cache-aside and writes around the cache.',
+  caption: 'Three read patterns and three write patterns. The reads differ in who goes to the database, and when; the writes in where a change lands first. Glaze reads with cache-aside and writes around the cache.',
 });

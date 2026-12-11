@@ -366,7 +366,7 @@ const CHANGES = 60, READS = [0.12, 0.45, 0.78];
 const nextTick = at => (Math.floor(at * CHANGES - 0.5) + 1.5) / CHANGES;
 export const groups = laneScene({
   title: 'Deleting a group, against expiry',
-  lanes: [['changes', 'North’s prices'], ['busy', 'Busy list'], ['quiet', 'Quiet list']],
+  lanes: [['changes', 'Glaze’s prices'], ['busy', 'Busy list'], ['quiet', 'Quiet list']],
   defaultVariant: 'group',
   actions: [{ value: 'group', label: 'Delete the group' }, { value: 'expiry', label: '30-second expiry' }],
   variants: {
@@ -403,11 +403,11 @@ export const groups = laneScene({
     },
   },
   alts: {
-    group: 'Over 30 seconds, north’s prices change twice a second, shown as ticks, and every change deletes the whole group of lists. A busy list, read 50 times a second, misses once after each delete, so 48 of every 50 reads hit. A quiet list, read once every ten seconds, is rebuilt on each read, deleted by the very next change, and deleted about twenty more times before its next read, so every read misses.',
+    group: 'Over 30 seconds, Glaze’s prices change twice a second, shown as ticks, and every change deletes the whole group of lists. A busy list, read 50 times a second, misses once after each delete, so 48 of every 50 reads hit. A quiet list, read once every ten seconds, is rebuilt on each read, deleted by the very next change, and deleted about twenty more times before its next read, so every read misses.',
     expiry: 'The same 30 seconds with no deletes and a 30-second lifetime. The busy list hits nearly every read. The quiet list misses on its first read, is kept for 30 seconds, and its next two reads hit.',
   },
-  textAlternative: 'Delete the group: prices change twice a second and every change deletes all of north’s lists. A list read 50 times a second misses once after each delete, twice a second, so 96% of its reads still hit. A list read once every ten seconds is rebuilt on each read, deleted by the next change half a second later, and deleted about twenty times before its next read, so every read misses. 30-second expiry: nothing is deleted. The busy list hits nearly always, and the quiet list misses once, then hits its next two reads, two hits in three.',
-  caption: 'Thirty seconds of north’s lists while prices change twice a second. The busy list is read 50 times a second, the quiet list once every ten seconds.',
+  textAlternative: 'Delete the group: prices change twice a second and every change deletes all of Glaze’s lists. A list read 50 times a second misses once after each delete, twice a second, so 96% of its reads still hit. A list read once every ten seconds is rebuilt on each read, deleted by the next change half a second later, and deleted about twenty times before its next read, so every read misses. 30-second expiry: nothing is deleted. The busy list hits nearly always, and the quiet list misses once, then hits its next two reads, two hits in three.',
+  caption: 'Thirty seconds of Glaze’s lists while prices change twice a second. The busy list is read 50 times a second, the quiet list once every ten seconds.',
 });
 
 // Two connections: an invalidation overtakes the reply it invalidates. The slow reply

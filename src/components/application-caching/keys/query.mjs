@@ -1,4 +1,4 @@
-// Figure 4: keys for a query with options. Six addresses for north's product list.
+// Figure 4: keys for a query with options. Six addresses for Glaze's product list.
 // The first four ask for the home page's list; the last two sort by two fields in
 // opposite orders, so they are different lists. Three ways of making the key.
 import { chip, chipWidth, curve, disc, makeScene, phase, pulse, svg, text } from '../bounce/ink.mjs';
@@ -76,7 +76,7 @@ function draw(t, variant, small) {
 }
 
 const alts = {
-  raw: 'Six addresses for north’s product list. The first four ask for the same list: under=21&sort=price, the same in the other order, under=21.00 with page=1 stated, and the same with a tracking parameter. The last two sort by price then name, and by name then price. Keyed on the address as sent, they make six keys for three different lists.',
+  raw: 'Six addresses for Glaze’s product list. The first four ask for the same list: under=21&sort=price, the same in the other order, under=21.00 with page=1 stated, and the same with a tracking parameter. The last two sort by price then name, and by name then price. Keyed on the address as sent, they make six keys for three different lists.',
   sorted: 'The same six addresses with their name=value pairs sorted as text, as Python’s sorted(parse_qsl(…)) does. The first two now share a key, but the third and fourth still have keys of their own. The last two both become sort=name&sort=price&under=21, one key for two different lists, so one reader is given the other’s list. Four keys, one of them wrong.',
   parsed: 'The same six addresses parsed into the query the database runs. The first four all become under=2100:sort=price:page=1:size=24. The last two become sort=price,name and sort=name,price, keeping their order. Three keys for three different lists.',
 };
@@ -90,5 +90,5 @@ export const query = makeScene({
   alt: alts.raw,
   altFor: v => alts[v] ?? alts.raw,
   textAlternative: `${alts.raw} ${alts.sorted} ${alts.parsed}`,
-  caption: 'Six addresses for three different lists. The figure leaves out the start of each key, list:v1:north:en-GB:GBP, which is the same for all six. Only the parsed query gives one key per list.',
+  caption: 'Six addresses for three different lists. The figure leaves out the start of each key, list:v1:glaze:en-GB:GBP, which is the same for all six. Only the parsed query gives one key per list.',
 });

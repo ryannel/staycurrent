@@ -122,7 +122,7 @@ function draw(t, variant, small) {
 }
 
 const alts = {
-  env: 'Staging and production share one Redis. A staging server reads the staging database, where the mug has a £1 test price, and saves the mug’s card under card:v1:north:mug and the rest of the key. A production server then looks up the same key, hits, and shows customers the £1 test price.',
+  env: 'Staging and production share one Redis. A staging server reads the staging database, where the mug has a £1 test price, and saves the mug’s card under card:v1:glaze:mug and the rest of the key. A production server then looks up the same key, hits, and shows customers the £1 test price.',
   prefix: 'The same two environments, with every key starting with the environment’s name. Staging saves staging:card:…:mug with £1. Production looks up prod:card:…:mug, misses, reads £20 from the production database and saves it under its own key. Each environment reads only its own entries.',
   spring: 'One Java program has two methods, cardFor and reviewsFor, that both cache into the cache named products. Spring’s default key is the argument alone, mug, for both. cardFor saves the mug’s card under the key mug. reviewsFor then looks up mug, hits, and is handed the card instead of the mug’s 3,112 reviews.',
   named: 'The same two methods with keys that name the method: card:mug and reviews:mug. cardFor saves the card; reviewsFor misses, builds the reviews and saves them under its own key. Each method gets its own answer.',

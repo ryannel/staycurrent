@@ -6,7 +6,7 @@ a reader sees is the code lab.py runs. Uses redis-py; the source is passed in.
 This is the collection's one fill token. Handling cache misses and Caching with Redis use
 the same key, value, lifetime and scripts (check_token_design.py compares them):
 
-    key       the card's own key, e.g. card:north:mug
+    key       the card's own key, e.g. card:glaze:mug
     value     filling:<token>:<run_id>   (token: 20 random bytes as 40 hex characters)
     lifetime  200 ms, twice the card's 100 ms deadline
     release   a holder whose fill fails or is refused deletes its own token at once

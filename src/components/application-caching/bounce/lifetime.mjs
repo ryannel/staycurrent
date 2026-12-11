@@ -1,5 +1,5 @@
 // What sets a hit ratio: whether a key is asked for again while its copy lives.
-// Ninety seconds of lookups for three of north's cards, each copy kept for its lifetime
+// Ninety seconds of lookups for three of Glaze's cards, each copy kept for its lifetime
 // from the miss that saved it. The mug (250 a second) is drawn as a texture of ticks; the
 // bowl and the vase are asked for now and then. Tabs choose a 30-second or 5-minute life.
 import { bar, disc, makeScene, path, pulse, svg, text } from './ink.mjs';

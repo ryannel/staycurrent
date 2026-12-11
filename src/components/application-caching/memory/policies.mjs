@@ -60,10 +60,10 @@ export const policies = makeScene({
   defaultVariant: 'short',
   actions: [{ value: 'short', label: '30-second copies' }, { value: 'long', label: 'Hour-long copies' }],
   draw: drawPolicies,
-  alt: `Simulated card builds a second for north’s traffic with 30-second copies and room for 3,000 cards. ${policyText(simulated.policies)}.`,
-  altFor: v => v === 'long' ? `The same traffic with copies kept for an hour and room for 2,000 cards. ${policyText(simulated.longLived)}.` : `Simulated card builds a second for north’s traffic with 30-second copies and room for 3,000 cards. ${policyText(simulated.policies)}.`,
+  alt: `Simulated card builds a second for Glaze’s traffic with 30-second copies and room for 3,000 cards. ${policyText(simulated.policies)}.`,
+  altFor: v => v === 'long' ? `The same traffic with copies kept for an hour and room for 2,000 cards. ${policyText(simulated.longLived)}.` : `Simulated card builds a second for Glaze’s traffic with 30-second copies and room for 3,000 cards. ${policyText(simulated.policies)}.`,
   textAlternative: `30-second copies, room for 3,000 cards: ${policyText(simulated.policies)}. Hour-long copies, room for 2,000 cards: ${policyText(simulated.longLived)}.`,
-  caption: 'Four eviction policies replayed on the same simulated five minutes of north’s traffic, with the best any policy could do. Each build is a miss that reaches the database; the dashed bar knows every future request, so no real cache can match it.',
+  caption: 'Four eviction policies replayed on the same simulated five minutes of Glaze’s traffic, with the best any policy could do. Each build is a miss that reaches the database; the dashed bar knows every future request, so no real cache can match it.',
 });
 
 // ---- The nightly export ---------------------------------------------------------------
@@ -168,10 +168,10 @@ export const feed = makeScene({
   defaultVariant: 'keep',
   actions: [{ value: 'keep', label: 'Keep the feed' }, { value: 'refuse', label: 'Refuse values over 64 KB' }],
   draw: drawFeed,
-  alt: `A full cache with room for 3,000 cards. North’s price feed arrives and takes the room of ${fmt(PB.feed.cardsOfRoom)} cards. Kept for five minutes and asked for about once a minute, the feed saves ${fmt(PB.feed.msPerSecond)} ms of database work a second; the room it took would have saved about ${fmt(PB.displaced.msPerSecond)} ms a second as cards.`,
+  alt: `A full cache with room for 3,000 cards. Glaze’s price feed arrives and takes the room of ${fmt(PB.feed.cardsOfRoom)} cards. Kept for five minutes and asked for about once a minute, the feed saves ${fmt(PB.feed.msPerSecond)} ms of database work a second; the room it took would have saved about ${fmt(PB.displaced.msPerSecond)} ms a second as cards.`,
   altFor: v => v === 'refuse' ? `With a 64 KB limit on what is kept, the feed is built and sent but not kept, and the ${fmt(PB.feed.cardsOfRoom)} cards stay, saving about ${fmt(PB.displaced.msPerSecond)} ms of database work a second against the feed’s ${fmt(PB.feed.msPerSecond)} ms.` : feed.alt,
   textAlternative: `The feed costs ${MiB(measured.feedUsage).toFixed(1)} MiB in Redis, the room of ${fmt(PB.feed.cardsOfRoom)} cards. Built in 3 seconds and asked for about once a minute while each copy lasts five minutes, it saves about ${fmt(PB.feed.msPerSecond)} ms of database work a second. In a cache with room for 3,000 cards, giving the feed that room adds about ${fmt(PB.displaced.buildsPerSecond)} card builds a second, ${fmt(PB.displaced.msPerSecond)} ms of database work. Refusing to keep values over 64 KB keeps the cards.`,
-  caption: 'The price feed north builds for price-comparison sites, against the cards it would displace when memory is short. Work saved is computed from the shop model.',
+  caption: 'The price feed Glaze builds for price-comparison sites, against the cards it would displace when memory is short. Work saved is computed from the shop model.',
 });
 
 // ---- Redis's sampled LRU -----------------------------------------------------------

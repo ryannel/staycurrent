@@ -11,7 +11,7 @@ const NAMES = ['shop', 'product', 'locale', 'currency'];
 const variants = {
   fr: {
     fields: [
-      ['north.example', 'north'], ['/products/mug', 'mug'], ['Accept-Language: fr-FR,fr;q=0.9', 'fr-FR'],
+      ['glaze.example', 'glaze'], ['/products/mug', 'mug'], ['Accept-Language: fr-FR,fr;q=0.9', 'fr-FR'],
       ['cookie: currency=EUR', 'EUR'], ['customer 4182'], ['utm_source=mail'], ['request id 7f3a9c'],
     ],
     card: 'Mug bleu €23',
@@ -19,7 +19,7 @@ const variants = {
   },
   gb: {
     fields: [
-      ['north.example', 'north'], ['/products/mug', 'mug'], ['Accept-Language: en-GB,en;q=0.9', 'en-GB'],
+      ['glaze.example', 'glaze'], ['/products/mug', 'mug'], ['Accept-Language: en-GB,en;q=0.9', 'en-GB'],
       ['no currency cookie', 'GBP'], ['customer 977'], ['utm_source=ads'], ['request id 2b81e0'],
     ],
     card: 'Blue mug £20',
@@ -127,8 +127,8 @@ function draw(t, variant, small) {
 }
 
 const alts = {
-  fr: 'A reader in France asks for the mug’s card. The request brings seven things: the address north.example, the path /products/mug, the header Accept-Language: fr-FR,fr;q=0.9, a cookie currency=EUR, customer 4182, a tracking parameter utm_source=mail and a request ID. Four become the card’s context: shop north, product mug, locale fr-FR and currency EUR. The customer, the tracking parameter and the request ID are not used. The key is built from the context and the format version in the code, CARD_FORMAT = 1, before the cache is asked: card:v1:north:mug:fr-FR:EUR. Only on a miss does the card build run, reading the same context, and it makes the card “Mug bleu, €23”, in stock, delivered Thursday. Whether it is in stock and its delivery day are read for the mug alone.',
-  gb: 'A reader in Britain asks for the mug’s card. The header says en-GB, there is no currency cookie so the context takes the default, GBP, and the customer is 977. The context is north, mug, en-GB and GBP; the customer, the tracking parameter and the request ID are not used. The key, built first, is card:v1:north:mug:en-GB:GBP. On a miss, the build reads the same context and makes “Blue mug, £20”, in stock, delivered Thursday.',
+  fr: 'A reader in France asks for the mug’s card. The request brings seven things: the address glaze.example, the path /products/mug, the header Accept-Language: fr-FR,fr;q=0.9, a cookie currency=EUR, customer 4182, a tracking parameter utm_source=mail and a request ID. Four become the card’s context: shop Glaze, product mug, locale fr-FR and currency EUR. The customer, the tracking parameter and the request ID are not used. The key is built from the context and the format version in the code, CARD_FORMAT = 1, before the cache is asked: card:v1:glaze:mug:fr-FR:EUR. Only on a miss does the card build run, reading the same context, and it makes the card “Mug bleu, €23”, in stock, delivered Thursday. Whether it is in stock and its delivery day are read for the mug alone.',
+  gb: 'A reader in Britain asks for the mug’s card. The header says en-GB, there is no currency cookie so the context takes the default, GBP, and the customer is 977. The context is Glaze, mug, en-GB and GBP; the customer, the tracking parameter and the request ID are not used. The key, built first, is card:v1:glaze:mug:en-GB:GBP. On a miss, the build reads the same context and makes “Blue mug, £20”, in stock, delivered Thursday.',
 };
 
 export const inputs = makeScene({

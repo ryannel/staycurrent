@@ -1,5 +1,5 @@
 // Figure 11. The hit ratio different load tests would report for the same cache design,
-// against what north's real traffic gives. Values from model.mjs (see model-numbers.mjs).
+// against what Glaze's real traffic gives. Values from model.mjs (see model-numbers.mjs).
 import { bar, ease, makeScene, path, phase, svg, text } from '../bounce/ink.mjs';
 import { CARD_HIT, keyHitRatio, totalRate, PRODUCTS } from './model.mjs';
 

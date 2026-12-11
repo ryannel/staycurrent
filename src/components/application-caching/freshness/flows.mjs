@@ -37,7 +37,7 @@ function drawOutbox(t, variant, small) {
   if (committed) marks += pulse(now, 2.0, rowX + 40, rowY[0], '--db', 12);
   if (relay && committed) {
     const done = outbox && now >= 6.4;
-    marks += chip(rowX, rowY[1], cdc ? 'log: mug price' : (done ? 'outbox: done' : 'outbox: north, mug'), '--c3', { size: z(small ? 17 : 15), anchor: 'start', dash: done ? '3 4' : '' });
+    marks += chip(rowX, rowY[1], cdc ? 'log: mug price' : (done ? 'outbox: done' : 'outbox: Glaze, mug'), '--c3', { size: z(small ? 17 : 15), anchor: 'start', dash: done ? '3 4' : '' });
   }
   // The change travels to the database.
   marks += travel(now, 0.8, 2.0, writer, DB, cdc ? 'UPDATE £22' : (outbox ? 'price + outbox' : 'commit £22'), UPDATE, { bend: small ? 20 : 10, size: z(15) });
@@ -48,7 +48,7 @@ function drawOutbox(t, variant, small) {
     marks += text(...(small ? [C[0] - 140, C[1] + 40] : [(S[0] + C[0]) / 2, C[1] - 70]), 'no delete sent', { size: z(17), colour: '--muted' });
   }
   if (relay) {
-    marks += travel(now, 3.6, 4.8, DB, R, cdc ? 'mug changed' : 'north, mug', '--c3', { bend: small ? 10 : 30, size: z(15) });
+    marks += travel(now, 3.6, 4.8, DB, R, cdc ? 'mug changed' : 'Glaze, mug', '--c3', { bend: small ? 10 : 30, size: z(15) });
     marks += travel(now, 4.9, 6.0, R, C, 'DEL × 8 keys', UPDATE, { bend: small ? 0 : -30, size: z(15) });
   }
   if (variant === 'request' && now >= 4) marks += text(C[0], C[1] + 66, 'until it expires', { size: z(17), colour: '--muted' });
@@ -61,7 +61,7 @@ function drawOutbox(t, variant, small) {
 }
 const outboxAlts = {
   request: 'A server commits the mug’s new price, £22, to the database and then crashes before sending its delete. Nothing else knows to delete the card, so the cache keeps serving £20 until the card expires.',
-  outbox: 'A server commits the new price and, in the same transaction, an outbox row recording what changed: north’s mug. It crashes before deleting. A relay reads the outbox row, works out the keys of all eight of the mug’s cards, deletes them in one command, and marks the row done. The cache is empty, so the next read builds £22.',
+  outbox: 'A server commits the new price and, in the same transaction, an outbox row recording what changed: Glaze’s mug. It crashes before deleting. A relay reads the outbox row, works out the keys of all eight of the mug’s cards, deletes them in one command, and marks the row done. The cache is empty, so the next read builds £22.',
   cdc: 'An administrator changes the price with SQL, so no application code runs. A log reader sees the change in the database’s log, works out the keys of all eight of the mug’s cards, and deletes them from the cache.',
 };
 export const outbox = makeScene({
@@ -115,7 +115,7 @@ function drawDependents(t, variant, small) {
   const LY = CY + (small ? 64 : 72);
   s += text(CX, LY, 'Cheap-products list, under £21', { size: z(17), anchor: 'start' });
   if (variant === 'members') s += text(CX, LY + 24, `recorded members: ${listed.join(', ')}`, { size: z(15), colour: '--muted', anchor: 'start' });
-  if (variant === 'rule') s += text(CX, LY + 24, 'rule: any north price under £21', { size: z(15), colour: '--muted', anchor: 'start' });
+  if (variant === 'rule') s += text(CX, LY + 24, 'rule: any Glaze price under £21', { size: z(15), colour: '--muted', anchor: 'start' });
   const firstRow = LY + (variant === 'card' ? 36 : 58);
   if (gone) s += text(CX + 20, firstRow + 6, 'deleted, rebuilding…', { size: z(16), colour: '--muted', anchor: 'start' });
   else listed.forEach((p, i) => {
@@ -148,7 +148,7 @@ function drawDependents(t, variant, small) {
 const depAlts = {
   card: 'The mug’s price changes from £20 to £22 and its cards are deleted, but the cached cheap-products list still shows the mug at £20. Then the bowl drops from £24 to £19; nothing deletes the list, so the bowl never appears on it until it expires.',
   members: 'The list records its members: spoon, plate and mug. When the mug changes, the list is deleted and rebuilt with the spoon and plate. When the bowl drops to £19, it is not a recorded member, so nothing deletes the list and the bowl is missing.',
-  rule: 'The list is deleted by a rule: any change to a north price under £21, before or after. The mug’s change deletes it and it is rebuilt without the mug; the bowl’s drop to £19 deletes it again and it is rebuilt with the bowl.',
+  rule: 'The list is deleted by a rule: any change to a Glaze price under £21, before or after. The mug’s change deletes it and it is rebuilt without the mug; the bowl’s drop to £19 deletes it again and it is rebuilt with the bowl.',
 };
 export const dependents = makeScene({
   title: 'Which answers one change affects',
@@ -182,7 +182,7 @@ function drawLocal(t, variant, small) {
   marks += redisDeleted && now < 4.0 ? text(R[0], R[1] + 6, 'deleted', { size: 17, colour: '--muted' }) : chip(R[0], R[1], redisDeleted ? '£22' : '£20', GOOD, { size: 17 });
   if (redisDeleted) marks += pulse(now, 1.6, ...R, UPDATE, 37);
   marks += travel(now, 0.6, 1.6, [P[0] + 30, P[1]], R, 'delete', UPDATE, { size: 17 });
-  marks += text(small ? 24 : 40, H - (small ? 60 : 56), small ? 'Four of twenty servers; 5 s local copies' : 'Four of north’s twenty servers, each with a 5-second local copy', { size: 17, colour: '--muted', anchor: 'start' });
+  marks += text(small ? 24 : 40, H - (small ? 60 : 56), small ? 'Four of twenty servers; 5 s local copies' : 'Four of Glaze’s twenty servers, each with a 5-second local copy', { size: 17, colour: '--muted', anchor: 'start' });
   servers.forEach(([name, x, y], i) => {
     const isLost = lost && name === 'C';
     const bend = small ? 0 : (x < R[0] ? -20 : 20);

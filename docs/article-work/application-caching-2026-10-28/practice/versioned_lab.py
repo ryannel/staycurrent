@@ -29,9 +29,9 @@ import tempfile
 import time
 
 
-KEY = 'card:north:mug'
-REV = 'rev:north:mug'
-LEASE = 'lock:card:north:mug'
+KEY = 'card:glaze:mug'
+REV = 'rev:glaze:mug'
+LEASE = 'lock:card:glaze:mug'
 FILLING_MS = 200          # the token's lifetime, as in the article
 PRODUCT = {'id': 'mug', 'name': 'Blue mug', 'price_pence': 2000,
            'currency': 'GBP', 'revision': 1}
@@ -929,12 +929,12 @@ def cluster_case(binary):
                 apart = 'ran'
             except RedisError as error:
                 apart = str(error).split(' ')[0]
-            tagged = ['card:{north:mug}', 'rev:{north:mug}']
+            tagged = ['card:{glaze:mug}', 'rev:{glaze:mug}']
             redis.eval(INVALIDATE, tagged, 2)
             together = redis.command('GET', tagged[1])
     assert apart == 'CROSSSLOT' and together == '2'
     return {'case': 'one-slot', 'without': 'keys in different slots: CROSSSLOT',
-            'with': 'hash tag {north:mug}: the script ran; number 2'}
+            'with': 'hash tag {glaze:mug}: the script ran; number 2'}
 
 
 redis_path = None

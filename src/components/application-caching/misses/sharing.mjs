@@ -26,7 +26,7 @@ export const coalesce = laneScene({
   variants: {
     share: {
       items: [
-        { bar: 'table', from: 0.4, to: 20.4, colour: TOKEN, label: 'card:north:mug' },
+        { bar: 'table', from: 0.4, to: 20.4, colour: TOKEN, label: 'card:glaze:mug' },
         { dot: 'r1', at: 0, colour: ASK }, wait('r1', 0.4, 20.4), { mark: 'r1', at: 6, label: 'starts the fill' },
         ...coalesceBase,
         { event: 'r1', at: 22, label: 'card', colour: CARD },
@@ -35,7 +35,7 @@ export const coalesce = laneScene({
     },
     leaves: {
       items: [
-        { bar: 'table', from: 0.4, to: 20.4, colour: TOKEN, label: 'card:north:mug' },
+        { bar: 'table', from: 0.4, to: 20.4, colour: TOKEN, label: 'card:glaze:mug' },
         { dot: 'r1', at: 0, colour: ASK }, wait('r1', 0.4, 6), { event: 'r1', at: 6, label: 'page closed', colour: BAD },
         { mark: 'db', at: 14, label: 'carries on', below: false },
         ...coalesceBase,
@@ -98,7 +98,7 @@ export const deadlineScene = laneScene({
 const servers = [['s1', 0], ['s2', 4], ['s3', 8], ['s4', 12]];
 export const lease = laneScene({
   title: 'The fill token across servers',
-  lanes: [['redis', 'card:north:mug'], ['s1', 'Server 1'], ['s2', 'Server 2'], ['s3', 'Server 3'], ['s4', 'Server 4']],
+  lanes: [['redis', 'card:glaze:mug'], ['s1', 'Server 1'], ['s2', 'Server 2'], ['s3', 'Server 3'], ['s4', 'Server 4']],
   span: 40, axis: [0, 10, 20, 30, 40],
   defaultVariant: 'none',
   actions: [{ value: 'none', label: 'No token' }, { value: 'lease', label: 'Fill token' }],
@@ -137,7 +137,7 @@ export const lease = laneScene({
 // separate-lock look-alike; this figure no longer repeats it.)
 export const onetoken = laneScene({
   title: 'A change during a shared fill',
-  lanes: [['key', 'card:north:mug'], ['A', 'Server A'], ['W', 'Price change'], ['B', 'Server B']],
+  lanes: [['key', 'card:glaze:mug'], ['A', 'Server A'], ['W', 'Price change'], ['B', 'Server B']],
   span: 100, axis: null, labelWidth: 200,
   defaultVariant: 'token',
   gap: { large: 74, small: 90 },
