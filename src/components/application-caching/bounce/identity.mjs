@@ -49,5 +49,5 @@ export const identity = makeScene({
   draw,
   alt: 'Top: the cache key names only the product, so the cache holds one entry, card:mug at £20, saved for Glaze. Trove asks for card:mug, the lookup hits and returns £20, although Trove’s price is £18. Bottom: the key names the shop, so card:glaze:mug at £20 and card:trove:mug at £18 are separate entries, and Trove receives £18.',
   textAlternative: 'Glaze sells the blue mug at £20 and Trove sells it at £18. When the key is card:mug, Glaze’s card is saved under it and Trove’s request finds it: the lookup is a hit and returns £20, the wrong price, with no error anywhere. When the key includes the shop, the cache keeps card:glaze:mug at £20 and card:trove:mug at £18 as separate entries, and Trove’s request returns £18.',
-  caption: 'Both lookups are hits. Only the key that names the shop gives Trove its own price.',
+  caption: 'Both lookups are hits. With card:mug as the key, Trove’s customer is shown Glaze’s £20. With the shop in the key, Trove gets its own £18.',
 });

@@ -78,5 +78,5 @@ export const breakeven = makeScene({
   alt: 'Mean time per request against the share of lookups that hit, with and without a cache.',
   altFor: v => alts[v] ?? alts[20],
   textAlternative: `Mean time per request, with a 0.4 ms lookup and a 0.4 ms save. ${alts[20]} ${alts[3]} ${alts['0.5']}`,
-  caption: 'Mean time per request as the hit ratio rises. The cache is faster once the hits’ savings cover the misses’ extra 0.8 ms; the cheaper the answer, the more lookups must hit.',
+  caption: 'Mean time per request as the hit ratio rises, with and without a cache. For the 20 ms card the lines cross at about 4% hits, for a 3 ms query at about 24%, and for a 0.5 ms query at about 89%.',
 });

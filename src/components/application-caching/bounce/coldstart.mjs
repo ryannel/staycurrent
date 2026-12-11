@@ -10,12 +10,12 @@
 import { bar, makeScene, path, svg, text } from './ink.mjs';
 
 const D = 10;
-const RESTART = 0.22, BACK = 0.3; // fractions of the time axis
+const RESTART = 0.3, BACK = 0.38; // fractions of the time axis
 const variants = {
   headroom: { capacity: 11, load: f => f < RESTART ? 1 : 1 + 9 * Math.exp(-(f - RESTART) / 0.09), hit: f => f < RESTART ? 90 : 90 * (1 - Math.exp(-(f - RESTART) / 0.09)),
     outcome: ['The database carries the burst while the cache refills', 'Burst carried; the cache refills'] },
   scaled: { capacity: 3, load: f => f < RESTART ? 1 : 10, hit: f => f < RESTART ? 90 : 0,
-    outcome: ['Still overloaded long after the restart: fills time out', 'Still overloaded after the restart'] },
+    outcome: ['Still overloaded long after the restart, as fills time out', 'Still overloaded after the restart'] },
 };
 
 function draw(t, variant, small) {
@@ -39,7 +39,7 @@ function draw(t, variant, small) {
   // What the database can carry.
   const cy = y(v.capacity);
   s += path(`M${X0} ${cy}H${X1}`, { colour: '--db', width: 1.8, dash: '8 6' });
-  s += text(X1, cy - 10, variant === 'scaled' ? 'capacity, scaled down to match' : 'database capacity', { size: small ? 17 : 16, weight: 600, anchor: 'end' });
+  s += text(X1, cy - 10, variant === 'scaled' ? (small ? 'capacity, scaled down' : 'capacity, scaled down to match') : 'database capacity', { size: small ? 17 : 16, weight: 600, anchor: 'end' });
   // The restart, and the moment the cache is back up (empty).
   if (sweep >= RESTART) {
     s += path(`M${x(RESTART)} ${top - 4}V${base}`, { colour: '--muted', width: 1.2, dash: '3 4' });
@@ -56,8 +56,10 @@ function draw(t, variant, small) {
     if (m > v.capacity) over += bar(x(f) - (X1 - X0) / N / 2, x(f) + (X1 - X0) / N / 2, (y(m) + cy) / 2, '--miss', Math.max(0, cy - y(m)), 0.22);
   }
   s += over + path(d, { colour: '--ink', width: 2.4 });
-  if (sweep > 0.05) s += text(x(0.02), y(1) - 12, 'with the cache: 1×', { size: small ? 17 : 16, colour: '--ink', anchor: 'start' });
-  if (sweep >= RESTART + 0.04) s += text(x(RESTART) + 8, y(10) - 12, 'every lookup misses: 10×', { size: small ? 17 : 16, weight: 600, anchor: 'start' });
+  if (sweep > 0.05) s += text(x(0.02), y(1) - 12, small ? '1× usual' : 'with the cache: 1×', { size: small ? 17 : 16, colour: '--ink', anchor: 'start' });
+  // Above the flat line when the database is scaled down; below the peak, clear of the
+  // capacity line just above it, when the database has headroom.
+  if (sweep >= RESTART + 0.04) s += text(x(RESTART) + 14, variant === 'scaled' ? y(10) - 12 : y(10) + 22, 'every lookup misses: 10×', { size: small ? 17 : 16, weight: 600, anchor: 'start' });
   if (variant === 'scaled' && sweep >= BACK + 0.12) s += text(x(0.98), y(6) + 6, small ? 'fills time out' : 'slow answers make fills time out;', { size: small ? 17 : 16, colour: '--miss', weight: 600, anchor: 'end' });
   if (variant === 'scaled' && sweep >= BACK + 0.12) s += text(x(0.98), y(6) + 30, small ? 'cache stays empty' : 'the cache stays empty', { size: small ? 17 : 16, colour: '--miss', weight: 600, anchor: 'end' });
   // Hit ratio readout.
@@ -82,5 +84,5 @@ export const coldstart = makeScene({
   alt: 'Card work at the database before and after the cache restarts empty.',
   altFor: v => alts[v] ?? alts.headroom,
   textAlternative: `${alts.headroom} ${alts.scaled}`,
-  caption: 'At a 90% hit ratio, an empty cache sends ten times the usual card work to the database. A database sized for that carries it; one scaled down to match the cache can stay overloaded after the restart is over. The shape of each curve is illustrative.',
+  caption: 'Card work at the database when a cache with a 90% hit ratio restarts empty. A database with room for ten times its usual card work gets through it while the cache refills. One that was scaled down to match the cache stays overloaded after the restart is over.',
 });

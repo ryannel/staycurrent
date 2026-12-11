@@ -41,7 +41,7 @@ function restart(now, small) {
   s += travel(now, ...legs.out, S, A, '£20', '--c0', { bend: -20 });
   if (now >= legs.out[1] + 0.3) {
     s += chip(A[0], A[1] + 100, '£20', '--cache', { size: 17 });
-    s += text(W / 2, H - 22, 'One slower request; nothing lost', { size: small ? 20 : 22, weight: 600 });
+    s += text(W / 2, H - 22, 'The next request rebuilt the card', { size: small ? 20 : 22, weight: 600 });
   }
   return svg(s, small, W, H);
 }
@@ -56,7 +56,9 @@ function checkout(now, small) {
   s += cache(...C, { filled: true, stale: true, label: '' });
   s += text(C[0], C[1] - 52, 'Cache', { size: 21 });
   s += chip(C[0], C[1], 'mug £20', '--miss', { size: 17 });
-  s += text(small ? W - 16 : C[0], C[1] + 66, 'copy made before the change', { size: small ? 17 : 16, colour: '--muted', anchor: small ? 'end' : 'middle' });
+  // On a phone the note takes two lines at the right edge, clear of the server's path.
+  if (small) s += text(W - 12, C[1] + 70, 'copy made', { size: 16, colour: '--muted', anchor: 'end' }) + text(W - 12, C[1] + 90, 'before the change', { size: 16, colour: '--muted', anchor: 'end' });
+  else s += text(C[0], C[1] + 66, 'copy made before the change', { size: 16, colour: '--muted' });
   s += database(...DB, 'Database', '', now >= legs.down[1] && now < legs.up[1]);
   s += chip(DB[0], DB[1] + 4, 'mug £22', '--db', { size: 17 });
   // Browsing: a hit on the old copy.
@@ -75,7 +77,7 @@ function checkout(now, small) {
   s += travel(now, ...legs.out2, S, A2, '£22', '--c1', { bend: 20 });
   if (now >= legs.out2[1]) {
     s += chip(A2[0] - (small ? 36 : 54), A2[1] + 92, 'charges £22', '--c1', { size: small ? 17 : 15, anchor: 'start' });
-    s += text(W / 2, H - 22, small ? 'The card may lag; the charge cannot' : 'The card may lag behind; the charge never does', { size: small ? 20 : 22, weight: 600 });
+    s += text(W / 2, H - 22, small ? 'Checkout charged the current £22' : 'Checkout read the database and charged £22', { size: small ? 20 : 22, weight: 600 });
   }
   return svg(s, small, W, H);
 }
@@ -96,5 +98,5 @@ export const copy = makeScene({
     ? 'The database now holds the mug at £22, but the cache still holds a £20 card made before the change. A browsing customer’s request hits the cache and is shown £20. Checkout goes straight to the database, reads £22 and charges £22.'
     : 'The cache holds the mug’s £20 card, then restarts and is empty. The next request misses, the server reads £20 from the database, saves a new copy and returns £20. One request was slower; nothing was lost.',
   textAlternative: 'Cache restarts: the cache holds the mug’s £20 card and then restarts empty. The next request for the mug misses, so the server reads the mug from the database, which still holds £20, saves a new copy and answers £20. One request was slower, and no data was lost. Checkout: the mug’s price has risen to £22 in the database, but the cache still holds a £20 card made before the change. A browsing customer’s request hits the cache and sees £20. Checkout does not look in the cache: it reads £22 from the database and charges £22.',
-  caption: 'Losing the copy costs one slower request. Checkout reads the database, so it never charges the price on an old copy. Coral marks a copy that no longer matches the database.',
+  caption: 'If the cache loses its copy, the next request rebuilds it from the database. If the copy is out of date, someone browsing can see the old price, but checkout reads the database and charges the current one. Coral marks a copy that no longer matches the database.',
 });

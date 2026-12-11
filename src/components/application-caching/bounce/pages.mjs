@@ -75,5 +75,5 @@ export const pages = makeScene({
   alt: 'The list of products under £21, built by the database from pages in memory or read from an application cache.',
   altFor: v => alts[v] ?? alts.scan,
   textAlternative: `${alts.scan} ${alts.index} ${alts.cached} Each square in the drawing stands for about 13 pages.`,
-  caption: 'The list of Glaze’s products under £21. The database’s own cache keeps pages in memory, but the query still has to work through them. An application cache keeps the finished answer.',
+  caption: 'Glaze’s list of products under £21. Every page the query needs is already in the database’s memory, and it still works through 961 of them. With an index it reads 171. From an application cache, the finished list comes back in one lookup.',
 });
