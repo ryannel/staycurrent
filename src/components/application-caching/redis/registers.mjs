@@ -255,3 +255,85 @@ export const batch = makeScene({
   textAlternative: `One card at a time: ${batchAlts.each} One MGET: ${batchAlts.mget}`,
   caption: 'Glaze’s home page lists 24 products under £21, and three of their cards are missing. The lookups and fills, drawn on one clock.',
 });
+
+// ---- Five requests at the mug's expiry ---------------------------------------------
+// Requests arrive every 4 ms (250 a second); a fill is a 0.4 ms lookup, a 0.4 ms
+// reservation, a 20 ms build and a 0.4 ms save. A waiting request looks again every 5 ms.
+const ARRIVALS = [0, 4, 8, 12, 16];
+const FILLED = 21.2;
+function waitPlan(token) {
+  return ARRIVALS.map((at, i) => {
+    if (!token) return { at, parts: [[REQ, 0.4, 1], [DB, 20.4, 1]], end: at + 20.8, label: 'read', colour: DB };
+    if (i === 0) return { at, parts: [[REQ, 0.8, 1], [DB, 20, 1], [REQ, 0.4, 1]], end: FILLED, label: 'filled', colour: GOOD };
+    let end = at + 5;
+    const polls = [];
+    while (end < FILLED) { polls.push(end); end += 5; }
+    return { at, parts: [[REQ, 0.4, 1], [MUTED, end - at - 0.4, 0.5]], polls, end, label: 'waited', colour: GOOD };
+  });
+}
+const WD = 10;
+function drawWaiting(t, variant, small) {
+  const now = t * WD;
+  const token = variant === 'token';
+  const plan = waitPlan(token);
+  const W = small ? 440 : 760;
+  const X0 = small ? 60 : 200, X1 = small ? 340 : 690;
+  const gap = small ? 50 : 44, top = small ? 132 : 120;
+  const H = top + plan.length * gap + (small ? 120 : 96);
+  const u = ms => X0 + (X1 - X0) * ms / 40;
+  const clock = Math.max(0, Math.min(40, (now - 0.6) / 7 * 40));   // 40 ms shown over 7 s
+  let s = axis(X0, X1, top + plan.length * gap - 6, [0, 10, 20, 30, 40], u, v => `${v} ms`, { size: 15 });
+  // The mug's key, above the requests.
+  const ky = top - (small ? 64 : 58);
+  s += small ? text(X0 - 12, ky + 6, 'Key', { size: 16, anchor: 'end', colour: MUTED }) : text(X0 - 16, ky + 6, 'Mug’s key', { size: 17, anchor: 'end', colour: MUTED });
+  s += path(`M${X0} ${ky}H${X1}`, { colour: '--line', width: 1, opacity: 0.5 });
+  if (token && clock > 0.4) {
+    s += bar(u(0.4), u(Math.min(clock, FILLED)), ky, MUTED, 10, 0.5);
+    s += chip(u(0.4) + 6, ky - 26, 'filling:…', MUTED, { size: 15, anchor: 'start', dash: '3 4' });
+  }
+  const cardAt = token ? FILLED : 20.8;
+  if (clock >= cardAt) {
+    s += bar(u(cardAt), u(clock), ky, GOOD, 10);
+    s += chip(u(cardAt) + 6, ky - 26, '£20', GOOD, { size: 15, anchor: 'start' }) + pulse(now, 0.6 + cardAt / 40 * 7, u(cardAt), ky, GOOD, 10);
+  }
+  let reads = 0;
+  plan.forEach((r, i) => {
+    const y = top + i * gap;
+    const live = clock >= r.at;
+    s += text(X0 - 14, y + 6, small ? `${i + 1}` : `Request ${i + 1}`, { size: small ? 16 : 17, anchor: 'end', colour: live ? '--ink' : MUTED });
+    if (!live) return;
+    let at = r.at;
+    for (const [colour, ms, opacity] of r.parts) {
+      const to = Math.min(at + ms, clock);
+      if (to > at) s += bar(u(at), Math.max(u(at) + 2, u(to)), y, colour, 14, opacity);
+      at += ms;
+    }
+    for (const p of r.polls ?? []) if (clock >= p) s += path(`M${u(p)} ${y - 10}V${y + 10}`, { colour: '--ink', width: 1.6 });
+    if (r.parts.some(([c]) => c === DB) && clock >= r.at + 0.8) reads++;
+    if (clock >= r.end) {
+      s += text(u(r.end) + 10, y + 5, small ? `${Math.round(r.end)} ms` : `${r.label}, ${Math.round(r.end)} ms`, { size: 15, anchor: 'start', colour: r.colour === DB ? '--ink' : GOOD });
+      s += pulse(now, 0.6 + r.end / 40 * 7, u(r.end), y, r.colour, 8);
+    }
+  });
+  if (clock > 0) s += text(small ? 416 : 730, top - 26, `database reads: ${reads}`, { size: 16, anchor: 'end', weight: 600 });
+  const outcomes = {
+    sketch: ['Five requests miss, and all five read the database', 'Five misses, five reads'],
+    token: ['One request fills the card; four wait for it', 'One read; four wait'],
+  };
+  return svg(s + outcome(now, 8.2, W, H, outcomes[variant] ?? outcomes.sketch, small), small, W, H);
+}
+const waitAlts = {
+  sketch: 'The mug’s card expires and requests arrive every 4 milliseconds. Without a fill token, each of the first five finds the key empty and reads the database for 20 milliseconds, so the database does the same work five times, and the card is back in the cache after about 21 milliseconds.',
+  token: 'The same five requests with a fill token. Request 1 reserves the key, reads the database and saves the card at about 21 milliseconds. Requests 2 to 5 find its token, look again every 5 milliseconds, and pick up the saved card between 22 and 26 milliseconds. The database is read once.',
+};
+export const waiting = makeScene({
+  title: 'Five requests at the mug’s expiry',
+  duration: WD * 1000,
+  defaultVariant: 'sketch',
+  actions: [{ value: 'sketch', label: 'No token' }, { value: 'token', label: 'With a fill token' }],
+  draw: drawWaiting,
+  alt: waitAlts.sketch,
+  altFor: v => waitAlts[v] ?? waitAlts.sketch,
+  textAlternative: `No token: ${waitAlts.sketch} With a fill token: ${waitAlts.token}`,
+  caption: 'The mug’s card expires at the busiest time of day, and a request for it arrives every 4 ms. The grey bars are requests waiting on another’s fill, and each tick is a waiting request looking again.',
+});
