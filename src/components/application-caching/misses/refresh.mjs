@@ -23,7 +23,7 @@ export const serveold = laneScene({
         { vline: 30, label: 'hard limit: expires', anchor: 'end' },
         { bar: 'card', from: 30.6, to: 45, colour: CARD, label: 'new card' },
         ...readers(0.75, 29.25), ...readers(31.5, 44.5),
-        { dot: 'readers', at: 30.3, colour: BAD, r: 8 }, { mark: 'readers', at: 30.3, label: 'five wait for the build', colour: BAD },
+        { dot: 'readers', at: 30.3, colour: BAD, r: 8 }, { mark: 'readers', at: 29, phoneAt: 28, label: 'five wait for the build', colour: BAD, anchor: 'end' },
         { event: 'db', at: 30.3, label: 'build', colour: DB },
       ],
       outcome: ['At 30 s the card expires and five readers wait for the build', 'At 30 s, five readers wait'],
@@ -33,20 +33,23 @@ export const serveold = laneScene({
         { bar: 'card', from: 0, to: 20.4, colour: CARD, label: '£20 card' },
         { vline: 20, label: 'soft limit', anchor: 'end' },
         { vline: 30, label: 'old card’s hard limit', anchor: 'start' },
-        { bar: 'card', from: 20.4, to: 45, colour: CARD, label: 'new card' },
-        ...readers(0.75, 19.25), ...readers(21, 44.5),
-        { dot: 'readers', at: 20.2, colour: TOKEN, r: 8 }, { mark: 'readers', at: 20.2, label: 'one claims the refresh', colour: '--ink' },
+        { bar: 'card', from: 20.4, to: 40.8, colour: CARD, label: 'new card' },
+        { bar: 'card', from: 40.8, to: 45, colour: CARD },
+        ...readers(0.75, 19.25), ...readers(21, 39), ...readers(42, 44.5),
+        { dot: 'readers', at: 20.2, colour: TOKEN, r: 8 }, { mark: 'readers', at: 19, phoneAt: 18, label: 'one claims the refresh', colour: '--ink', anchor: 'end' },
+        { dot: 'readers', at: 40.6, colour: TOKEN, r: 8 }, { mark: 'readers', at: 40.7, phoneAt: 44.8, label: 'again at 40 s', colour: '--ink', anchor: 'end' },
         { event: 'db', at: 20.3, label: 'build', colour: DB },
+        { event: 'db', at: 40.7, label: 'build', colour: DB },
       ],
-      outcome: ['One reader refreshes after 20 s and nobody waits', 'Refreshed at 20 s; nobody waits'],
+      outcome: ['A reader refreshes the card every 20 s and nobody waits', 'Refreshed every 20 s; nobody waits'],
     },
   },
   alts: {
     wait: 'The mug’s card is read about every second and a half in this drawing. At 30 seconds it expires; the readers in the next 20 ms, about five of them, miss and wait for one build, then the new card is saved.',
-    refresh: 'The card has a soft limit at 20 seconds and a hard limit at 30. The first reader after 20 seconds claims the refresh, starts a build in the background and is given the old card at once. Everyone keeps getting the old card until the new one is saved moments later; nobody waits, and the card never reaches its hard limit.',
+    refresh: 'The card has a soft limit at 20 seconds and a hard limit at 30. The first reader after 20 seconds claims the refresh, starts a build in the background and is given the old card at once. Everyone keeps getting the old card until the new one is saved moments later. At 40 seconds the new card reaches its own soft limit and the next reader refreshes it in the same way. Nobody waits, and no card reaches its hard limit.',
   },
-  textAlternative: 'Expire, then wait: the card lives its full 30 seconds; when it expires, the readers who arrive during the 20 ms build miss and wait. Refresh after 20 s: the first reader after the 20-second soft limit claims the refresh and rebuilds the card in the background, still receiving the old card; every reader is answered at once, and the new card replaces the old one ten seconds before the hard limit.',
-  caption: 'The same card with and without a soft limit. Refreshing after 20 seconds, while the old card is still within its 30-second budget, means nobody waits for the build.',
+  textAlternative: 'Expire, then wait: the card lives its full 30 seconds; when it expires, the readers who arrive during the 20 ms build miss and wait. Refresh after 20 s: the first reader after the 20-second soft limit claims the refresh and rebuilds the card in the background, still receiving the old card; every reader is answered at once, and the new card replaces the old one ten seconds before the hard limit. Twenty seconds later the new card is refreshed in the same way.',
+  caption: 'The same card with and without a soft limit. With a refresh after 20 seconds, while the old card still has ten seconds of its budget left, nobody waits for the build.',
 });
 
 // ---- Probabilistic early refresh (XFetch) ------------------------------------------------
@@ -70,7 +73,7 @@ function drawEarly(t, variant, small) {
   s += text(small ? X0 : X0 - 16, small ? dbY - 26 : dbY + 6, 'Database', { size: 17, colour: '--muted', anchor: small ? 'start' : 'end' });
   s += path(`M${X0} ${dbY}H${X1}`, { colour: '--line', width: 1, opacity: 0.5 });
   if (!small) s += text(X0 - 16, row0 + 6, 'Requests,', { size: 17, colour: '--muted', anchor: 'end' }) + text(X0 - 16, row0 + 28, 'head starts', { size: 15, colour: '--muted', anchor: 'end' });
-  else s += text(X0, row0 - 30, 'Requests and their head starts', { size: 17, colour: '--muted', anchor: 'start' });
+  else s += text(X0, row0 - 30, 'Requests, head starts', { size: 17, colour: '--muted', anchor: 'start' });
   // The old card's expiry.
   s += path(`M${x(0)} ${dbY - 26}V${base}`, { colour: '--muted', width: 1.4, dash: '5 5' });
   s += text(x(0) + 6, dbY - 30, small ? 'old expiry' : 'old card would expire', { size: 15, colour: '--muted', anchor: 'start' });
@@ -88,7 +91,7 @@ function drawEarly(t, variant, small) {
     const y = row0 + i * rh;
     if (head === null) {
       s += disc(x(at), y, CARD, 5);
-      if (i === 8) s += text(x(at) + 12, y + 5, small ? 'new card: hit' : 'new card: plenty of time left', { size: 14, colour: CARD, anchor: 'start' });
+      if (i === 8) s += small ? text(x(at) - 12, y + 5, 'new card: hit', { size: 14, colour: CARD, anchor: 'end' }) : text(x(at) + 12, y + 5, 'new card: plenty of time left', { size: 14, colour: CARD, anchor: 'start' });
       return;
     }
     s += disc(x(at), y, '--ink', 5);
@@ -113,7 +116,7 @@ export const early = makeScene({
   draw: drawEarly,
   alt: 'Requests for the mug arrive every 4 ms in the last 48 ms of its card. Each draws a random head start, drawn as an arrow; most are short and fall before the expiry. The one at 36 ms before expiry draws 40 ms, reaches past it and refreshes the card, which is saved 16 ms before the old one would have expired. One later arrow also reaches past, but finds the refresh already claimed. Requests after the save hit the new card.',
   textAlternative: 'Each request in the card’s last moments adds a random head start, usually less than one build time, to the time now. Most head starts fall short of the expiry. One, drawn 36 ms before expiry, reaches past it, so that request refreshes the card in the background; the new card is saved 16 ms before the old one would have expired. A second request also reaches past the expiry but finds the refresh already claimed, so it does nothing. Nobody misses.',
-  caption: 'Each request rolls a random head start, scaled by the 20 ms build time. The first to reach past the expiry refreshes the card early; a second one finds the refresh already claimed. The draws shown are illustrative.',
+  caption: 'Each request draws a random head start, scaled by the 20 ms build time. The first whose head start reaches past the expiry refreshes the card early, and a later one finds the refresh already claimed.',
 });
 
 // ---- Expiry jitter ---------------------------------------------------------------------
@@ -148,7 +151,7 @@ function drawJitter(t, variant, small) {
     s += text(x(at) + (small ? 10 : 12), y(Math.max(...first)) + (variant === 'jitter' ? -10 : 18), variant === 'jitter' ? `busiest second: ${Math.max(...first)}` : `${Math.max(...first).toLocaleString('en-GB')} in one second`, { size: small ? 15 : 16, weight: 600, anchor: 'start' });
   }
   const lines = {
-    together: ['All 2,000 expire in one second, and again a lifetime later', '2,000 in one second, again and again'],
+    together: ['All 2,000 expire in one second, and still bunch together a lifetime later', '2,000 at once, then bunched again'],
     jitter: [`Lifetimes of 27–30 s: at most ${peak} in any second`, `Jittered: at most ${peak} a second`],
   };
   s += outcome(now, 8.4, W, H, lines[variant] ?? lines.together, small);
@@ -160,10 +163,10 @@ export const jitter = makeScene({
   defaultVariant: 'together',
   actions: [{ value: 'together', label: 'Same lifetime' }, { value: 'jitter', label: 'Jittered lifetime' }],
   draw: drawJitter,
-  alt: 'A histogram of expiries per second over 100 seconds for 2,000 cards saved within one second. With the same 30-second lifetime, all 2,000 expire in the same second at 30 seconds, and nearly all again within two seconds around 60 and 90 seconds.',
+  alt: 'A histogram of expiries per second over 100 seconds for 2,000 cards saved within one second. With the same 30-second lifetime, all 2,000 expire in the same second at 30 seconds, and nearly all again within a few seconds around 60 and 90 seconds.',
   altFor: v => v === 'jitter'
     ? 'A histogram of expiries per second for the same 2,000 cards with lifetimes drawn between 27 and 30 seconds. The first wave spreads over three seconds, with about 670 in the busiest, and each later wave is lower and wider.'
-    : 'A histogram of expiries per second over 100 seconds for 2,000 cards saved within one second. With the same 30-second lifetime, all 2,000 expire in the same second at 30 seconds, and nearly all again within two seconds around 60 and 90 seconds.',
+    : 'A histogram of expiries per second over 100 seconds for 2,000 cards saved within one second. With the same 30-second lifetime, all 2,000 expire in the same second at 30 seconds, and nearly all again within a few seconds around 60 and 90 seconds.',
   textAlternative: 'In a model of 2,000 cards saved within one second and refilled by their next reader, about half a second after each expiry: with the same 30-second lifetime, all 2,000 expire in one second 30 seconds later, and the refilled cards expire together again around 60 and 90 seconds. With lifetimes drawn between 27 and 30 seconds, the first wave spreads over three seconds with about 670 in the busiest, and later waves are lower and wider.',
-  caption: 'Two thousand cards saved within one second, each refilled by its next reader. With the same lifetime they keep expiring together; jitter spreads them apart, a little more each cycle. Computed from a model.',
+  caption: 'Two thousand cards saved within one second, each refilled by its next reader after it expires. With the same lifetime they keep expiring together, and with jitter they spread out a little more each cycle.',
 });

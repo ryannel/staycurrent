@@ -48,7 +48,7 @@ export const coalesce = laneScene({
     leaves: 'Request 1 starts the fill, then its page is closed at 6 ms. The fill is not cancelled, because requests 2, 3 and 4 are waiting on it. It finishes at about 20 ms and all three get the card.',
   },
   textAlternative: 'Callers share the fill: the first request to miss starts a fill and records it in the server’s table of fills in progress; three later requests find the entry and wait. One database build serves all four, and the entry is removed when it finishes. The first caller leaves: the same, except that the first request’s page is closed after 6 ms. The fill carries on for the other three.',
-  caption: 'Four requests on one server miss the mug’s card within 12 ms. The first starts a fill and records it; the others find the record and wait for that fill instead of starting their own.',
+  caption: 'Four requests on one server miss the mug’s card within 12 ms. The first starts a fill and records it in the table, and the other three find the record and wait for that fill.',
 });
 
 // ---- Bounding the wait -----------------------------------------------------------------
@@ -75,9 +75,10 @@ export const deadlineScene = laneScene({
     },
     slow: {
       items: [
-        { dot: 'r1', at: 0, colour: ASK }, wait('r1', 2, 50), { event: 'r1', at: 50, label: 'fallback', colour: TOKEN },
-        { dot: 'r2', at: 20, colour: ASK }, wait('r2', 22, 50), { event: 'r2', at: 50, label: 'fallback', colour: TOKEN },
-        { dot: 'r3', at: 130, colour: ASK }, wait('r3', 132, 180), { mark: 'r3', at: 155, label: 'starts it again' },
+        // Each 'fallback' chip follows the 'cut off' that causes it.
+        { dot: 'r1', at: 0, colour: ASK }, wait('r1', 2, 50), { event: 'r1', at: 70, label: 'fallback', colour: TOKEN },
+        { dot: 'r2', at: 20, colour: ASK }, wait('r2', 22, 50), { event: 'r2', at: 70, label: 'fallback', colour: TOKEN },
+        { dot: 'r3', at: 130, colour: ASK }, wait('r3', 132, 180), { mark: 'r3', at: 155, label: 'starts it again' }, { event: 'r3', at: 200, label: 'fallback', colour: TOKEN },
         { bar: 'db', from: 0.5, to: 50, colour: BAD, label: 'too slow', opacity: 0.8 },
         { event: 'db', at: 62, label: 'cut off', colour: BAD },
         { bar: 'db', from: 130.5, to: 180, colour: BAD, opacity: 0.8 },
@@ -88,10 +89,10 @@ export const deadlineScene = laneScene({
   },
   alts: {
     quick: 'Three requests on one server miss at 0, 15 and 30 ms and wait on one fill, each with a 100 ms limit of its own. The build takes 40 ms, inside its 50 ms database limit, so all three get the card inside their limits.',
-    slow: 'The database has slowed and the build needs more than its 50 ms limit. Its read is cut off at 50 ms and it saves nothing; the two requests waiting on it get the failure at once and show their fallback. A request arriving at 130 ms misses again and starts the same build over, and it is cut off again at 180 ms.',
+    slow: 'The database has slowed and the build needs more than its 50 ms limit. Its read is cut off at 50 ms and it saves nothing; the two requests waiting on it get the failure at once and show their fallback. A request arriving at 130 ms misses again and starts the same build over; it is cut off again at 180 ms, and that request shows its fallback too.',
   },
   textAlternative: 'Fill in time: three requests wait on one fill, each with its own 100 ms limit; the build takes 40 ms and all three get the card. Fill too slow: the build would take longer than its 50 ms database limit, so it is cut off and nothing is saved; the waiting requests get the failure straight away and show their fallback, and the next request to arrive starts the same build again.',
-  caption: 'Each waiter has its own 100 ms limit, and the build’s database read has one of 50 ms. A build cut off at its limit saves nothing; its waiters get their fallback at once, and the next caller starts it over.',
+  caption: 'Each waiter has its own 100 ms deadline, and the build’s database read is cut off at 50 ms. A build that is cut off saves nothing, so its waiters take their fallback and the next caller starts it again.',
 });
 
 // ---- The fill token across servers ------------------------------------------------------
@@ -129,7 +130,7 @@ export const lease = laneScene({
     lease: 'Server 1 misses first and reserves the key with its fill token, filling:7f3a…, then reads the database. Servers 2, 3 and 4 miss, find the token, and look again every 5 ms. When server 1 saves the card at about 20 ms, their next look is a hit: one database read.',
   },
   textAlternative: 'No token: four servers miss the mug’s card a few milliseconds apart, and each reads the database. Fill token: the first server to miss writes its fill token into the card’s key, only if the key is empty, and reads the database. The other servers find the token, wait and look again every 5 ms, and hit once the card is saved. Four misses become one database read.',
-  caption: 'Four servers miss the mug’s card. With the fill token, the first reserves the key; the others see its token, look again every few milliseconds, and hit once the card is saved.',
+  caption: 'Four servers miss the mug’s card. With the fill token, the first one reserves the key, and the others see its token, look again every few milliseconds and hit once the card is saved.',
 });
 
 // ---- A change during a shared fill --------------------------------------------------
@@ -158,5 +159,5 @@ export const onetoken = laneScene({
     token: 'Server A reserves the card’s own key with its fill token and reads £20; server B sees the token and waits. The price commits at £22 and the delete removes the key, token and all. A’s save is refused because its token has gone. B looks again, finds nothing, reserves the key with its own token, reads £22 and saves it.',
   },
   textAlternative: 'Server A holds the fill token and reads £20 while server B waits on that token. The price change commits £22 and deletes the key, which removes the token. A’s guarded save of £20 is refused, and B, finding the key empty, reserves it, reads £22 and saves it. The database is read twice, because the answer changed in between.',
-  caption: 'A fill reads £20 just before the price changes to £22, while another server waits on its token. The delete removes the token with the key, so the old card is refused and the waiter fills the new one.',
+  caption: 'A fill reads £20 just before the price changes to £22, while another server waits on its token. The delete takes the token with the key, so the £20 card is refused and the waiting server fills the new price.',
 });
