@@ -68,7 +68,7 @@ export const restart = laneScene({
         { event: 'redis', at: 0.56, label: 'restarts empty', colour: '--muted' },
         { event: 'redis', at: 0.9, label: 'miss: £22', colour: GOOD },
       ],
-      outcome: ['Empty after the restart; the next read builds £22', 'Empty; the next read builds £22'],
+      outcome: ['Redis comes back empty, and the next read builds £22', 'Empty, so the next read builds £22'],
     },
     snapshot: {
       items: [...restartBase,

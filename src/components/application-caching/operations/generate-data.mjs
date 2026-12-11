@@ -8,7 +8,7 @@ import { SHOP, emptyCache } from '../misses/model.mjs';
 const round = x => Math.round(x);
 const rolloutSeconds = 200;
 // Rollout under the fill limit: builds done, and requests refused because the limit was full.
-const rolloutRuns = Object.fromEntries(Object.entries(schedules).map(([id, s]) => [id, coldRun({ seconds: rolloutSeconds, moved: s.moved, limit: LIMIT, broken: !!s.broken })]));
+const rolloutRuns = Object.fromEntries(Object.entries(schedules).map(([id, s]) => [id, coldRun({ seconds: rolloutSeconds, moved: s.moved, broken: !!s.broken })]));
 const rollout = Object.fromEntries(Object.entries(rolloutRuns).map(([id, r]) => [id, r.map(b => b.builds)]));
 const rolloutRefused = Object.fromEntries(Object.entries(rolloutRuns).map(([id, r]) => [id, r.map(b => b.refused)]));
 // The cold refill is Handling cache misses' model of a restart, which owns it: the fill

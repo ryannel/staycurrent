@@ -76,7 +76,7 @@ export const counters = makeScene({
 // ---- Where a slow lookup waited ------------------------------------------------------
 const segments = {
   pool: ['waiting for a pooled connection', '--c1', false],
-  connect: ['opening a connection', '--c1', false],
+  connect: ['opening a connection: TCP, then TLS', '--c1', false],
   network: ['the network, there and back', '--muted', false],
   queue: ['waiting behind another command', '--c2', false],
   exec: ['Redis running the GET', '--cache', true],
@@ -85,7 +85,7 @@ const segments = {
 const incidents = {
   normal: { label: 'A normal lookup', parts: [['network', 0.3], ['exec', 0.002]] },
   pool: { label: 'Pool exhausted', parts: [['pool', 18], ['network', 0.3], ['exec', 0.002]] },
-  connect: { label: 'A new connection each time', parts: [['connect', 0.24], ['network', 0.3], ['exec', 0.002]] },
+  connect: { label: 'A new connection each time', parts: [['connect', 0.6], ['network', 0.3], ['exec', 0.002]] },
   queue: { label: 'Behind a slow command', parts: [['network', 0.3], ['queue', 21], ['exec', 0.002]] },
   large: { label: 'A 20 MB value', parts: [['network', 0.3], ['exec', 10.4], ['transfer', 50]] },
 };
@@ -125,18 +125,18 @@ function drawWaits(t, variant, small) {
   });
   const H = top + inc.parts.length * gap + (small ? 90 : 70);
   const outcome = {
-    normal: ['Almost all of a normal lookup is the trip there and back', 'Mostly the network'],
-    pool: ['18 ms spent before the command left the server; Redis saw nothing', 'The wait is in the client'],
-    connect: ['Connecting nearly doubles every lookup; Redis sees only more connections', 'Each lookup pays to connect'],
-    queue: ['21 ms in Redis’s queue, and none of it in the slow log', 'Queued in Redis; not in the log'],
-    large: ['The log sees the 10 ms of work, not the 50 ms of sending', 'The log misses the sending'],
+    normal: ['Nearly all of it is the network', 'Nearly all network'],
+    pool: ['It waited 18 ms before Redis saw anything', '18 ms before Redis saw it'],
+    connect: ['Two extra round trips before every GET', 'Two extra round trips'],
+    queue: ['It waited 21 ms inside Redis, and the slow log has none of it', '21 ms inside Redis, not logged'],
+    large: ['The slow log records about 10 ms of the 60', 'The slow log records 10 ms of 60'],
   }[variant] ?? [];
   return svg(s + outcomeLine(now, 3.8 + inc.parts.length * 0.5 + 0.3, W, H, outcome, small), small, W, H);
 }
 const waitAlts = {
   normal: 'A normal lookup takes about 0.3 ms: nearly all of it the network there and back, with about 2 microseconds of Redis running the GET, too short for the slow log.',
   pool: 'A lookup that takes about 18.3 ms because it waited 18 ms for a connection from an exhausted pool before the command was sent. Redis ran it in 2 microseconds, and the slow log sees nothing.',
-  connect: 'A lookup that opens a new connection each time: 0.24 ms to connect, as measured on the test machine before any network or encryption, then 0.3 ms of network and 2 microseconds in Redis. The lookup takes nearly twice as long, the slow log sees nothing, and Redis sees only its count of connections received climbing.',
+  connect: 'A lookup that opens a new connection each time, over a network with a 0.3 ms round trip. Setting up TCP takes one round trip and TLS at least one more, about 0.6 ms, before the GET makes its own 0.3 ms round trip and runs in 2 microseconds. The lookup takes about three times as long as a normal one, the slow log sees nothing, and Redis sees only its count of connections received climbing.',
   queue: 'A lookup that waited 21 ms in Redis’s queue behind another command, plus 0.3 ms of network and 2 microseconds of execution. The wait is inside Redis, but the slow log records only execution, so it does not appear.',
   large: 'A lookup of a 20 MB value: 0.3 ms of network, 10.4 ms of execution, just over the slow log’s 10 ms threshold, so it is recorded, and 50 ms of sending the reply, which is not.',
 };
@@ -145,12 +145,12 @@ export const waits = makeScene({
   actions: Object.entries(incidents).map(([value, { label }]) => ({ value, label })),
   draw: drawWaits, alt: waitAlts.queue, altFor: v => waitAlts[v] ?? waitAlts.queue,
   textAlternative: Object.entries(incidents).map(([k, { label }]) => `${label}: ${waitAlts[k]}`).join(' '),
-  caption: 'One lookup of a card, split into the steps it waited for, in five situations. Only Redis running the command can reach the slow log, and only when it takes over 10 ms.',
+  caption: 'One lookup of a card, split into the steps it waited for, in five situations, over a network with a 0.3 ms round trip. Only Redis running the command can reach the slow log, and only when it takes over 10 ms.',
 });
 
 // ---- What moved when builds rose ----------------------------------------------------
 // The restart is drawn from the cold-refill simulation: its first ten seconds.
-const restartCause = { ...data.causes[0], id: 'restart', label: 'A restart', hit: data.restart.hit, builds: data.restart.builds, keys: 'refilling from 0', run: 'new' };
+const restartCause = { ...data.causes[0], id: 'restart', label: 'A restart', hit: data.restart.hit, builds: data.restart.builds, expired: 'none yet', keys: 'refilling from 0', run: 'new' };
 const causeList = [...data.causes.map(c => ({ ...c, run: 'same', memory: c.id === 'eviction' ? 'at its limit' : 'under limit' })), { ...restartCause, memory: 'under limit' }];
 const causeById = Object.fromEntries(causeList.map(c => [c.id, c]));
 const gauges = [
@@ -158,9 +158,9 @@ const gauges = [
   ['Usable-hit ratio', c => c.hit, v => `${Math.round(v)}%`],
   ['Card builds a second', c => c.builds, v => fmt(Math.round(v / 10) * 10)],
   ['Evictions', c => c.evicted, v => v],
+  ['Expirations a second', c => c.expired, v => (typeof v === 'number' ? (v < 50 ? 'almost none' : `about ${fmt(v)}`) : v)],
   ['Memory', c => c.memory, v => v],
   ['Cards in the cache', c => c.keys, v => (typeof v === 'number' ? `about ${fmt(v)}` : v)],
-  ['Card lifetime', c => c.ttl, v => `${Math.round(v)} s`],
   ['run_id', c => c.run, v => v],
 ];
 const KD = 9;
@@ -204,28 +204,28 @@ function drawCauses(t, variant, small) {
   });
   const H = top + 20 + gauges.length * gap + (small ? 60 : 44);
   const outcome = {
-    lifetime: ['Expiry did it: same traffic, shorter lives, fewer cards', 'Shorter lives, fewer cards'],
-    eviction: ['Memory did it: evictions rising while the lifetime stayed put', 'Evictions rising'],
-    key: ['The key did it: three times the cards, at a deploy', 'Three times the cards'],
-    traffic: ['Traffic did it: twice the requests, and a higher hit ratio', 'Twice the requests'],
-    restart: ['A restart did it: a new run_id, and builds that fade in seconds', 'A new run_id'],
+    lifetime: ['Same requests, fewer cards in the cache, nothing evicted', 'Fewer cards, nothing evicted'],
+    eviction: ['Evictions rising and memory at its limit', 'Evictions, memory full'],
+    key: ['Same requests, about three times as many cards', 'Three times as many cards'],
+    traffic: ['Twice the requests, and a higher hit ratio', 'Twice the requests'],
+    restart: ['A new run_id, and a cache filling from empty', 'A new run_id'],
   }[variant] ?? [];
   return svg(s + outcomeLine(now, 0.6 + gauges.length * 0.45 + 1, W, H, outcome, small), small, W, H);
 }
-const causeText = c => `${c.label}${c.id === 'restart' ? ', over its first ten seconds' : ''}: card requests about ${fmt(Math.round(c.requests / 50) * 50)} a second, usable-hit ratio ${c.hit}%, card builds about ${fmt(Math.round(c.builds / 10) * 10)} a second against the fill limit of 1,000, evictions ${c.evicted}, memory ${c.memory}, ${typeof c.keys === 'number' ? `about ${fmt(c.keys)} cards` : 'cards'} in the cache${typeof c.keys === 'number' ? '' : ' refilling from none'}, card lifetime ${c.ttl} seconds, run_id ${c.run === 'new' ? 'new' : 'unchanged'}.`;
+const causeText = c => `${c.label}${c.id === 'restart' ? ', over its first ten seconds' : ''}: card requests about ${fmt(Math.round(c.requests / 50) * 50)} a second, usable-hit ratio ${c.hit}%, card builds about ${fmt(Math.round(c.builds / 10) * 10)} a second against the fill limit of 1,000, evictions ${c.evicted}, expirations ${typeof c.expired === 'number' ? (c.expired < 50 ? 'almost none' : `about ${fmt(c.expired)} a second`) : 'none yet'}, memory ${c.memory}, ${typeof c.keys === 'number' ? `about ${fmt(c.keys)} cards` : 'cards'} in the cache${typeof c.keys === 'number' ? '' : ' refilling from none'}, card lifetime ${c.ttl} seconds, run_id ${c.run === 'new' ? 'new' : 'unchanged'}.`;
 const causeAlts = Object.fromEntries(causeList.filter(c => c.id !== 'normal').map(c => [c.id, `Normal peak: ${causeText(causeById.normal).replace(/^[^:]+: /, '')} ${causeText(c)}`]));
 export const causes = makeScene({
   title: 'What moved when builds rose', duration: KD * 1000, defaultVariant: 'lifetime',
   actions: causeList.filter(c => c.id !== 'normal').map(c => ({ value: c.id, label: c.label })),
   draw: drawCauses, alt: causeAlts.lifetime, altFor: v => causeAlts[v] ?? causeAlts.lifetime,
   textAlternative: Object.values(causeAlts).join(' '),
-  caption: 'Glaze’s gauges at a normal peak and after each of five changes. Each cause moves a different set of gauges.',
+  caption: 'Glaze’s gauges at a normal peak and after each of five changes that raise card builds.',
 });
 
 // ---- Recovering from each kind of failure -------------------------------------------
 // Seconds after the failure at 5 s: unreachable until `down`, refilling until `warm`.
 const recoveries = [
-  { name: 'One instance', detail: 'the process crashes', down: 8, warm: 9, refused: 'about 4,400' },  // 3 s down × 1,450, plus about 270 reduced cards while refilling
+  { name: 'One instance', detail: 'the process crashes', down: 8, warm: 9, refused: 'about 4,400' },  // 3 s down × 1,450, plus about 280 reduced cards while refilling
   { name: 'One instance', detail: 'the machine is lost', down: 60, warm: 60, gap: true, refused: '87,000 a minute' },
   { name: 'Primary and replica', detail: 'failure noticed in 30 s', down: 37.4, warm: 37.4, refused: 'about 47,000' },
   { name: 'Primary and replica', detail: 'failure noticed in 5 s', down: 13.4, warm: 13.4, refused: 'about 12,000' },
@@ -273,9 +273,9 @@ function drawDeploy(t, _v, small) {
     s += bar(lx, lx + 22, yy, colour, 12) + text(lx + 30, yy + 5, label, { size: 15, anchor: 'start' });
   });
   const H = ly + (small ? 3 * 30 + 50 : 60);
-  return svg(s + outcomeLine(now, 8, W, H, ['For Glaze, time unreachable matters more than warmth', 'Unreachable time matters most'], small), small, W, H);
+  return svg(s + outcomeLine(now, 8, W, H, ['The longer Redis is unreachable, the more requests are refused', 'Longer outages refuse more'], small), small, W, H);
 }
-const deployText = 'Four timelines of the minute after a failure at 5 seconds. One instance whose process crashes is unreachable for about 3 seconds, refusing about 1,450 requests a second, about 4,400 in all, then refills, giving about 270 more requests a reduced card, nearly all in its first second. One instance whose machine is lost is still unreachable at the end of the minute, and stays so for minutes, refusing about 87,000 a minute. A primary and replica with Sentinel’s default 30-second detection is unreachable for 32.4 seconds, then warm at once, refusing about 47,000. With 5-second detection it is unreachable for 8.4 seconds, refusing about 12,000. While the cache is unreachable, the fill limit holds the database to 1,000 builds a second and about three requests in five, 1,450 a second, are refused.';
+const deployText = 'Four timelines of the minute after a failure at 5 seconds. One instance whose process crashes is unreachable for about 3 seconds, refusing about 1,450 requests a second, about 4,400 in all, then refills, giving about 280 more requests a reduced card, nearly all in its first second. One instance whose machine is lost is still unreachable at the end of the minute, and stays so for minutes, refusing about 87,000 a minute. A primary and replica with Sentinel’s default 30-second detection is unreachable for about 32 seconds, then warm at once, refusing about 47,000. With 5-second detection it is unreachable for about 8 seconds, refusing about 12,000. While the cache is unreachable, the fill limit holds the database to 1,000 builds a second and about three requests in five, 1,450 a second, are refused.';
 export const deploy = makeScene({
   title: 'Recovering from each failure', duration: DD * 1000, defaultVariant: 'story', draw: drawDeploy,
   alt: deployText, textAlternative: deployText,
@@ -319,15 +319,15 @@ function drawHot(t, variant, small) {
   s += text(X1, axisY + 54, 'lookups a second', { size: 14, colour: '--muted', anchor: 'end' });
   const H = axisY + (small ? 120 : 100);
   const outcome = {
-    three: ['One primary takes the mug: about a quarter of what one Redis served', 'One primary takes the mug'],
-    six: ['Six primaries, and the mug still lands on one of them', 'Still one primary for the mug'],
-    local: ['A local copy of the mug leaves Redis about four of its lookups a second', 'About four mug lookups a second'],
+    three: ['The mug’s primary gets about 25,600 lookups a second', 'Mug’s primary: about 25,600'],
+    six: ['The mug’s primary still gets about 25,300 lookups a second', 'Mug’s primary: about 25,300'],
+    local: ['Redis sees the mug about four times a second', 'The mug: about 4 a second'],
   }[variant] ?? [];
   return svg(s + outcomeLine(now, 5.8, W, H, outcome, small), small, W, H);
 }
 const hotAlts = {
   three: `During a sale, the mug’s card is asked for 25,000 times a second. With three primaries, primary 2 holds the mug’s slot and receives ${fmt(data.hot.three.load[1])} lookups a second; the others receive ${fmt(data.hot.three.load[0])} and ${fmt(data.hot.three.load[2])}. One Redis served over 100,000 card-sized lookups a second on the test machine, so the mug’s primary is busy but not saturated.`,
-  six: `With six primaries, the other keys spread more thinly, between ${fmt(Math.min(...data.hot.six.load))} and ${fmt(560)} lookups a second each, but primary 3 holds the mug’s slot and still receives ${fmt(data.hot.six.load[2])}.`,
+  six: `With six primaries, the other keys spread more thinly, between ${fmt(Math.min(...data.hot.six.load))} and ${fmt(Math.max(...data.hot.six.load.filter((_, i) => i !== data.hot.six.mug)))} lookups a second each, but primary 3 holds the mug’s slot and still receives ${fmt(data.hot.six.load[2])}.`,
   local: `Each of the twenty servers keeps the mug’s card in its own memory for five seconds, so the shared cache sees the mug at most once per server every five seconds: about four lookups a second instead of 25,000. Every other card is looked up as before, so the mug’s primary falls to ${fmt(data.hot.local.load[1])} a second, and the other two stay at ${fmt(data.hot.local.load[0])} and ${fmt(data.hot.local.load[2])}.`,
 };
 export const hotkey = makeScene({
@@ -388,31 +388,34 @@ function drawRollout(t, variant, small) {
   s += poly(pts, DB, 2);
   const peak = Math.max(...series), at = series.indexOf(peak);
   const refused = data.rolloutRefused[v].reduce((a, b) => a + b, 0);
-  const shown = refused > 5000 ? `about ${fmt(Math.round(refused / 1000) * 1000)} refused` : `${fmt(Math.round(refused / 10) * 10)} refused`;
-  const label = refused > 5000 ? (small ? shown : `a minute at 1,000, ${shown}`) : refused ? `${fmt(peak)} a second, ${shown}` : `peak ${fmt(peak)} a second, none refused`;
+  // A minute at the limit is the same state as an unreachable cache, so it is labelled as
+  // that is in the text: three requests in five refused.
+  const shown = `${fmt(Math.round(refused / 10) * 10)} refused`;
+  const label = refused > 5000 ? (small ? '3 in 5 refused' : 'a minute at the limit, 3 in 5 refused') : refused ? `${fmt(peak)} a second, ${shown}` : `peak ${fmt(peak)} a second, none refused`;
   // A long stretch at the limit is labelled after it ends, above the line; a peak beside it.
   const lx = refused > 5000 ? x(80) + 10 : Math.min(x(at) + 10, X1 - chipWidth(label, 14));
   const showAt = refused > 5000 ? 81 : at + 1;
   if (sweep > showAt) s += chip(lx, y(peak) + (refused && refused < 5000 ? 30 : -22), label, refused ? BAD : DB, { size: 14, anchor: 'start' }) + pulse(now, clock(showAt), refused > 5000 ? x(80) : x(at), y(peak), refused ? BAD : DB, 8);
   // The 30-second second wave after a cold start: the first rush of cards expiring together.
-  if (v === 'once' && sweep > 52) s += chip(x(52), y(series[52]) - 26, 'second wave', '--muted', { size: 14, anchor: 'start' }) + pulse(now, clock(52), x(51), y(series[51]), '--muted', 8);
+  const wave = { once: 50, faultyOnce: 110 }[v];
+  if (wave && sweep > wave + 2) s += chip(x(wave + 2), y(Math.max(...series.slice(wave, wave + 5))) - 26, 'second wave', '--muted', { size: 14, anchor: 'start' }) + pulse(now, clock(wave + 2), x(wave + 1.5), y(series[wave + 1]), '--muted', 8);
   s += text(X0, y0 - 16, 'card builds a second', { size: 14, colour: '--muted', anchor: 'start' });
   s += axis(X0, X1, y1 + 2, [0, 50, 100, 150, 200], x, v2 => `${v2} s`, { size: tick(small) });
   const H = y1 + (small ? 150 : 130);
   const outcome = {
-    once: ['A good release at once: a second at the limit, about a dozen refused', 'A second at the limit'],
-    steps: ['A good release in steps: more builds for longer, never near the limit', 'More builds, never near the limit'],
-    faultyOnce: ['A faulty release at once: a minute at the limit, 87,000 refused', 'A minute at the limit'],
-    faultySteps: ['A faulty release on one server: about 340 builds, nothing refused', 'Nothing refused'],
+    once: ['About 280 refused, most in the first second', 'About 280 refused'],
+    steps: ['Builds stay below about 380 a second, and nothing is refused', 'Nothing refused'],
+    faultyOnce: ['A minute at the limit, and three customers in five refused', 'A minute at the limit'],
+    faultySteps: ['Builds rise to about 330 a second, and nothing is refused', 'Nothing refused'],
   }[v];
   return svg(s + outcomeLine(now, 8.4, W, H, outcome, small), small, W, H);
 }
 const sumRefused = v => data.rolloutRefused[v].reduce((a, b) => a + b, 0);
 const rolloutAlts = {
-  once: `Card builds a second over 200 seconds while Glaze moves to a new card format that works. All twenty servers switch at 20 seconds and every v2 key starts empty. The read path wants a little over 1,000 builds in that second; the fill limit holds them to ${fmt(Math.max(...data.rollout.once))} and refuses about ${fmt(sumRefused('once'))} requests. Builds fall back within a few seconds; 30 seconds later the cards filled in the first rush expire together, and a smaller second wave of builds follows. Then builds settle near 210.`,
+  once: `Card builds a second over 200 seconds while Glaze moves to a new card format that works. All twenty servers switch at 20 seconds and every v2 key starts empty, as after a restart. With at most 20 builds in flight, ${fmt(Math.max(...data.rollout.once))} builds start in that second and about ${fmt(Math.round(sumRefused('once') / 10) * 10)} requests are refused, most of them in the first second. Builds fall back within a few seconds; 30 seconds later the cards filled in the first rush expire together, and a smaller second wave of builds follows. Then builds settle near 210.`,
   steps: `The same good release in steps: one server at 20 seconds, five at 60, ten at 100 and all twenty at 140. Builds rise a little at each step and peak at ${fmt(Math.max(...data.rollout.steps))} a second, far below the fill limit of 1,000, and nothing is refused. While half the servers use each version, builds settle around 330 a second, because each version’s cards are reused by half the traffic, so in total this costs more builds than going all at once.`,
-  faultyOnce: `A faulty release, whose new format its own readers cannot use, goes to all twenty servers at 20 seconds and is rolled back at 80 seconds. Every request needs a build, so builds sit at the fill limit of 1,000 for the whole minute and about ${fmt(Math.round(sumRefused('faultyOnce') / 1000) * 1000)} requests, about 1,450 a second, are refused. The rollback is a cold start too, because the old cards expired while nobody read them.`,
-  faultySteps: `The same faulty release on one server first, at 20 seconds, rolled back at 80 seconds when the canary’s charts show it. Only that server’s 5% of the traffic needs builds for every card, so builds rise to about 340 a second, peak at ${fmt(Math.max(...data.rollout.faultySteps))}, and nothing is refused.`,
+  faultyOnce: `A faulty release, whose new format its own readers cannot use, goes to all twenty servers at 20 seconds and is rolled back at 80 seconds. Every request needs a build, so builds sit at the fill limit for the whole minute and about three requests in five are refused, as when the cache is unreachable. The rollback is a cold start too, because the old cards expired while nobody read them, so builds stay high for a few seconds after 80 seconds, then fall away, and 30 seconds later rise in a second wave as the cards saved in that rush expire together.`,
+  faultySteps: `The same faulty release on one server first, at 20 seconds, rolled back at 80 seconds when the canary’s charts show it. Only that server’s 5% of the traffic needs builds for every card, so builds rise to about 330 a second, peak at ${fmt(Math.max(...data.rollout.faultySteps))}, and nothing is refused.`,
 };
 export const rollout = makeScene({
   title: 'Builds during a format change', duration: RD * 1000, defaultVariant: 'faultyOnce',
@@ -487,9 +490,9 @@ function drawDisabled(t, variant, small) {
   s += axis(X0, X1, p2.y1 + 2, [0, 2, 4, 6, 8, 10], x, m => `${m} min`, { size: ts });
   const H = p2.y1 + (small ? 110 : 90);
   const outcome = {
-    sized: ['Sized for no cache: it builds all 2,450 a second, and every card is served', 'Every card served'],
-    limited: ['Sized for the cache, limited: 1,000 builds, and three in five refused', '1,000 builds; 3 in 5 refused'],
-    unlimited: ['No working limit: builds finished in time collapse, and the cache cannot refill', 'The cache cannot refill'],
+    sized: ['All 2,450 cards a second built, and every one served', 'Every card served'],
+    limited: ['1,000 builds a second, and three customers in five refused', '3 in 5 refused'],
+    unlimited: ['Few builds finish in time, and the cache never refills', 'The cache never refills'],
   }[v];
   return svg(s + outcomeLine(now, 8.4, W, H, outcome, small), small, W, H);
 }
@@ -535,7 +538,7 @@ function drawRefill(t, _v, small) {
   if (sweep > 31) s += chip(x(30.5), yh(70), 'second wave', '--muted', { size: 14 }) + pulse(now, 0.6 + 7.4 * 31 / 60, x(30.5), yh(87), '--muted', 8);
   s += axis(X0, X1, p2.y1 + 2, [0, 10, 20, 30, 40, 50, 60], x, sec => `${sec} s`, { size: tick(small) });
   const H = p2.y1 + (small ? 110 : 90);
-  return svg(s + outcomeLine(now, 8.4, W, H, ['Refusals nearly all in the first second; hits pass 90% in about 9 s', 'Refusals nearly all in second one'], small), small, W, H);
+  return svg(s + outcomeLine(now, 8.4, W, H, ['Nearly all the refusals come in the first second', 'Refusals in the first second'], small), small, W, H);
 }
 const refillText = `Glaze’s shared cache restarts empty at peak, with the fill token sharing each card’s fill and at most 20 builds in flight, about 1,000 a second. In the first second, ${data.refill.hit[0]}% of lookups already hit, builds sit at the limit and ${data.refill.refused[0]} requests are refused and given a reduced card; after that, ${data.refill.refused.slice(1).reduce((a, b) => a + b, 0)} more in all. The usable-hit ratio passes 80% after three and a half seconds and 90% after about nine. At 30 seconds, the cards saved in the first rush expire together and the ratio dips to about ${data.refill.hit[30]}% before recovering.`;
 export const refill = makeScene({
