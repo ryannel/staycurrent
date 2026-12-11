@@ -25,15 +25,18 @@ const totalChanges = scale => { let s = 0; for (let i = 1; i <= PRODUCTS; i++) s
 // nothing); `extra` adds traffic spread evenly over the catalogue, such as a crawler. Every
 // copy also ends at the card's next change (Glaze's reviews, price and availability changes).
 export function steady({ life = LIFE, scale = 1, split = 1, extra = 0 } = {}) {
-  let requests = 0, hits = 0, keys = 0;
+  let requests = 0, hits = 0, keys = 0, expired = 0;
   for (let i = 1; i <= PRODUCTS; i++) {
     const lambda = rate(i) * scale + extra / PRODUCTS;
-    const L = copyLife(changeRate(i, scale), life);     // a change deletes every copy
+    const delta = changeRate(i, scale);
+    const L = copyLife(delta, life);     // a change deletes every copy
+    const h = keyHitRatio(lambda / split, L);
     requests += lambda;
-    hits += lambda * keyHitRatio(lambda / split, L);
-    keys += split * keyHitRatio(lambda / split, L);     // copies alive at a moment
+    hits += lambda * h;
+    keys += split * h;                   // copies alive at a moment
+    expired += lambda * (1 - h) * Math.exp(-delta * life);   // copies that reach their expiry before a change
   }
-  return { requests, hit: hits / requests, builds: requests - hits, keys };
+  return { requests, hit: hits / requests, builds: requests - hits, keys, expired };
 }
 
 // Room for only `room` cards in memory, with least-recently-used eviction, simulated from a
@@ -44,7 +47,7 @@ export function lruRun({ room = 3000, seconds = 240, warm = 60, seed = 5 } = {})
   const cache = new Map();
   const lambda = totalRate, changes = totalChanges(1);
   const followers = totalRate * FOLLOWERS;
-  let t = 0, next = -Math.log(1 - changeRandom()) / changes, requests = 0, hits = 0;
+  let t = 0, next = -Math.log(1 - changeRandom()) / changes, requests = 0, hits = 0, expired = 0;
   while (true) {
     t += -Math.log(1 - random()) / lambda;
     if (t >= warm + seconds) break;
@@ -59,17 +62,22 @@ export function lruRun({ room = 3000, seconds = 240, warm = 60, seed = 5 } = {})
     const until = cache.get(p);
     cache.delete(p);
     if (until !== undefined && until > t) { if (counted) hits++; cache.set(p, until); continue; }
+    if (until !== undefined && counted) expired++;
     cache.set(p, t + LIFE);
-    if (cache.size > room) cache.delete(cache.keys().next().value);   // the least recently used
+    if (cache.size > room) {             // the least recently used goes, unless it had already expired
+      const [oldest, end] = cache.entries().next().value;
+      cache.delete(oldest);
+      if (end <= t && counted) expired++;
+    }
   }
-  return { requests: requests / seconds, hit: hits / requests, builds: (requests - hits) / seconds, keys: room };
+  return { requests: requests / seconds, hit: hits / requests, builds: (requests - hits) / seconds, keys: room, expired: expired / seconds };
 }
 
 // What changed, and what each gauge shows (Figure: what moved). Gauges are per second
 // except the hit ratio and the key count.
 export const causes = (() => {
   const base = steady();
-  const row = (id, label, s, gauges) => ({ id, label, requests: s.requests, hit: s.hit, builds: s.builds, ...gauges, keys: Math.round(gauges.keys / 50) * 50 });
+  const row = (id, label, s, gauges) => ({ id, label, requests: s.requests, hit: s.hit, builds: s.builds, expired: Math.round(s.expired / 10) * 10, ...gauges, keys: Math.round(gauges.keys / 50) * 50 });
   return [
     // keys: cards alive in the cache at a moment (liveCopies in Deciding's model, and
     // 10 × each product's split copies for the key change).
@@ -123,11 +131,14 @@ export function nodeLoad({ nodes = 3, mugScale = 1, local = 0, mugOnly = false }
 
 // A cold namespace or an empty cache, simulated per second from a seeded request log.
 // `moved(t)` is the share of servers reading the new namespace at second t (1 for a cold
-// cache); `limit` caps database builds a second (Infinity for none). Requests whose fill
-// is refused are counted, and get whatever Handling cache misses decides. With `broken`, the
-// new version's readers cannot use what they find (a faulty release): every lookup they
-// make needs a build, and nothing they save is ever usable.
-export function coldRun({ seconds = 240, moved = () => 1, limit = Infinity, seed = 11, warmOld = true, broken = false } = {}) {
+// cache). The fill limit works as Handling cache misses' does: at most `inFlight` builds
+// at once across the shop, each taking `fillS` seconds (20 at 20 ms, about 1,000 a
+// second), and a card is saved only when its build finishes. A request that finds its
+// card already being built waits for that build (the fill token); one that finds the limit
+// full is refused and gets whatever Handling cache misses decides. With `broken`, the new
+// version's readers cannot use what they find (a faulty release): every lookup they make
+// needs a build of its own, and nothing they save is ever usable.
+export function coldRun({ seconds = 240, moved = () => 1, inFlight = 20, fillS = 0.02, seed = 11, warmOld = true, broken = false } = {}) {
   const random = rng(seed), changeRandom = rng(seed + 1000);
   const caches = { old: new Map(), new: new Map() };
   const out = [];
@@ -140,6 +151,8 @@ export function coldRun({ seconds = 240, moved = () => 1, limit = Infinity, seed
       if (random() < keyHitRatio(rate(i), copyLife(changeRate(i), LIFE))) caches.old.set(i, random() * LIFE);
     }
   }
+  const flights = [];            // { ns, p, end, save }
+  const building = { old: new Map(), new: new Map() };   // product -> builds in flight
   const empty = () => ({ builds: 0, refused: 0, hits: 0, requests: 0, buildsNew: 0 });
   let sec = 0, bin = empty();
   while (sec < seconds) {
@@ -152,17 +165,28 @@ export function coldRun({ seconds = 240, moved = () => 1, limit = Infinity, seed
       caches.old.delete(p); caches.new.delete(p);
       next += -Math.log(1 - changeRandom()) / changes;
     }
+    // Builds that have finished save their cards.
+    for (let k = flights.length - 1; k >= 0; k--) {
+      const f = flights[k];
+      if (f.end > t) continue;
+      flights.splice(k, 1);
+      const n = building[f.ns].get(f.p) - 1;
+      if (n) building[f.ns].set(f.p, n); else building[f.ns].delete(f.p);
+      if (f.save) caches[f.ns].set(f.p, f.end + LIFE);
+    }
     const p = pickProduct(random());
     const server = Math.floor(random() * SERVERS);
     const ns = server < Math.round(moved(sec) * SERVERS) ? 'new' : 'old';
-    const cache = caches[ns];
+    const faulty = broken && ns === 'new';
     bin.requests++;
-    const until = broken && ns === 'new' ? undefined : cache.get(p);
+    const until = faulty ? undefined : caches[ns].get(p);
     if (until !== undefined && until > t) { bin.hits++; continue; }
-    if (bin.builds >= limit) { bin.refused++; continue; }
+    if (!faulty && building[ns].has(p)) continue;    // waits for the build already under way
+    if (flights.length >= inFlight) { bin.refused++; continue; }
     bin.builds++;
     if (ns === 'new') bin.buildsNew++;
-    if (!(broken && ns === 'new')) cache.set(p, t + LIFE);
+    flights.push({ ns, p, end: t + fillS, save: !faulty });
+    building[ns].set(p, (building[ns].get(p) ?? 0) + 1);
   }
   return out;
 }

@@ -155,8 +155,8 @@ function drawQueue(t, variant, small) {
   else if (v === 'scan' && tau >= SCAN_END) marks += text(logX, logY2 + 6, 'nothing', { size: 16, colour: '--muted', anchor: 'start' });
   const H = logY2 + (small ? 100 : 76);
   const outcomes = {
-    keys: ['One 21 ms command held up three lookups; the log names only KEYS', 'Three lookups waited'],
-    scan: ['SCAN takes longer, 62 ms, but lets each lookup through within 2 ms', 'Lookups wait 2 ms at most'],
+    keys: ['Three lookups waited for KEYS, and only KEYS is in the slow log', 'Three lookups waited'],
+    scan: ['SCAN took 62 ms, and no lookup waited more than about 2 ms', 'No lookup waited long'],
   };
   return svg(lines + marks + outcomeLine(now, 9.2, W, H, outcomes[v], small), small, W, H);
 }
@@ -179,7 +179,7 @@ const samples = {
   fresh: { served: 'public · read 11:59:58 · served 12:00:00', row: 'last change 11:52:10', key: 'Changed since the read', behind: 'no', verdict: 'fresh', colour: GOOD },
   stale: { served: 'public · £20 · read 11:59:58', row: 'last change 11:52:10 · £22', key: 'Card against row', behind: '£20, not £22', verdict: 'stale source', colour: BAD },
   late: { served: 'public · read 11:59:40 · served 12:00:00', row: 'last change 11:59:54', key: 'Behind by at least', behind: '6 s', verdict: 'late, inside the 30 s', colour: '--c3' },
-  broken: { served: 'public · read 11:58:50 · served 12:00:00', row: 'last change 11:59:15', key: 'Behind by at least', behind: '45 s', verdict: 'broken: age check failed', colour: BAD },
+  broken: { served: 'public · read 11:58:50 · served 12:00:00', row: 'last change 11:59:15', key: 'Age when served', behind: '70 s, over the 30 s limit', verdict: 'broken: age check failed', colour: BAD },
   wrong: { served: 'trade · read 11:59:58 · served 12:00:00', row: 'last change 11:52:10', key: 'Card is for', behind: 'trade, not public', verdict: 'wrong answer', colour: BAD },
   unknown: { served: 'public · read 11:59:50 · served 12:00:00', row: 'last change 12:00:20', key: 'Changes since the read', behind: 'last one after serving; earlier ones unseen', verdict: 'unknown, counted', colour: '--muted' },
 };
@@ -219,7 +219,7 @@ const samplerAlts = {
   fresh: 'The server copies one served card in a thousand to a sample queue. A minute later the checker takes the sample and reads the mug from the primary database. The card was read from the database at 11:59:58 and served at 12:00:00, and the product last changed at 11:52:10, before the card was read. Verdict: fresh.',
   stale: 'The sampled card says £20, read from the database at 11:59:58. A minute later the primary shows the product last changed at 11:52:10, before the card was read, and the row says £22. Nothing changed since the read, yet the card disagrees, so the fill read a source that was behind, such as a lagging replica. Verdict: stale source.',
   late: 'The sampled card was read from the database at 11:59:40 and served at 12:00:00. A minute later the primary shows the product last changed at 11:59:54, after the card was read and before it was served, so the card was at least 6 seconds behind when it was served. Verdict: late, but inside the 30-second promise.',
-  broken: 'The sampled card was read from the database at 11:58:50 and served at 12:00:00. The product last changed at 11:59:15, after the card was read, so the card was at least 45 seconds behind. Verdict: broken promise, which here means the 30-second age check failed.',
+  broken: 'The sampled card was read from the database at 11:58:50 and served at 12:00:00, 70 seconds later, though the read path should refuse any card more than 30 seconds old. Verdict: broken promise, which means the age check failed.',
   wrong: 'The reader asked for the mug’s public card but was served a trade card. Verdict: wrong answer, whatever its age.',
   unknown: 'The sampled card was read at 11:59:50 and served at 12:00:00. A minute later the primary shows the product last changed at 12:00:20, after serving. An earlier change may have come between the read and serving, and the checker cannot see when, so it cannot tell whether the card was already behind when it was served. Verdict: unknown, counted separately.',
 };
@@ -249,7 +249,7 @@ const accessRuns = {
       [0, 'EVAL reserve card:…:mug', 'NOPERM', BAD],
       [0, 'database builds the card', 'not saved', BAD],
     ],
-    outcome: ['Every request builds; the cache never fills', 'The cache never fills'],
+    outcome: ['Every request builds a card, and none is saved', 'Nothing is saved'],
   },
   glaze: {
     user: 'card-server: +get +mget +eval +set +del +info',
@@ -297,6 +297,6 @@ export const access = makeScene({
   title: 'Who may run what', duration: AD * 1000, defaultVariant: 'obvious', draw: drawAccess,
   actions: [{ value: 'obvious', label: 'The obvious rules' }, { value: 'glaze', label: 'Glaze’s rules' }],
   alt: accessAlts.obvious, altFor: v => accessAlts[v] ?? accessAlts.obvious,
-  textAlternative: `The obvious rules: ${accessAlts.obvious} Glaze’s rules: ${accessAlts.Glaze}`,
+  textAlternative: `The obvious rules: ${accessAlts.obvious} Glaze’s rules: ${accessAlts.glaze}`,
   caption: 'The commands Redis checks for two requests for the mug’s card, under the obvious access rules and under Glaze’s.',
 });
