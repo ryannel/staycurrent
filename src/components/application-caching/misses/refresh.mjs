@@ -33,19 +33,22 @@ export const serveold = laneScene({
         { bar: 'card', from: 0, to: 20.4, colour: CARD, label: '£20 card' },
         { vline: 20, label: 'soft limit', anchor: 'end' },
         { vline: 30, label: 'old card’s hard limit', anchor: 'start' },
-        { bar: 'card', from: 20.4, to: 45, colour: CARD, label: 'new card' },
-        ...readers(0.75, 19.25), ...readers(21, 44.5),
+        { bar: 'card', from: 20.4, to: 40.8, colour: CARD, label: 'new card' },
+        { bar: 'card', from: 40.8, to: 45, colour: CARD },
+        ...readers(0.75, 19.25), ...readers(21, 39), ...readers(42, 44.5),
         { dot: 'readers', at: 20.2, colour: TOKEN, r: 8 }, { mark: 'readers', at: 19, phoneAt: 18, label: 'one claims the refresh', colour: '--ink', anchor: 'end' },
+        { dot: 'readers', at: 40.6, colour: TOKEN, r: 8 }, { mark: 'readers', at: 40.7, phoneAt: 44.8, label: 'again at 40 s', colour: '--ink', anchor: 'end' },
         { event: 'db', at: 20.3, label: 'build', colour: DB },
+        { event: 'db', at: 40.7, label: 'build', colour: DB },
       ],
-      outcome: ['One reader refreshes after 20 s and nobody waits', 'Refreshed at 20 s; nobody waits'],
+      outcome: ['A reader refreshes the card every 20 s and nobody waits', 'Refreshed every 20 s; nobody waits'],
     },
   },
   alts: {
     wait: 'The mug’s card is read about every second and a half in this drawing. At 30 seconds it expires; the readers in the next 20 ms, about five of them, miss and wait for one build, then the new card is saved.',
-    refresh: 'The card has a soft limit at 20 seconds and a hard limit at 30. The first reader after 20 seconds claims the refresh, starts a build in the background and is given the old card at once. Everyone keeps getting the old card until the new one is saved moments later; nobody waits, and the card never reaches its hard limit.',
+    refresh: 'The card has a soft limit at 20 seconds and a hard limit at 30. The first reader after 20 seconds claims the refresh, starts a build in the background and is given the old card at once. Everyone keeps getting the old card until the new one is saved moments later. At 40 seconds the new card reaches its own soft limit and the next reader refreshes it in the same way. Nobody waits, and no card reaches its hard limit.',
   },
-  textAlternative: 'Expire, then wait: the card lives its full 30 seconds; when it expires, the readers who arrive during the 20 ms build miss and wait. Refresh after 20 s: the first reader after the 20-second soft limit claims the refresh and rebuilds the card in the background, still receiving the old card; every reader is answered at once, and the new card replaces the old one ten seconds before the hard limit.',
+  textAlternative: 'Expire, then wait: the card lives its full 30 seconds; when it expires, the readers who arrive during the 20 ms build miss and wait. Refresh after 20 s: the first reader after the 20-second soft limit claims the refresh and rebuilds the card in the background, still receiving the old card; every reader is answered at once, and the new card replaces the old one ten seconds before the hard limit. Twenty seconds later the new card is refreshed in the same way.',
   caption: 'The same card with and without a soft limit. With a refresh after 20 seconds, while the old card still has ten seconds of its budget left, nobody waits for the build.',
 });
 
@@ -148,7 +151,7 @@ function drawJitter(t, variant, small) {
     s += text(x(at) + (small ? 10 : 12), y(Math.max(...first)) + (variant === 'jitter' ? -10 : 18), variant === 'jitter' ? `busiest second: ${Math.max(...first)}` : `${Math.max(...first).toLocaleString('en-GB')} in one second`, { size: small ? 15 : 16, weight: 600, anchor: 'start' });
   }
   const lines = {
-    together: ['All 2,000 expire in one second, and again a lifetime later', '2,000 in one second, again and again'],
+    together: ['All 2,000 expire in one second, and still bunch together a lifetime later', '2,000 at once, then bunched again'],
     jitter: [`Lifetimes of 27–30 s: at most ${peak} in any second`, `Jittered: at most ${peak} a second`],
   };
   s += outcome(now, 8.4, W, H, lines[variant] ?? lines.together, small);
@@ -160,10 +163,10 @@ export const jitter = makeScene({
   defaultVariant: 'together',
   actions: [{ value: 'together', label: 'Same lifetime' }, { value: 'jitter', label: 'Jittered lifetime' }],
   draw: drawJitter,
-  alt: 'A histogram of expiries per second over 100 seconds for 2,000 cards saved within one second. With the same 30-second lifetime, all 2,000 expire in the same second at 30 seconds, and nearly all again within two seconds around 60 and 90 seconds.',
+  alt: 'A histogram of expiries per second over 100 seconds for 2,000 cards saved within one second. With the same 30-second lifetime, all 2,000 expire in the same second at 30 seconds, and nearly all again within a few seconds around 60 and 90 seconds.',
   altFor: v => v === 'jitter'
     ? 'A histogram of expiries per second for the same 2,000 cards with lifetimes drawn between 27 and 30 seconds. The first wave spreads over three seconds, with about 670 in the busiest, and each later wave is lower and wider.'
-    : 'A histogram of expiries per second over 100 seconds for 2,000 cards saved within one second. With the same 30-second lifetime, all 2,000 expire in the same second at 30 seconds, and nearly all again within two seconds around 60 and 90 seconds.',
+    : 'A histogram of expiries per second over 100 seconds for 2,000 cards saved within one second. With the same 30-second lifetime, all 2,000 expire in the same second at 30 seconds, and nearly all again within a few seconds around 60 and 90 seconds.',
   textAlternative: 'In a model of 2,000 cards saved within one second and refilled by their next reader, about half a second after each expiry: with the same 30-second lifetime, all 2,000 expire in one second 30 seconds later, and the refilled cards expire together again around 60 and 90 seconds. With lifetimes drawn between 27 and 30 seconds, the first wave spreads over three seconds with about 670 in the busiest, and later waves are lower and wider.',
   caption: 'Two thousand cards saved within one second, each refilled by its next reader after it expires. With the same lifetime they keep expiring together, and with jitter they spread out a little more each cycle.',
 });

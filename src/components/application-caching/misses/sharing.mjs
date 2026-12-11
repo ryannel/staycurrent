@@ -75,9 +75,10 @@ export const deadlineScene = laneScene({
     },
     slow: {
       items: [
-        { dot: 'r1', at: 0, colour: ASK }, wait('r1', 2, 50), { event: 'r1', at: 50, label: 'fallback', colour: TOKEN },
-        { dot: 'r2', at: 20, colour: ASK }, wait('r2', 22, 50), { event: 'r2', at: 50, label: 'fallback', colour: TOKEN },
-        { dot: 'r3', at: 130, colour: ASK }, wait('r3', 132, 180), { mark: 'r3', at: 155, label: 'starts it again' },
+        // Each 'fallback' chip follows the 'cut off' that causes it.
+        { dot: 'r1', at: 0, colour: ASK }, wait('r1', 2, 50), { event: 'r1', at: 70, label: 'fallback', colour: TOKEN },
+        { dot: 'r2', at: 20, colour: ASK }, wait('r2', 22, 50), { event: 'r2', at: 70, label: 'fallback', colour: TOKEN },
+        { dot: 'r3', at: 130, colour: ASK }, wait('r3', 132, 180), { mark: 'r3', at: 155, label: 'starts it again' }, { event: 'r3', at: 200, label: 'fallback', colour: TOKEN },
         { bar: 'db', from: 0.5, to: 50, colour: BAD, label: 'too slow', opacity: 0.8 },
         { event: 'db', at: 62, label: 'cut off', colour: BAD },
         { bar: 'db', from: 130.5, to: 180, colour: BAD, opacity: 0.8 },
@@ -88,7 +89,7 @@ export const deadlineScene = laneScene({
   },
   alts: {
     quick: 'Three requests on one server miss at 0, 15 and 30 ms and wait on one fill, each with a 100 ms limit of its own. The build takes 40 ms, inside its 50 ms database limit, so all three get the card inside their limits.',
-    slow: 'The database has slowed and the build needs more than its 50 ms limit. Its read is cut off at 50 ms and it saves nothing; the two requests waiting on it get the failure at once and show their fallback. A request arriving at 130 ms misses again and starts the same build over, and it is cut off again at 180 ms.',
+    slow: 'The database has slowed and the build needs more than its 50 ms limit. Its read is cut off at 50 ms and it saves nothing; the two requests waiting on it get the failure at once and show their fallback. A request arriving at 130 ms misses again and starts the same build over; it is cut off again at 180 ms, and that request shows its fallback too.',
   },
   textAlternative: 'Fill in time: three requests wait on one fill, each with its own 100 ms limit; the build takes 40 ms and all three get the card. Fill too slow: the build would take longer than its 50 ms database limit, so it is cut off and nothing is saved; the waiting requests get the failure straight away and show their fallback, and the next request to arrive starts the same build again.',
   caption: 'Each waiter has its own 100 ms deadline, and the build’s database read is cut off at 50 ms. A build that is cut off saves nothing, so its waiters take their fallback and the next caller starts it again.',
