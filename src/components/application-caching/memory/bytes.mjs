@@ -291,7 +291,7 @@ function drawReplies(t, variant, small) {
   const H = small ? ky + 100 : 470;
   if (t >= 0.9) labels += outcomeLine(W, H, capped
     ? [`Capped buffers: ${run.waiting.clientsEvicted} readers cut off, ${fmt(run.waiting.evicted)} cards evicted`, `${run.waiting.clientsEvicted} cut off, ${fmt(run.waiting.evicted)} cards evicted`]
-    : [`Nothing was saved, yet ${fmt(run.waiting.evicted)} cards were evicted`, `Nothing saved; ${fmt(run.waiting.evicted)} cards evicted`], small);
+    : [`${fmt(run.waiting.evicted)} cards evicted, though nobody saved anything`, `${fmt(run.waiting.evicted)} evicted, nothing saved`], small);
   return svg(marks + labels, small, W, H);
 }
 const repliesAlts = {

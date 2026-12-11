@@ -203,7 +203,7 @@ function drawRecheck(t, _v, small) {
       labels += chip(lx, ly + 26, `${pct(s.at.hitRatio)} · ${fmt(s.at.builds)} builds/s`, s.colour, { anchor: 'start', size: 15 });
     }
   });
-  if (t >= 0.9) labels += outcomeLine(W, H, ['The budget still holds every copy; builds tripled anyway', 'Nothing evicted; builds tripled'], small);
+  if (t >= 0.9) labels += outcomeLine(W, H, [`Nothing is evicted, and builds go up from ${fmt(todayAt.builds)} to ${fmt(laterAt.builds)} a second`, `Nothing evicted; builds ${fmt(todayAt.builds)} to ${fmt(laterAt.builds)}`], small);
   return svg(lines + labels, small, W, H);
 }
 const recheckText = `Two curves of requests served against cards of room. Today, with ${fmt(CARDS)} products, the curve flattens at about ${fmt(WORKING)} cards, and Glaze’s 32 MiB budget, room for about ${fmt(ROOM)} cards with its connections open, serves ${pct(todayAt.hitRatio)} with ${fmt(todayAt.builds)} builds a second. After the catalogue grows to ${fmt(G.products)} products, about ${fmt(G.total)} requests a second, the curve flattens at about ${fmt(Math.round(G.full.resident / 1000) * 1000)} cards, still inside the budget: it serves ${pct(laterAt.hitRatio)} with ${fmt(laterAt.builds)} builds a second, the same as room for every card would. With room for 10,000 cards it would serve ${pct(G.curve.find(p => p.room === 10000).hitRatio)} with ${fmt(G.curve.find(p => p.room === 10000).builds)} builds a second.`;
@@ -214,5 +214,5 @@ export const recheck = makeScene({
   draw: drawRecheck,
   alt: recheckText,
   textAlternative: recheckText,
-  caption: 'Glaze’s 32 MiB budget checked against the catalogue as it is now and after it grows tenfold, simulated. The budget did not change; the curve moved under it.',
+  caption: 'Glaze’s 32 MiB budget checked against the catalogue as it is now and after it grows tenfold, simulated. The budget is the same in both; only the traffic changed.',
 });

@@ -204,7 +204,7 @@ function drawSampled(t, variant, small) {
   if (e > 0) { const note = `the oldest key, idle ${IDLE[oldest]} s, ${pick.includes(oldest) ? 'was picked' : 'was not picked'}`; labels += small ? text(X0, ty + 30, `evicted: idle ${IDLE[victim]} s`, { size: 16, anchor: 'start', weight: 600 }) + text(X0, ty + 56, `(${note})`, { size: 15, anchor: 'start', colour: '--muted' }) : text(X0, ty + 30, `evicted: idle ${IDLE[victim]} s (${note})`, { size: 16, anchor: 'start', weight: 600 }); }
   if (t >= 0.9) labels += outcomeLine(W, H, variant === 'ten'
     ? ['A bigger sample finds the oldest key more often', 'More samples: closer to exact LRU']
-    : ['Redis evicts the oldest key it happens to look at', 'Oldest of a sample, not of all'], small);
+    : ['Redis evicts the oldest key it happens to look at', 'Evicts the oldest of five'], small);
   return svg(marks + labels, small, W, H);
 }
 export const sampled = makeScene({

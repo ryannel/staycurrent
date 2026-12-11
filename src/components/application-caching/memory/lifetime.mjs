@@ -54,7 +54,7 @@ function drawEvicted(t, small) {
     if (small) labels += text(X0, cy + 24, `${E.left} were left ${E.seconds} s later.`, { size: 16, anchor: 'start' });
     labels += text(X0, cy + (small ? 54 : 30), `evicted_keys ${fmt(E.evicted)} · expired_keys ${E.expired}`, { size: 15, anchor: 'start', colour: '--muted' });
   }
-  if (t >= 0.9) labels += outcomeLine(W, H, ['Its 30 seconds were a limit, not a reservation', '30 s was a limit, not a reservation'], small);
+  if (t >= 0.9) labels += outcomeLine(W, H, ['Saved for 30 seconds, gone after 2', 'Saved for 30 s, gone after 2'], small);
   return svg(lines + marks + labels, small, W, H);
 }
 
@@ -156,7 +156,7 @@ function drawDead(t, small) {
     labels += text(kx + 26, kyy + 1, label, { size: 15, anchor: 'start', colour: '--muted' });
   });
   const H = small ? ky + 3 * 28 + 60 : Y0 + gridH + 80;
-  if (t >= 0.9) labels += outcomeLine(W, H, ['Dead copies kept their room while valid ones were evicted', 'Valid copies went; dead ones stayed'], small);
+  if (t >= 0.9) labels += outcomeLine(W, H, [`${fmt(D.validLost)} of the ${fmt(D.evicted)} keys evicted were still valid`, `${fmt(D.validLost)} of ${fmt(D.evicted)} evicted were valid`], small);
   return svg(marks + labels, small, W, H);
 }
 
@@ -174,5 +174,5 @@ export const ttl = makeScene({
   alt: ttlAlts.evicted,
   altFor: v => ttlAlts[v] ?? ttlAlts.evicted,
   textAlternative: `Evicted early: ${ttlAlts.evicted} Expired, still in memory: ${ttlAlts.lingering} Evicting at the limit: ${ttlAlts.dead}`,
-  caption: 'Three runs on a test Redis 7.0.15 server, measured. A copy’s lifetime says when it must go; memory decides whether it stays that long, and when its bytes are actually freed.',
+  caption: 'Three runs on a test Redis 7.0.15 server, measured: a copy evicted long before its TTL ran out, expired copies still holding memory a minute later, and a full server evicting valid copies while expired ones stayed.',
 });
