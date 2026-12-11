@@ -3,8 +3,8 @@
 // The 59.8 s and the 10 ms are from the article's lab run; the lanes are not to scale.
 import { laneScene, STALE, GOOD } from '../freshness/lanes.mjs';
 
-// A request's own calls are blue; red (STALE) marks timeouts, refusals and the stale £20.
-const DB = '--db', UPDATE = '--c2', READ = '--c1', MUTED = '--muted', SLOT = '--c3';
+// A request's own calls are blue; red (STALE) marks timeouts, refusals and wrong answers.
+const DB = '--db', READ = '--c1', SLOT = '--c3';
 
 // ---- A stalled Redis, with the library's defaults and with Glaze's limits ----------
 const stalled = { bar: 'redis', from: 0.06, to: 1, colour: STALE, opacity: 0.35, label: 'stalled' };
@@ -93,45 +93,3 @@ export const mixup = laneScene({
   caption: 'Request A gives up on the bowl’s card; request B then asks for the mug. What B reads depends on what happened to A’s connection.',
 });
 
-// ---- The late save, without and with a fill token ----------------------------------
-const PRICE = [
-  { bar: 'db', from: 0, to: 0.34, colour: DB, opacity: 0.45, label: '£20' },
-  { bar: 'db', from: 0.34, to: 1, colour: DB, label: '£22' },
-  { event: 'update', at: 0.34, label: 'commit £22', colour: UPDATE }, { link: ['update', 'db'], at: 0.34, colour: UPDATE },
-  { event: 'update', at: 0.62, label: 'delete', colour: UPDATE }, { link: ['update', 'key'], at: 0.62, colour: UPDATE, dash: '3 4' },
-  { link: ['fill', 'db'], at: 0.2, colour: READ },
-];
-export const lateSave = laneScene({
-  title: 'A price change during a fill',
-  lanes: [['update', 'Price update'], ['db', 'Database'], ['fill', 'Fill'], ['key', 'Mug’s key']],
-  defaultVariant: 'sketch',
-  actions: [{ value: 'sketch', label: 'Plain sketch' }, { value: 'token', label: 'With a fill token' }],
-  height: { small: 104, large: 84 },
-  variants: {
-    sketch: {
-      items: [...PRICE,
-        { event: 'fill', at: 0.2, label: 'miss, read £20', colour: READ },
-        { mark: 'update', at: 0.635, label: 'nothing to delete', anchor: 'start' },
-        { event: 'fill', at: 0.76, label: 'save £20', colour: READ }, { link: ['fill', 'key'], at: 0.76, colour: READ },
-        { bar: 'key', from: 0.76, to: 1, colour: STALE, label: '£20, 30 s' },
-      ],
-      outcome: ['The cache keeps £20 for 30 s; the database says £22', 'Cache £20 · database £22'],
-    },
-    token: {
-      items: [...PRICE,
-        { event: 'fill', at: 0.2, label: 'reserve, read £20', colour: READ },
-        { bar: 'key', from: 0.2, to: 0.62, colour: MUTED, opacity: 0.4, label: 'filling:…', labelColour: MUTED, dash: '3 4' },
-        { mark: 'key', at: 0.635, label: 'token gone', anchor: 'start' },
-        { event: 'fill', at: 0.82, label: 'refused', colour: STALE }, { link: ['fill', 'key'], at: 0.82, colour: STALE, dash: '3 4' },
-        { bar: 'key', from: 0.9, to: 1, colour: GOOD, label: '£22' },
-      ],
-      outcome: ['The late £20 is refused; the next request saves £22', 'Late £20 refused · next saves £22'],
-    },
-  },
-  alts: {
-    sketch: 'The mug’s card has expired. A request misses and reads £20 from the database. The price update commits £22, then deletes the mug’s key, which is empty, so nothing is deleted. The request then saves its £20 card, and the cache holds £20 for 30 seconds while the database says £22.',
-    token: 'The same order of events with a fill token. The request writes its token into the mug’s key, then reads £20. The price update commits £22 and deletes the key, which removes the token. When the request tries to save £20, its token is gone and the save is refused. The next request reads £22 and saves it.',
-  },
-  textAlternative: 'Plain sketch: a request misses and reads £20; the price update commits £22 and deletes the mug’s key, which is still empty; the request then saves £20, and the cache holds the old price for 30 seconds. With a fill token: the request first writes its token into the key; the update’s delete removes the token; the request’s save of £20 is refused because its token is gone, and the next request reads and saves £22.',
-  caption: 'The mug’s card has just expired when a request starts to fill it, and the price changes while the request is reading the database.',
-});

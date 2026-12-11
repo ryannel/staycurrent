@@ -131,7 +131,7 @@ export const answers = makeScene({
 });
 
 // ---- A stalled cache, with and without a cool-off ----------------------------------
-// Glaze's round numbers, as in Figures 1, 2 and 8: a stalled lookup gives up at 10 ms and
+// Glaze's round numbers, as in Figures 1, 2 and 7: a stalled lookup gives up at 10 ms and
 // the database read takes 20 ms. During the cool-off the cache is skipped, so the request
 // costs the read alone.
 const WAITED = 10, READ_MS = 20;

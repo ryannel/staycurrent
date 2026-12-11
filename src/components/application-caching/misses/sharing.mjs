@@ -1,6 +1,5 @@
-// Sharing one fill: on one server (coalesce), with a deadline (deadline), across servers
-// with the fill token (lease), when the token runs out (leaseexpiry), and a change during a
-// shared fill (onetoken). Clocks illustrate order and proportion; the token sequences
+// Sharing one fill: on one server (coalesce), with a deadline (deadline), and across
+// servers with the fill token (lease). Clocks illustrate order and proportion; the token sequences
 // follow evidence/lab-output.txt, section 3.
 import { laneScene } from './lanes.mjs';
 
@@ -131,33 +130,4 @@ export const lease = laneScene({
   },
   textAlternative: 'No token: four servers miss the mug’s card a few milliseconds apart, and each reads the database. Fill token: the first server to miss writes its fill token into the card’s key, only if the key is empty, and reads the database. The other servers find the token, wait and look again every 5 ms, and hit once the card is saved. Four misses become one database read.',
   caption: 'Four servers miss the mug’s card. With the fill token, the first one reserves the key, and the others see its token, look again every few milliseconds and hit once the card is saved.',
-});
-
-// ---- A change during a shared fill --------------------------------------------------
-// The waiter reads the same token that guards the save. (Versioned cache fills runs the
-// separate-lock look-alike; this figure no longer repeats it.)
-export const onetoken = laneScene({
-  title: 'A change during a shared fill',
-  lanes: [['key', 'card:glaze:mug'], ['A', 'Server A'], ['W', 'Price change'], ['B', 'Server B']],
-  span: 100, axis: null, labelWidth: 200,
-  defaultVariant: 'token',
-  gap: { large: 74, small: 90 },
-  variants: {
-    token: {
-      items: [
-        { bar: 'key', from: 8, to: 60, colour: TOKEN, label: 'filling:A' },
-        { bar: 'key', from: 70, to: 80, colour: TOKEN, label: 'filling:B', phone: 'B' },
-        { bar: 'key', from: 80, to: 100, colour: CARD, label: '£22', labelAt: 91, phone: '' },
-        { event: 'A', at: 8, label: 'token', colour: TOKEN }, { event: 'A', at: 32, label: 'reads £20', colour: DB }, { event: 'A', at: 68, label: 'save refused', colour: BAD },
-        { event: 'W', at: 38, label: 'commit £22', colour: DB }, { event: 'W', at: 60, label: 'DEL', colour: '--c1' },
-        { event: 'B', at: 14, label: 'waits', colour: '--muted' }, { ticks: 'B', from: 24, to: 64, every: 8 }, { event: 'B', at: 84, label: 'reads £22, saves', phone: 'saves £22', colour: CARD },
-      ],
-      outcome: ['A’s £20 is refused; B, which was waiting, saves £22', '£20 refused, £22 saved'],
-    },
-  },
-  alts: {
-    token: 'Server A reserves the card’s own key with its fill token and reads £20; server B sees the token and waits. The price commits at £22 and the delete removes the key, token and all. A’s save is refused because its token has gone. B looks again, finds nothing, reserves the key with its own token, reads £22 and saves it.',
-  },
-  textAlternative: 'Server A holds the fill token and reads £20 while server B waits on that token. The price change commits £22 and deletes the key, which removes the token. A’s guarded save of £20 is refused, and B, finding the key empty, reserves it, reads £22 and saves it. The database is read twice, because the answer changed in between.',
-  caption: 'A fill reads £20 just before the price changes to £22, while another server waits on its token. The delete takes the token with the key, so the £20 card is refused and the waiting server fills the new price.',
 });

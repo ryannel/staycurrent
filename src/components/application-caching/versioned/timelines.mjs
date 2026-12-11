@@ -92,7 +92,7 @@ export const lateSave = makeScene({
   draw: (t, v, small) => lateDraws.plain(t, small),
   alt: late.plain.alt,
   textAlternative: late.plain.alt,
-  caption: 'The mug’s card has just expired. Server A reads £20 before the price change and saves it after the delete, over Server C’s correct £22 card. Teal marks a card that matches the database, and red one that doesn’t.',
+  caption: 'The mug’s card has just expired. Server A reads £20 before the price change and saves it after the delete, over Server C’s correct £22 card. Teal marks a card that matches the database, and coral one that doesn’t.',
 });
 
 export const replay = makeScene({
