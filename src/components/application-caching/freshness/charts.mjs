@@ -17,7 +17,7 @@ const budgetRows = [
   { name: 'Checkout', budget: 'current', switchAt: 0 },
   { name: 'Who made the change', budget: 'their own change', switchAt: 0 },
   { name: 'Product page', budget: 'about 1 s; never over 30 s', switchAt: 1, bound: 30 },
-  { name: 'Cheap-products list', budget: 'up to 30 s', switchAt: 18, bound: 30, before: 'mug £20', after: 'mug gone' },
+  { name: 'Cheap-products list', budget: 'up to 30 s', switchAt: 18, bound: 30, before: 'has mug', after: 'mug gone' },
 ];
 function drawBudgets(t, _v, small) {
   // Enough time before the commit for the first chip to sit clear of the commit line.
@@ -67,8 +67,8 @@ export const budgets = makeScene({
   duration: 10000,
   defaultVariant: 'story',
   draw: drawBudgets,
-  alt: 'Four readers of the mug’s price on a timeline of seconds after the price changes to £22. Checkout and the person who made the change see £22 at once. The product page sees £20 for about a second, with a bracket marking that it must never be more than 30 seconds behind. The cheap-products list goes on offering the mug at £20 for longer, here 18 seconds, inside its 30-second budget, and then drops it.',
-  textAlternative: 'The price commits at £22 at time zero. Checkout reads the database, so it shows £22 immediately. The person who made the change also sees £22 on their next page. The product page usually shows £20 for about a second, until the delete, and a bracket shows its promise never to be more than 30 seconds behind. The cheap-products list, which is only expired, goes on listing the mug at £20 for 18 seconds here, inside its 30-second budget, and then drops it.',
+  alt: 'Four readers of the mug’s price on a timeline of seconds after the price changes to £22. Checkout and the person who made the change see £22 at once. The product page sees £20 for about a second, with a bracket marking that it must never be more than 30 seconds behind. The cheap-products list goes on naming the mug for longer, here 18 seconds, inside its 30-second budget, and then drops it.',
+  textAlternative: 'The price commits at £22 at time zero. Checkout reads the database, so it shows £22 immediately. The person who made the change also sees £22 on their next page. The product page usually shows £20 for about a second, until the delete, and a bracket shows its promise never to be more than 30 seconds behind. The cheap-products list, which is only expired, goes on listing the mug among products under £21 for 18 seconds here, inside its 30-second budget, and then drops it.',
   caption: 'How long each of Glaze’s readers may go on seeing £20 after the price changes. Teal marks an answer that matches the database; coral marks one that does not.',
 });
 

@@ -241,7 +241,7 @@ export const revision = laneScene({
     change: 'Each reader first reads the mug’s current revision from the database, shown as a dashed line, then looks up the card under that revision’s key. Before the change, readers hit the r7 card at £20. The price changes to £22 as revision 8. The next reader asks for r8, misses, builds the card and saves it under r8; later readers hit it. The r7 card is never read again and expires.',
     late: 'A fill reads revision 7 just before the price changes to revision 8. Readers after the change ask for r8, miss once, and then hit £22. The slow fill finally saves its £20 card under r7, which nobody asks for, so it does no harm and expires unread.',
   },
-  textAlternative: 'The price changes: every request reads the current revision from the database, then asks the cache for that revision’s card. While the mug is revision 7, requests hit its r7 cards at £20. When it becomes revision 8 at £22, requests ask for the r8 cards, the first misses and builds it, and the rest hit it. The r7 entry is left alone and expires unread. A late save: a fill that read revision 7 before the change saves its £20 card under r7 after the change. No request asks for r7 any more, so the late save does no harm.',
+  textAlternative: 'The price changes: every request reads the current revision from the database, then asks the cache for that revision’s card. While the mug is revision 7, requests hit its r7 cards at £20. When it becomes revision 8 at £22, requests ask for the r8 cards; the first few miss and build it, and once it is saved the rest hit it. The r7 entry is left alone and expires unread. A late save: a fill that read revision 7 before the change saves its £20 card under r7 after the change. No request asks for r7 any more, so the late save does no harm.',
   caption: 'The mug’s revision is part of its key. Every request reads the current revision first (dashed), then asks for that revision’s card.',
 });
 
@@ -259,7 +259,7 @@ const rywBase = [
   { bar: 'cache', from: 0.2, to: 0.72, colour: STALE, opacity: 0.85 },
   { link: ['others', 'cache'], at: 0.46, colour: READ }, { event: 'others', at: 0.46, label: 'sees £20', colour: STALE },
   { event: 'cache', at: 0.72, label: 'relay deletes', colour: UPDATE },
-  { bar: 'cache', from: 0.82, to: 1, colour: GOOD },
+  { bar: 'cache', from: 0.9, to: 1, colour: GOOD },
   { link: ['others', 'cache'], at: 0.9, colour: READ }, { event: 'others', at: 0.9, label: 'sees £22', colour: GOOD },
 ];
 export const ryw = laneScene({
@@ -270,29 +270,29 @@ export const ryw = laneScene({
   variants: {
     none: {
       items: [...rywBase,
-        { link: ['staff', 'cache'], at: 0.34, colour: READ, small: { at: 0.36 } }, { event: 'staff', at: 0.34, label: 'sees £20', colour: STALE, small: { at: 0.36 } },
+        { link: ['staff', 'cache'], at: 0.34, colour: READ, small: { at: 0.4 } }, { event: 'staff', at: 0.34, label: 'sees £20', colour: STALE, small: { at: 0.4 } },
         { mark: 'staff', at: 0.42, dx: 4, label: 'did the save fail?', anchor: 'start', below: true, small: { at: 0.5 } },
       ],
       outcome: ['The person who saved £22 is shown £20', 'They are shown £20'],
     },
     token: {
       items: [...rywBase,
-        { mark: 'staff', at: 0.21, label: 'commit time', anchor: 'start', below: true },
-        { link: ['staff', 'cache'], at: 0.33, colour: READ }, { event: 'staff', at: 0.36, label: 'needs newer', colour: READ, small: { at: 0.38 } },
-        { event: 'cache', at: 0.33, label: 'too old: refused', colour: STALE, dash: '3 4' },
-        { link: ['staff', 'primary'], at: 0.46, colour: READ, small: { at: 0.53 } }, { event: 'staff', at: 0.56, label: 'sees £22', colour: GOOD, small: { at: 0.72 } },
-        { mark: 'staff', at: 0.5, dx: 4, label: 'read from the primary, not saved', anchor: 'start', below: true, small: { at: 0.56, label: 'not saved' } },
+        { mark: 'staff', at: 0.21, label: 'commit time', anchor: 'start', below: true, small: { at: 0.17 } },
+        { link: ['staff', 'cache'], at: 0.33, colour: READ }, { event: 'staff', at: 0.36, label: 'needs newer', colour: READ, small: { at: 0.42 } },
+        { event: 'cache', at: 0.33, label: 'too old: refused', colour: STALE, dash: '3 4', small: { label: 'refused' } },
+        { link: ['staff', 'primary'], at: 0.46, colour: READ }, { event: 'staff', at: 0.56, label: 'sees £22', colour: GOOD, small: { at: 0.78 } },
+        { mark: 'staff', at: 0.5, dx: 4, label: 'read from the primary, not saved', anchor: 'start', below: true, small: { at: 0.48, label: 'not saved' } },
       ],
       outcome: ['Only the person who changed it skips the old copy', 'They see £22; others may lag'],
     },
     wait: {
       items: [...rywBase,
         { mark: 'staff', at: 0.21, label: 'gets position 0/3035DC8', anchor: 'start', small: { label: 'gets 0/3035DC8' } },
-        { event: 'staff', at: 0.38, label: 'reload', colour: READ, small: { at: 0.36 } },
-        { bar: 'staff', from: 0.43, to: 0.64, colour: READ, track: true },
-        { mark: 'staff', at: 0.535, label: 'waits', below: true },
-        { link: ['staff', 'replica'], at: 0.66, colour: READ }, { event: 'staff', at: 0.76, label: 'sees £22', colour: GOOD, small: { at: 0.8 } },
-        { mark: 'replica', at: 0.66, dx: 8, label: 'reached 0/3035DC8', anchor: 'start', below: true, only: 'large' },
+        { event: 'staff', at: 0.38, label: 'reload', colour: READ, small: { at: 0.34 } },
+        { bar: 'staff', from: 0.45, to: 0.52, colour: READ, track: true },
+        { mark: 'staff', at: 0.485, label: 'waits', below: true },
+        { link: ['staff', 'replica'], at: 0.53, colour: READ }, { event: 'staff', at: 0.62, label: 'sees £22', colour: GOOD, small: { at: 0.68 } },
+        { mark: 'replica', at: 0.53, dx: 8, label: 'reached 0/3035DC8', anchor: 'start', below: true, only: 'large' },
       ],
       outcome: ['Their read waits until the replica has their change', 'They wait for the replica: £22'],
     },
@@ -312,7 +312,7 @@ export const ryw = laneScene({
 const regionBase = [
   { bar: 'primary', from: 0, to: 0.12, colour: DB, thin: true, label: '£20', small: { to: 0.22 } },
   { bar: 'primary', from: 0.12, to: 1, colour: DB, label: '£22', small: { from: 0.22 } },
-  { event: 'customer', at: 0.1, label: 'save £22', colour: UPDATE, small: { at: 0.22 } }, { link: ['customer', 'primary'], at: 0.1, colour: UPDATE, small: { at: 0.22 } },
+  { event: 'customer', at: 0.1, label: 'save £22', colour: UPDATE, small: { at: 0.2 } }, { link: ['customer', 'primary'], at: 0.1, colour: UPDATE, small: { at: 0.2 } },
   { bar: 'replica', from: 0, to: 0.62, colour: DB, thin: true, label: '£20' },
   { bar: 'replica', from: 0.62, to: 1, colour: DB, label: '£22' },
   { link: ['primary', 'replica'], at: 0.16, to: 0.62, colour: '--muted', dash: '2 4', small: { at: 0.25 } },
@@ -320,7 +320,7 @@ const regionBase = [
   { bar: 'cache', from: 0, to: 0.12, colour: GOOD, label: '£20', small: { to: 0.22 } },
   { bar: 'cache', from: 0.12, to: 0.26, colour: STALE, opacity: 0.85, small: { from: 0.22, to: 0.34 } },
   { event: 'cache', at: 0.26, label: 'delete', colour: UPDATE, small: { at: 0.34 } },
-  { link: ['replica', 'cache'], at: 0.7, colour: UPDATE },
+  { link: ['replica', 'cache'], at: 0.7, colour: UPDATE, small: { at: 0.78 } },
 ];
 export const regions = laneScene({
   title: 'A change made from the second region',
@@ -330,23 +330,23 @@ export const regions = laneScene({
   variants: {
     none: {
       items: [...regionBase,
-        { link: ['customer', 'cache'], at: 0.38, colour: READ, small: { at: 0.46 } }, { event: 'customer', at: 0.38, label: 'reload', colour: READ, small: { at: 0.46 } },
-        { link: ['customer', 'replica'], at: 0.46, colour: READ, small: { at: 0.52 } },
-        { bar: 'cache', from: 0.5, to: 0.7, colour: STALE, label: '£20', small: { from: 0.56 } },
-        { event: 'customer', at: 0.6, label: 'sees £20', colour: STALE, small: { at: 0.7 } },
-        { event: 'cache', at: 0.7, label: 'delete', colour: UPDATE },
+        { link: ['customer', 'cache'], at: 0.38, colour: READ, small: { at: 0.47 } }, { event: 'customer', at: 0.38, label: 'reload', colour: READ, small: { at: 0.47 } },
+        { link: ['customer', 'replica'], at: 0.46, colour: READ, small: { at: 0.53 } },
+        { bar: 'cache', from: 0.5, to: 0.7, colour: STALE, label: '£20', small: { from: 0.56, to: 0.78 } },
+        { event: 'customer', at: 0.6, label: 'sees £20', colour: STALE, small: { at: 0.74 } },
+        { event: 'cache', at: 0.7, label: 'delete', colour: UPDATE, small: { at: 0.78 } },
       ],
       outcome: ['The refill from the local replica brings back £20', 'Local refill brings back £20'],
     },
     marker: {
       items: [...regionBase,
         { event: 'cache', at: 0.03, label: 'marker', colour: SECOND, small: { at: 0, anchor: 'start' } },
-        { bar: 'cache', from: 0.3, to: 0.7, colour: SECOND, track: true, small: { from: 0.4 } },
-        { link: ['customer', 'cache'], at: 0.38, colour: READ, small: { at: 0.46 } }, { event: 'customer', at: 0.38, label: 'reload', colour: READ, small: { at: 0.46 } },
-        { mark: 'cache', at: 0.47, label: 'marker: go home', anchor: 'start', small: { at: 0.55, below: true } },
+        { bar: 'cache', from: 0.3, to: 0.7, colour: SECOND, track: true, small: { from: 0.45, to: 0.78 } },
+        { link: ['customer', 'cache'], at: 0.38, colour: READ, small: { at: 0.47 } }, { event: 'customer', at: 0.38, label: 'reload', colour: READ, small: { at: 0.47 } },
+        { mark: 'cache', at: 0.47, label: 'marker: go home', anchor: 'start', small: { at: 0.55, below: true, label: 'go home' } },
         { link: ['customer', 'primary'], at: 0.45, colour: READ, small: { at: 0.52 } },
-        { event: 'customer', at: 0.6, label: 'sees £22', colour: GOOD, small: { at: 0.7 } },
-        { event: 'cache', at: 0.7, label: 'delete + marker', colour: UPDATE },
+        { event: 'customer', at: 0.6, label: 'sees £22', colour: GOOD, small: { at: 0.74 } },
+        { event: 'cache', at: 0.7, label: 'delete + marker', colour: UPDATE, small: { at: 0.78 } },
       ],
       outcome: ['The marker sends the miss to the home region: £22', 'The marker sends it home: £22'],
     },
@@ -375,8 +375,8 @@ export const groups = laneScene({
         { ticks: 'changes', from: 0, to: 1, n: CHANGES, colour: UPDATE },
         { mark: 'changes', at: 0, anchor: 'start', label: 'each tick is a change, and deletes every list', small: { below: true, label: 'each tick deletes every list' } },
         { bar: 'busy', from: 0, to: 1, colour: GOOD },
-        { ticks: 'busy', from: 0, to: 1, n: CHANGES, colour: STALE, width: 2.4 },
-        { mark: 'busy', at: 0, anchor: 'start', label: 'one miss after each delete; 48 of every 50 reads hit', small: { below: true, label: 'a miss after each delete' } },
+        { ticks: 'busy', from: 0, to: 1, n: CHANGES, colour: STALE, width: 1.4, small: { width: 1 } },
+        { mark: 'busy', at: 0, anchor: 'start', label: 'one miss after each delete; 48 of every 50 reads hit', small: { below: true, label: 'a miss after each delete; 96% hit' } },
         ...READS.flatMap(at => [
           { bar: 'quiet', from: at, to: nextTick(at), colour: GOOD },
           { event: 'quiet', at, label: 'miss', colour: STALE, anchor: 'end' },
@@ -385,7 +385,7 @@ export const groups = laneScene({
         { mark: 'quiet', at: 0.29, label: '~20 deletes, no reads', small: { below: true, label: '~20 deletes' } },
         { mark: 'quiet', at: 0.62, label: '~20 deletes, no reads', small: { below: true, label: '~20 deletes' } },
       ],
-      outcome: ['Busy list: 96% hits. Quiet list: every read misses', 'Quiet list: every read misses'],
+      outcome: ['Busy list: 96% hits. Quiet list: every read misses', 'Busy 96% hits; quiet: all miss'],
     },
     expiry: {
       items: [
@@ -408,54 +408,4 @@ export const groups = laneScene({
   },
   textAlternative: 'Delete the group: prices change twice a second and every change deletes all of Glaze’s lists. A list read 50 times a second misses once after each delete, twice a second, so 96% of its reads still hit. A list read once every ten seconds is rebuilt on each read, deleted by the next change half a second later, and deleted about twenty times before its next read, so every read misses. 30-second expiry: nothing is deleted. The busy list hits nearly always, and the quiet list misses once, then hits its next two reads, two hits in three.',
   caption: 'Thirty seconds of Glaze’s lists while prices change twice a second. The busy list is read 50 times a second, the quiet list once every ten seconds.',
-});
-
-// Two connections: an invalidation overtakes the reply it invalidates. The slow reply
-// and the quick invalidation are drawn as two slanted lines, so the overtaking shows
-// as one crossing the other.
-const raceBase = [
-  { bar: 'redis', from: 0, to: 0.36, colour: GOOD, label: '£20', small: { label: undefined } },
-  { event: 'redis', at: 0.16, label: 'reply £20', colour: READ, small: { label: '£20' } },
-  { link: ['redis', 'server'], at: 0.16, to: 0.74, colour: READ, small: { to: 0.8 } },
-  { event: 'redis', at: 0.36, label: 'DEL', colour: UPDATE, anchor: 'start', small: { at: 0.32 } },
-  { link: ['redis', 'server'], at: 0.37, to: 0.42, colour: UPDATE, small: { at: 0.33, to: 0.38 } },
-  { event: 'server', at: 0.42, label: 'invalidate', colour: UPDATE, small: { at: 0.38 } },
-];
-export const race = laneScene({
-  title: 'An invalidation that overtakes its reply',
-  lanes: [['local', 'Local copy'], ['server', 'Server'], ['redis', 'Redis']],
-  defaultVariant: 'store',
-  actions: [{ value: 'store', label: 'Store the reply' }, { value: 'mark', label: 'Mark before fetching' }],
-  variants: {
-    store: {
-      items: [...raceBase,
-        { link: ['server', 'redis'], at: 0.1, colour: READ }, { event: 'server', at: 0.1, label: 'GET', colour: READ },
-        { link: ['server', 'local'], at: 0.42, colour: UPDATE, dash: '3 4', small: { at: 0.38 } },
-        { mark: 'local', at: 0.42, dx: 8, anchor: 'start', label: 'nothing to drop', small: { at: 0.38, label: 'nothing yet' } },
-        { event: 'server', at: 0.74, label: '£20 arrives', colour: STALE, small: { at: 0.8 } },
-        { link: ['server', 'local'], at: 0.74, colour: READ, small: { at: 0.8 } },
-        { bar: 'local', from: 0.74, to: 1, colour: STALE },
-        { event: 'local', at: 0.88, label: '£20 stored', colour: STALE, small: { at: 0.94, label: '£20' } },
-      ],
-      outcome: ['The old £20 is stored after its invalidation, until local expiry', '£20 kept until local expiry'],
-    },
-    mark: {
-      items: [...raceBase,
-        { event: 'local', at: 0.04, label: 'mark: fetching', colour: SECOND, anchor: 'start', small: { label: 'marked' } },
-        { link: ['server', 'redis'], at: 0.1, colour: READ }, { event: 'server', at: 0.1, label: 'GET', colour: READ },
-        { link: ['server', 'local'], at: 0.42, colour: UPDATE, dash: '3 4', small: { at: 0.38 } },
-        { event: 'local', at: 0.42, label: 'mark removed', colour: UPDATE, anchor: 'start', small: { at: 0.38, label: 'unmarked' } },
-        { event: 'server', at: 0.74, label: '£20 arrives', colour: READ, small: { at: 0.8 } },
-        { event: 'local', at: 1, label: 'no mark: discarded', colour: '--muted', dash: '3 4', anchor: 'end', small: { label: 'discarded' } },
-      ],
-      outcome: ['The mark has gone, so the old reply is thrown away', 'Old reply thrown away'],
-    },
-  },
-  alts: {
-    store: 'A server asks Redis for the mug’s card on its data connection, and Redis replies £20, but the reply is slow. Meanwhile the card is deleted, and Redis sends an invalidation on the server’s other connection. It overtakes the reply, arrives first and finds nothing to drop. Then the £20 reply arrives and is stored in the local copy, where it stays until the local lifetime ends.',
-    mark: 'Before asking, the server marks the key as being fetched. The same slow reply and quick invalidation follow, but the invalidation removes the mark. When the £20 reply arrives, the mark has gone, so the server throws the reply away instead of storing it.',
-  },
-  textAlternative: 'Store the reply: a server sends GET for the mug’s card on its data connection, and Redis replies £20, but the reply is slow to arrive. The card is then deleted, and Redis sends an invalidation on the separate invalidation connection. The invalidation overtakes the reply, finds nothing in the local copy, and is done. Then the £20 reply arrives and is stored, so the server serves £20 until its local lifetime ends. Mark before fetching: the server marks the key as being fetched before sending GET. The invalidation removes the mark. When the £20 reply arrives, there is no mark, so the reply is discarded, and the next read fetches the new card.',
-  caption: 'Client-side caching with invalidations on their own connection. The card is deleted while a server’s request for it is still on its way back; the reply’s line is long because it is slow.',
-  height: { large: 110, small: 130 },
 });
