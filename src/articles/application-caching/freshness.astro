@@ -79,7 +79,7 @@ def relay():                                           # runs in its own process
 
 <h3 id="age-limit">Enforcing an age limit</h3>
 
-<p>Just before the fill reads the database, it notes the time, and saves that inside the cached value as <code>observed_at</code>. Anything that handles the card afterwards can work out how old its price is. That only works if all the fill’s queries see the database at that one moment. Under PostgreSQL’s default READ COMMITTED isolation, each query sees the database as it was when that query started. A fill that reads the price and then the name, with a commit in between, can put the old £20 next to the new name. Running the fill’s queries in one REPEATABLE READ transaction makes them all see the same moment.</p>
+<p>Just before the fill reads the database, it notes the time, and saves that inside the cached value as <code>observed_at</code>. Everything the fill then reads from the primary was true at that moment or later, so anything that handles the card afterwards can tell the most its price can have aged. It’s worth having the fill read everything at one moment, too. Under PostgreSQL’s default READ COMMITTED isolation, each query sees the database as it was when that query started. A fill that reads the price and then the name, with a commit in between, can put the old £20 next to the new name. Both are recent enough for the age limit, but together they show a card that was never true. Running the fill’s queries in one REPEATABLE READ transaction makes them all see the same moment.</p>
 
 <p>When the fill saves the card, it sets the TTL to whatever is left of the budget, in the same command as the value. A card that took three seconds to build gets 27 seconds. A card that is already past its budget when it’s built isn’t saved or shown, and the fill counts as failed. A server copying a card into its own memory gives the copy the time that’s left too.</p>
 
@@ -131,11 +131,11 @@ def relay():                                           # runs in its own process
 
 <p>The fix is to record the delete as part of the commit. In the transaction that changes the price, the update also inserts a row into a small table, <code>cache_outbox</code>, saying that Glaze’s mug changed. Both rows commit or neither does.</p>
 
-<p>A separate process, the <strong>relay</strong>, reads rows it hasn’t handled yet, deletes the cards each one names and marks the row done. If it crashes after deleting but before marking, it deletes again when it restarts, which does no harm, because a second delete leaves things as the first one did.</p>
+<p>A separate process, the <strong>relay</strong>, reads rows it hasn’t handled yet, deletes the cards each one names and marks the row done. If it crashes after deleting but before marking, it deletes again when it restarts, which does no harm, because a second delete leaves things as the first one did. The relay takes a little time of its own, and that counts against the budget, so Glaze watches for it falling behind.</p>
 
 <FreshFigure kind="outbox" number={5} />
 
-<p>The price isn’t the only thing on the card that changes. A new review changes the rating, and a sale or a delivery can change whether the mug is in stock. Each of those writes calls the same small function, <code>card_changed</code>, to add an outbox row in its transaction. Each also deletes the cards straight after its commit, and the relay is there for when that delete doesn’t happen.</p>
+<p>The price isn’t the only thing on the card that changes. A new review changes the rating, and a sale or a delivery can change whether the mug is in stock. Each of those writes calls the same small function, <code>card_changed</code>, in its transaction, and deletes the cards straight after its commit, with the relay there for when that delete doesn’t happen.</p>
 
 <h3 id="every-key">Deleting every key the servers use</h3>
 
@@ -149,35 +149,27 @@ def relay():                                           # runs in its own process
 
 <FreshFigure kind="keys" number={6} />
 
-<p>The relay adds a delay of its own, which counts against the budget, so you need to notice when it falls behind. It can also handle the same row more than once, so whatever it does has to be safe to repeat, as deletes are.</p>
-
 <h3 id="change-data-capture">Change data capture</h3>
 
 <p>The outbox catches every change made by code that remembers to write the row. It misses the price someone fixes by hand in the database, the overnight import and the migration. To catch those, read the changes from the database itself.</p>
 
-<p>PostgreSQL and MySQL both keep a log of committed changes. <strong>Change data capture</strong> means reading that log, through PostgreSQL’s logical decoding or a tool such as Debezium, and acting on each change. Glaze’s consumer sees that something on the mug’s card changed, whoever changed it, and deletes all its cards with <code>card_keys</code>, as in the third tab of Figure 5. Like the relay, it can see the same change more than once.</p>
+<p>PostgreSQL and MySQL both keep a log of committed changes. <strong>Change data capture</strong> means reading that log, through PostgreSQL’s logical decoding or a tool such as Debezium, and acting on each change. Glaze’s consumer sees that something on the mug’s card changed, whoever changed it, and deletes all its cards with <code>card_keys</code>, as in the third tab of Figure 5. Facebook’s memcache sends its deletes this way. Like the relay, the consumer can see the same change twice, which a delete doesn’t mind.</p>
 
-<p>In PostgreSQL the consumer reads through a <strong>replication slot</strong>, which makes the primary keep its log until the consumer has read it. You can cap how much log a slot holds back, with <code>max_slot_wal_keep_size</code>, so that a stalled consumer can’t fill the disk. But once a slot passes the cap, PostgreSQL removes log the consumer hasn’t read and marks the slot <code>lost</code>, and the deletes those changes should have caused never happen.</p>
-
-<FreshFigure kind="slot" number={7} />
-
-<p>After that, nobody knows what the cache holds. Start the consumer on a new slot, then either flush the cards or wait one full TTL. The slot’s <code>wal_status</code>, in <code>pg_replication_slots</code>, warns you beforehand: anything other than <code>reserved</code> means it’s heading that way.</p>
-
-<p>Facebook’s memcache sends its deletes this way. Uber’s CacheFront also reads MySQL’s log, usually acting within a second of the commit, but it doesn’t delete. It writes invalidation markers stamped with the commit’s timestamp, which let it tell whether a racing fill holds older data. However you send deletes, keep the TTL, because in the end it’s what limits how long any of these mistakes can last.</p>
+<p>In PostgreSQL the consumer reads through a <strong>replication slot</strong>, which holds the log until the consumer has read it. If the slot is capped with <code>max_slot_wal_keep_size</code>, so that a stalled consumer can’t fill the disk, and the consumer stalls past the cap, PostgreSQL throws the unread log away and those deletes never happen. Nobody then knows what the cache holds, so flush the cards or wait out one TTL.</p>
 
 <h3 id="lost-deletes">Deletes Redis itself loses</h3>
 
-<p>Redis can lose a delete it has already acknowledged. It copies writes to its replica asynchronously, so if the primary fails just after answering the <code>DEL</code>, the replica that takes over may still hold the £20 cards, though the relay has marked its row done. Glaze keeps finished outbox rows for a few minutes so that it can replay them after a failover, which <a href={hrefFor('operating-caches')}>Operating a cache</a> covers. Until they’re replayed, the TTL is the limit.</p>
+<p>Redis can also lose a delete it has acknowledged, if its primary fails before copying the <code>DEL</code> to its replica. Glaze keeps finished outbox rows for a few minutes so that it can replay them after a failover, which <a href={hrefFor('operating-caches')}>Operating a cache</a> covers. A lost slot, a lost delete and a crash each leave an old card in place until something else removes it, which is why Glaze keeps the 30-second TTL however it sends its deletes.</p>
 
 <h2 id="dependent-answers">Dependent answers: the cheap-products list</h2>
 
 <p>The mug’s card isn’t the only cached answer its price affects. Glaze’s home page lists products under £21, cheapest first. It’s the busiest page in the shop, and without a cache its query would run on every visit, so Glaze caches the list of 24 product ids and fetches each product’s card to show it. At £20 the mug is on the list, and at £22 it shouldn’t be. Deleting the mug’s cards doesn’t touch the list, so the list goes on naming the mug, and the home page shows it at £22 among the products under £21.</p>
 
-<p>Finding every cached answer a change affects is the hard part of invalidation. The first and simplest approach is to let the list expire. Give it a lifetime that fits its budget, counted from its own <code>observed_at</code> as the card’s is, and do nothing else. The list is wrong until then, and for Glaze’s 30-second budget that’s fine. It costs nothing when a price changes, the list is rebuilt about twice a minute at most, and it’s often the right choice.</p>
+<p>Finding every cached answer a change affects is the hard part of invalidation, and there are three ways to go about it. The first is to let the list expire, without looking for anything. Give it a lifetime that fits its budget, counted from its own <code>observed_at</code> as the card’s is, and do nothing else. The list is wrong until then, which for Glaze’s 30-second budget is fine, and it costs nothing when a price changes.</p>
 
 <p>The second is to record what each answer depends on, so the code that deletes the mug’s cards can delete whatever depends on the mug too. The obvious way is to note which products are on the list when it’s built. That works when a product leaves and fails when one joins. If the bowl drops from £24 to £19 it should appear, but it was never on the list, so nothing connects the bowl’s change to it.</p>
 
-<FreshFigure kind="dependents" number={8} />
+<FreshFigure kind="dependents" number={7} />
 
 <p>So the dependency has to come from the list’s rule. Any Glaze price change that starts or ends under £21 affects it. That catches the mug leaving and the bowl joining, but the code that turns changes into keys now has to know the query behind every list.</p>
 
@@ -185,21 +177,65 @@ def relay():                                           # runs in its own process
 
 <p>Groups are easy to get right, but what they cost depends on how often each answer is read. Suppose prices change twice a second. A list read 50 times a second misses twice a second and hits the other 48 times, so 96% of reads still hit. A list read once every ten seconds misses every time, because the group has been deleted about twenty times since its last read. With a 30-second lifetime, that quiet list would hit two reads out of three.</p>
 
-<FreshFigure kind="groups" number={9} />
+<FreshFigure kind="groups" number={8} />
 
-<p>With 300 lists each read at least twice a second, deleting the group means 600 rebuilds a second, against 10 with 30-second expiry. So a group only works when each answer in it is read much more often than the group changes. Otherwise nearly every read is a rebuild, and the cache saves very little.</p>
+<p>Which of the three to use comes down to how often the source changes, how often each answer is read and what it costs to build. Expiry is enough whenever a lifetime as short as the budget still leaves the answer worth caching. A group suits only answers read far more often than the group changes: with 300 lists, each read at least twice a second, deleting the group means 600 rebuilds a second, against 10 with 30-second expiry. A rule is worth writing for an expensive answer whose rule is easy to state.</p>
 
-<p>Which of the three to use comes down to how often the source changes, how often each answer is read and what it costs to build. Expiry is enough whenever a lifetime as short as the budget still leaves the answer worth caching. A rule is worth writing for an expensive answer when the rule is easy to state, and a group for answers read far more often than their group changes. Glaze deletes the mug’s cards and lets the list expire. If the list ever needed to update quickly, it would add a rule on prices under £21.</p>
+<p>Glaze lets the list expire, and if the list ever needed to update quickly, it would add a rule on prices under £21.</p>
 
 <h2 id="cut-off">Answers that change with the clock</h2>
 
-<p>One change reaches every card at once. Each card promises a delivery day, such as “Delivery on Thursday”, and at Glaze’s daily 2 pm dispatch cut-off that becomes Friday for every product. Nothing in the database changes except the time, so nothing sends a delete, and every card saved just before 2 pm goes on promising Thursday for up to 30 seconds. That breaks the “usually within a second” promise every day, on every product.</p>
-
-<p>Glaze could delete every card at 2 pm, but with 10,000 products and eight cards each, that empties the cache in one go and the next few seconds are nearly all misses.</p>
+<p>One change reaches every card at once. Each card promises a delivery day, such as “Delivery on Thursday”, and at Glaze’s daily 2 pm dispatch cut-off that becomes Friday for every product. Nothing in the database changes except the time, so nothing sends a delete, and every card saved just before 2 pm goes on promising Thursday for up to 30 seconds. That breaks the “usually within a second” promise every day, on every product. Deleting every card at 2 pm would empty the cache in one go, with 10,000 products and eight cards each, and the next few seconds would be nearly all misses.</p>
 
 <p>Instead, the card carries the next cut-off and the day on each side of it: “Thursday until 14:00, then Friday”. Each time a server hands the card out, it picks the day by its own clock. A card saved at 13:59:50 shows Friday at 14:00:01 without being rebuilt. Anything else on a card that depends on the time can be handled the same way, by caching the rule and working out the value each time the card is served.</p>
 
-<p>Everything up to here applies to nearly any cache. The next few sections each take one more thing that can go stale in its own way: local copies, read replicas, a second region, cached “not found” answers and permissions. Skip any you don’t have.</p>
+<h2 id="cached-absence">Cached “not found” answers</h2>
+
+<p>A cache can also remember that something doesn’t exist. Suppose a link to the jug’s page goes out before the jug is in the database. Early visitors get “not found”, and to spare the database the repeated lookups, Glaze caches that answer. The code that later adds the jug doesn’t think of itself as changing an existing answer, so it deletes nothing, and visitors are told the jug doesn’t exist until the cached answer expires.</p>
+
+<FreshFigure kind="absence" number={9} />
+
+<p>So treat creating a product like any other change. The code that adds the jug deletes its card keys, in every variant, through the same outbox or log as a price change, and finds the lists it affects by the same rules. It’s also worth giving “not found” a shorter lifetime of its own, because checking again is cheap and a wrong “not found” hides something Glaze wants to sell. DNS does the same for cached “no such name” answers. And a timeout should never be cached as “not found”.</p>
+
+<h2 id="access">Changes of access</h2>
+
+<p>Suppose Glaze lets staff preview the jug before it goes on sale, and caches the preview under a staff key. When a member of staff leaves and loses access, nothing about the jug changes, so nothing is invalidated, and the preview is still one lookup away for them. So either check the person’s current permissions when the answer is served, or delete their cached answers the moment their access changes, without waiting out a budget.</p>
+
+<p>A permission needs that, where a price doesn’t, because the harm is of a different kind. Google’s paper on Zanzibar, its authorisation system, calls this the “new enemy” problem: someone who has just lost access is shown what the removal was meant to hide. A recalled product is similar. If the vase is recalled, its card and every list it’s on have to go at once.</p>
+
+<p>Everything so far applies to a single cache in front of one database. The next three sections each add a place an old price can come from: a read replica, a copy in each server’s own memory and a cache in a second region. If you don’t have one of them, skip its section.</p>
+
+<h2 id="replica-lag">Refills from a lagging read replica</h2>
+
+<p>Commit, then delete assumes the next fill reads from the database that took the commit. Plenty of shops send reads to a read replica, and that can bring the old price straight back.</p>
+
+<p>The price commits on the primary and the card is deleted. The next reader misses, and their fill reads the replica, which hasn’t applied the change yet. It gets £20 and saves it with a fresh 30 seconds. The delete came after the commit, as it should, and the cache still ends up holding the old price.</p>
+
+<FreshFigure kind="replica" number={10} />
+
+<p>There are three ways out.</p>
+
+<ul>
+<li><strong>Fill from the primary.</strong> Only misses fill. About 91% of lookups hit, so roughly 210 of Glaze’s 2,450 card requests a second at peak are fills, well inside the 1,200 builds a second the database can manage. It’s often the simplest answer.</li>
+<li><strong>Delete once the replica has the change.</strong> If the deletes come from change data capture on the replica, the refill reads £22. But readers keep the old card until the replica catches up, which in the “Delete after the replica” tab of Figure 10 is two seconds of £20 against Glaze’s promise of about one. With several replicas, either fill only from the one the deletes follow, or delete only once every replica has the change.</li>
+<li><strong>Check how far the replica has got.</strong> Note where the change sits in the database’s log, and fill from a replica only once it has applied that far. An ordinary reader’s fill doesn’t know that position, but the person who made the change does.</li>
+</ul>
+
+<h2 id="read-your-writes">Read-your-writes: seeing your own change</h2>
+
+<p>That person is the member of staff who saved £22 and opened the mug’s page. In the plain design they see £22, because the card was deleted before their save returned and the next fill read the primary. A replica can break that, and so can leaving the delete to the relay. Then it looks to them as if the save failed, and they save it again.</p>
+
+<p>Read-your-writes is a promise to one person, so it can be kept for that person alone, without slowing anyone else down. There are three common ways.</p>
+
+<ul>
+<li><strong>Read the source for a while.</strong> For a few seconds after their change, that person’s requests skip the cache and read the primary.</li>
+<li><strong>Carry the commit time.</strong> Their session keeps the time of their commit, and their next requests accept only a card whose <code>observed_at</code> is later. An older card is rebuilt from a source that has the change, and served to them without being saved, so the cache is still filled only by the ordinary, guarded fill.</li>
+<li><strong>Wait for the replica.</strong> Note where the change sits in the database’s log. For a few seconds, that person’s reads skip the cached card and go to a replica, once it has applied the log that far.</li>
+</ul>
+
+<FreshFigure kind="ryw" number={11} />
+
+<p>In PostgreSQL that log position is an LSN. Take it once the commit has returned, with <code>pg_current_wal_insert_lsn()</code>, because a position read inside the updating transaction comes from before the commit, and a replica can pass it while still returning £20. Before the fill’s queries, compare the replica’s <code>pg_last_wal_replay_lsn()</code> with it, and read the primary if the replica isn’t there yet. From PostgreSQL 19 the replica can wait instead, with <code>WAIT FOR LSN</code> and a time limit, run before the transaction’s first query, and the request reads the primary if the time runs out.</p>
 
 <h2 id="local-copies">Local copies on every server</h2>
 
@@ -209,61 +245,19 @@ def relay():                                           # runs in its own process
 
 <p>To do better, every server has to hear about the change. Usually the update, or the relay, broadcasts “the mug changed”, and each server that hears it drops its copies. Redis can carry the message with Pub/Sub, its broadcast channel, but Pub/Sub delivers each message at most once. A server that’s disconnected for a moment when the message goes out never hears it, and keeps its £20 copy until the local lifetime ends.</p>
 
-<FreshFigure kind="local" number={10} />
+<FreshFigure kind="local" number={12} />
 
-<p>Redis can also tell servers itself when a key they’ve read changes, which is called <strong>server-assisted client-side caching</strong>. A lost connection loses those messages in the same way, so Redis’s guide says to flush the whole local cache when the connection drops, and to cap every local entry’s TTL anyway.</p>
+<p>Redis can also tell servers itself when a key they’ve read changes, which is called <strong>server-assisted client-side caching</strong>. A lost connection loses those messages too, so Redis’s guide says to flush the local cache when the connection drops, and to cap every local entry’s TTL anyway.</p>
 
-<p>There’s a subtler race when those messages come on a connection of their own, as they have to with Redis’s older RESP2 protocol: a message can overtake the reply it’s about. A server asks Redis for the mug’s card and Redis replies with £20, but the reply is slow. Meanwhile the card is deleted, and the invalidation overtakes the reply, finds nothing in the server’s memory to drop, and is done. Then the £20 reply arrives and the server stores it as if it were fresh. With RESP3 they can share the data’s connection, and then the race can’t happen.</p>
-
-<FreshFigure kind="race" number={11} />
-
-<p>The fix is for the server to mark the key as being fetched before it asks. The invalidation then has something to remove, and a reply that arrives to find its mark gone is thrown away. The same race happens with Pub/Sub: “the mug changed” can arrive before the £20 read is stored, and the same mark fixes it.</p>
-
-<h2 id="replica-lag">Refills from a lagging read replica</h2>
-
-<p>Commit, then delete assumes the next fill reads from the database that took the commit. Plenty of shops send reads to a read replica, and that can bring the old price straight back.</p>
-
-<p>The price commits on the primary and the card is deleted. The next reader misses, and their fill reads the replica, which hasn’t applied the change yet. It gets £20 and saves it with a fresh 30 seconds. The delete came after the commit, as it should, and the cache still ends up holding the old price.</p>
-
-<FreshFigure kind="replica" number={12} />
-
-<p>There are three ways out.</p>
-
-<ul>
-<li><strong>Fill from the primary.</strong> Fills only happen on misses. About 91% of lookups hit, so roughly 9% of Glaze’s 2,450 card requests a second at peak, about 210, are fills, well inside the 1,200 builds a second the database can manage. That’s much less than sending every read to the primary, and it’s often the simplest answer.</li>
-<li><strong>Delete once the replica has the change.</strong> If the deletes come from change data capture on the replica, each one happens after the replica has the change, so the refill reads £22. The cost is that readers keep getting the old card until the replica catches up. With the replica two seconds behind, as in the “Delete after the replica” tab of Figure 12, that’s two seconds of £20, and Glaze promises about one, so this only fits if its replicas stay well under a second behind. With several replicas, a delete triggered by one says nothing about the others, so either send fills only to that replica or delete only once every replica has the change.</li>
-<li><strong>Check how far the replica has got.</strong> Note where the change sits in the database’s log, and fill from a replica only once it has applied that far. The person who made the change knows that position, which makes this a good fit for read-your-writes. An ordinary reader’s fill doesn’t know it.</li>
-</ul>
+<p>If you build the local cache yourself, mark a key as being fetched before asking Redis for it, and throw the reply away if the mark has gone by the time it arrives. Otherwise a message can overtake the reply it’s about, when the two come on separate connections, as they have to with Redis’s older RESP2 protocol. The invalidation finds nothing to drop, and then the slow reply arrives and the server stores £20 as if it were fresh. Pub/Sub messages can overtake a reply in the same way.</p>
 
 <h2 id="regions">Caches in more than one region</h2>
 
-<p>Now suppose Glaze serves two continents. The primary database and one Redis are in the home region. The second region has its own Redis and its own read replica, and every write still goes to the primary.</p>
+<p>Now suppose Glaze serves two continents, with a Redis and a read replica in each, and every write going to the primary in the home region. If the home region deleted the far region’s card straight after the commit, the next reader there might refill from a replica that hasn’t got the change yet, as in Figure 10. Facebook’s memcache paper avoids it with change data capture in each region. A daemon beside each region’s database deletes keys in its own region’s cache once that database has the change.</p>
 
-<p>A price change now has two caches to reach, and the second is awkward. If the home region deletes the card in the second region straight after the commit, the next reader there misses and refills from the local replica, and if that replica hasn’t got the change yet, they get £20 again.</p>
-
-<p>Facebook’s memcache paper solves this with change data capture in each region. A daemon beside each region’s database reads what that database has committed and deletes the matching keys in its own region’s cache, so the delete always comes after the local replica has the change, and the refill reads the new price.</p>
-
-<p>That leaves a member of staff in the second region who changes a price and then looks at it. Their write crosses to the primary, their next page is served locally, and the local replica may still be behind. Facebook handles this with a <strong>remote marker</strong>. Before writing, the server sets a marker for the key in its own region, sends the write to the primary and deletes the local card. A reader who misses and finds the marker reads from the home region instead of the local replica. The marker goes when the change arrives through the region’s own replication.</p>
+<p>That leaves a member of staff in the second region who changes a price and then looks at it, which is read-your-writes again. Facebook handles it with a <strong>remote marker</strong>. Before writing, the server sets a marker for the key in its own region, sends the write to the primary and deletes the local card. A reader who misses and finds the marker reads from the home region, more slowly, until the change arrives through the region’s own replication and the marker goes.</p>
 
 <FreshFigure kind="regions" number={13} />
-
-<p>While the marker is there, every miss on that key crosses the ocean, so that product’s pages are slower for a little while. Any cache spread over several regions needs both pieces: deletes that arrive only once the region’s own database has the change, and a way for the person who made it to see it before then.</p>
-
-<h2 id="cached-absence">Cached “not found” answers</h2>
-
-<p>A cache can also remember that something doesn’t exist. Suppose a link to the jug’s page goes out before the jug is in the database. Early visitors get “not found”, and to spare the database the repeated lookups, Glaze caches that answer.</p>
-
-<p>“Not found” stops being true as soon as someone adds the jug, and nothing is watching for that. The code that creates a product doesn’t think of itself as changing an existing answer, so it deletes nothing, and visitors are told the jug doesn’t exist until the cached answer expires.</p>
-
-<FreshFigure kind="absence" number={14} />
-
-<p>So treat creating a product like any other change. The code that adds the jug deletes its card keys, in every variant, through the same outbox or log as a price change, and finds the lists it affects by the same rules. It’s also worth giving “not found” a shorter lifetime of its own, because checking again is cheap and a wrong “not found” hides something Glaze wants to sell. DNS does the same for cached “no such name” answers. And a timeout should never be cached as “not found”.</p>
-
-<h2 id="access">Changes of access</h2>
-
-<p>Suppose Glaze lets staff preview the jug before it goes on sale, and caches the preview under a staff key. A member of staff leaves and their access is removed. Nothing about the jug has changed, so nothing is invalidated, and the preview is still one lookup away for them. A key that names an audience keeps each audience’s copies apart, but it doesn’t check that the person asking still belongs to it. So either check the person’s current permissions when the answer is served, or delete their cached answers when their access changes.</p>
-
-<p>A permission shouldn’t get the same 30 seconds as a price, because the harm is of a different kind. Google’s paper on Zanzibar, its authorisation system, calls it the “new enemy” problem: someone who has just lost access is shown what the removal was meant to hide. A withdrawn product is similar. If the vase is recalled, its card and every list it’s on have to go at once, without waiting out a budget.</p>
 
 <h2 id="revision-keys">Source revisions in the key</h2>
 
@@ -271,46 +265,15 @@ def relay():                                           # runs in its own process
 
 <p>Each request first asks the primary for the mug’s current revision, a quick lookup by primary key. It has to be the primary, since a lagging replica would still say 7. Then it looks up the card under that revision’s key. After the change, every request asks for <code>r8</code>. The first few miss and build it, and once one of them has saved it the rest hit. The <code>r7</code> card is still in Redis, but nobody asks for it, and it expires without anything having to delete it.</p>
 
-<FreshFigure kind="revision" number={15} />
+<FreshFigure kind="revision" number={14} />
 
 <p>The late save does no harm here. A fill that read revision 7 before the change saves under <code>r7</code>, which nobody asks for any more. A refill from a lagging replica is harmless in the same way, as long as each fill saves under the revision it actually read. Rails made this popular as key-based expiration.</p>
 
-<p>The cost is that every request reads the database, hits included, and the page can’t be served while the database is down. Old revisions also take memory until they expire. So it pays when the cached answer is expensive and the revision is cheap to read, especially if the page reads the product’s row anyway.</p>
-
-<p>For the cheap-products list, the revision would have to change whenever any price at Glaze changes. A single counter does that, and it’s the group number from the section on dependent answers under another name.</p>
-
-<h2 id="read-your-writes">Read-your-writes: seeing your own change</h2>
-
-<p>Back to the member of staff who saved £22 and opened the mug’s page. In the plain design they see £22, because the update deleted the card before returning and the next fill read the primary. Several fixes in this article can break that. The delete might be left to the relay, the fill might read a lagging replica, or their server’s local copy might still say £20. To them it looks as if the save failed, so they save it again.</p>
-
-<p>Read-your-writes is a promise to one person, so it can be kept for that person alone, without slowing anyone else down. There are three common ways.</p>
-
-<ul>
-<li><strong>Read the source for a while.</strong> For a few seconds after their change, that person’s requests skip the cache and read the primary. Nobody else’s reads are affected.</li>
-<li><strong>Carry the commit time.</strong> Their session keeps the time of their commit, and their next requests accept only a card whose <code>observed_at</code> is later. An older card is rebuilt from a source that has the change, and served to them without being saved, so the cache is still filled only by the ordinary, guarded fill.</li>
-<li><strong>Wait for the replica.</strong> Note where the change sits in the database’s log. For a few seconds, that person’s reads skip the cached card and go to a replica, once it has applied the log that far.</li>
-</ul>
-
-<FreshFigure kind="ryw" number={16} />
-
-<h3 id="log-position">Waiting for a log position in PostgreSQL</h3>
-
-<p>The third way needs the most care. In PostgreSQL the log position is an LSN. Take it once the commit has returned, with <code>pg_current_wal_insert_lsn()</code>. A position read inside the updating transaction comes from before the commit, and a replica can pass it while still returning £20.</p>
-
-<p>Before the fill’s queries, compare the replica’s <code>pg_last_wal_replay_lsn()</code> with that position, and read from the primary if the replica isn’t there yet. From PostgreSQL 19 the replica can wait instead, with <code>WAIT FOR LSN</code> and a time limit, and if the time runs out the request reads the primary. The wait has to come before the transaction’s first query, because it can’t run while the transaction holds a snapshot.</p>
-
-<p>A log position works for lists too, though they draw on many rows, because one position orders every change in the database. The same applies to a customer who changes their delivery address and expects the next page to show it.</p>
+<p>The cost is that every request reads the database, hits included, so the page can’t be served while the database is down, and old revisions take memory until they expire. It pays when the cached answer is expensive and the revision is cheap to read, especially if the page reads the product’s row anyway. For the cheap-products list, the revision would have to change with any price at Glaze, which makes it the list’s group number under another name.</p>
 
 <h2 id="serving-old-copies">When an old copy may be served</h2>
 
-<p>Sometimes a cache serves an old copy on purpose while it builds a new one, so readers don’t wait, or so a failing database doesn’t take the page down. <a href={hrefFor('cache-misses')}>Handling cache misses</a> covers how. Whether that’s acceptable depends on the answer’s budget.</p>
-
-<ul>
-<li>For the product page, it depends on the card’s age. With the age limit in place, a card leaves Redis just as it reaches its budget, so serving old copies needs an earlier, soft limit. Past it, a reader still gets the cached card and starts a refresh. The hard limit stays at 30 seconds. Glaze uses 20 and 30.</li>
-<li>For checkout, for the person who has just changed the price, and after a change of access or a withdrawn product, the old copy is exactly what mustn’t be seen.</li>
-</ul>
-
-<p>A card deleted because its data changed is known to be wrong, unlike one that merely expired. Even so, Facebook’s memcache hands out recently deleted values, marked as stale, to callers that can cope with them, for answers with a generous budget.</p>
+<p>Sometimes a cache serves an old copy on purpose while it builds a new one, so readers don’t wait, or so a failing database doesn’t take the page down. <a href={hrefFor('cache-misses')}>Handling cache misses</a> covers how. Whether that’s acceptable depends on the answer’s budget. With the age limit in place, a card leaves Redis just as it reaches its budget, so the product page needs an earlier, soft limit. Glaze serves a card older than 20 seconds while it starts a refresh, and never one older than 30. For checkout, for the person who has just changed the price, and after a change of access or a recall, the old copy is exactly what mustn’t be seen.</p>
 
 <h2 id="choosing">Choosing a freshness design for each answer</h2>
 
@@ -337,11 +300,10 @@ def relay():                                           # runs in its own process
 <p id="numbers"><strong>About the numbers.</strong> Glaze, its products, prices and traffic (2,450 card requests a second at peak, a 20 ms build, a 30-second lifetime, about 91% hits, a 0.4 ms Redis command, 1,200 builds a second) are an invented example shared across this collection. The budgets, the bowl’s prices, the five-second local lifetime, the two-second replica delay, the 300 lists and the two price changes a second are round values chosen for this article, and the half-millisecond window is worked out from the 0.4 ms command, not measured. Figure clocks show order, not measured durations, and Figure 4 is drawn to its own scale.</p>
 <p>Behaviour described from running it was observed on 1 and 2 December 2026 on a shared virtual machine, with disposable PostgreSQL 16.15 (a streaming standby with a <code>recovery_min_apply_delay</code> of two seconds standing in for replica lag) and Redis 7.0.15 with persistence off. That covers Redis expiry, out-of-order writes, the crash before the delete, the outbox relay and its key counts, the delayed double delete, the mixed snapshot, the replica refill and its lag readings, the client-side caching messages, the LSNs taken inside and after a transaction, and the lost replication slot (<code>wal_level</code> logical, <code>max_slot_wal_keep_size</code> of 1 MB). The stalls were chosen, not measured. Redis failover, Zanzibar and the other companies’ systems are described from their documentation and papers.</p>
 <ul>
-<li>Nishtala et al., <a href="https://www.usenix.org/system/files/conference/nsdi13/nsdi13-final170_update.pdf">Scaling Memcache at Facebook</a>, NSDI 2013: deleting rather than updating because deletes are idempotent (§2); stale sets, lease tokens invalidated by a delete, and serving recently deleted values marked stale (§3.2.1); invalidation daemons reading the commit log, and replaying lost deletes (§4.1); per-region invalidation and remote markers (§5).</li>
+<li>Nishtala et al., <a href="https://www.usenix.org/system/files/conference/nsdi13/nsdi13-final170_update.pdf">Scaling Memcache at Facebook</a>, NSDI 2013: deleting rather than updating because deletes are idempotent (§2); stale sets and lease tokens invalidated by a delete (§3.2.1); invalidation daemons reading the commit log, and replaying lost deletes (§4.1); per-region invalidation and remote markers (§5).</li>
 <li>Meta Engineering, <a href="https://engineering.fb.com/2022/06/08/core-infra/cache-made-consistent/">Cache made consistent</a>, 2022: fill and invalidation races in TAO, a version field compared so that older data never overwrites newer, and measuring cache consistency within five minutes.</li>
-<li>Uber Engineering, <a href="https://www.uber.com/us/en/blog/how-uber-serves-over-150-million-reads/">How Uber serves over 150 million reads per second from integrated cache</a>, 2025: racing fills, refills from lagging followers, invalidation from the MySQL log usually within a second, invalidation markers deduplicated against fills by commit timestamp, staleness bounded by the TTL, and Cache Inspector, which compares cached values with the log.</li>
 <li>AWS Prescriptive Guidance, <a href="https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html">Transactional outbox pattern</a>: the dual-write problem, and idempotent consumers for duplicate messages. Debezium, <a href="https://debezium.io/documentation/faq/">FAQ</a>: why consumers of change data capture must expect duplicate events.</li>
-<li>PostgreSQL: <a href="https://www.postgresql.org/docs/16/transaction-iso.html">transaction isolation</a> (READ COMMITTED and REPEATABLE READ snapshots); <a href="https://www.postgresql.org/docs/16/monitoring-stats.html#MONITORING-PG-STAT-REPLICATION-VIEW">pg_stat_replication</a> and <a href="https://www.postgresql.org/docs/16/functions-admin.html">recovery information functions</a>, including <code>pg_last_wal_replay_lsn()</code>; <a href="https://www.postgresql.org/docs/16/logicaldecoding.html">logical decoding</a>, <a href="https://www.postgresql.org/docs/16/runtime-config-replication.html">max_slot_wal_keep_size</a> and <a href="https://www.postgresql.org/docs/16/view-pg-replication-slots.html">pg_replication_slots</a> (a slot’s <code>wal_status</code>, including <code>lost</code>); <a href="https://www.postgresql.org/docs/19/sql-wait.html">WAIT FOR</a> (from version 19: taking the position with <code>pg_current_wal_insert_lsn()</code>, waiting before the transaction’s snapshot, and what a timeout returns).</li>
+<li>PostgreSQL: <a href="https://www.postgresql.org/docs/16/transaction-iso.html">transaction isolation</a> (READ COMMITTED and REPEATABLE READ snapshots); <a href="https://www.postgresql.org/docs/16/monitoring-stats.html#MONITORING-PG-STAT-REPLICATION-VIEW">pg_stat_replication</a> and <a href="https://www.postgresql.org/docs/16/functions-admin.html">recovery information functions</a>, including <code>pg_last_wal_replay_lsn()</code>; <a href="https://www.postgresql.org/docs/16/logicaldecoding.html">logical decoding</a>, <a href="https://www.postgresql.org/docs/16/runtime-config-replication.html">max_slot_wal_keep_size</a> and <a href="https://www.postgresql.org/docs/16/view-pg-replication-slots.html">pg_replication_slots</a> (a slot marked <code>lost</code> once its log is removed); <a href="https://www.postgresql.org/docs/19/sql-wait.html">WAIT FOR</a> (from version 19: taking the position with <code>pg_current_wal_insert_lsn()</code>, waiting before the transaction’s snapshot, and what a timeout returns).</li>
 <li>Redis, <a href="https://redis.io/docs/latest/operate/oss_and_stack/management/replication/">Replication</a>: asynchronous replication, and acknowledged writes that can be lost in a failover even with <code>WAIT</code>.</li>
 <li>Redis: <a href="https://redis.io/docs/latest/commands/set/">SET</a> (setting a value with its expiry), <a href="https://redis.io/docs/latest/commands/expire/">EXPIRE</a>, <a href="https://redis.io/docs/latest/develop/pubsub/">Pub/Sub</a> (at-most-once delivery) and <a href="https://redis.io/docs/latest/develop/reference/client-side-caching/">client-side caching</a> (invalidation messages, a separate connection under RESP2, flushing on a lost connection, a maximum TTL, and the race between two connections that one connection avoids).</li>
 <li>memcached, <a href="https://docs.memcached.org/userguide/usecases/">Use cases: namespacing</a>: invalidating a group by changing a number in its keys. DHH, <a href="https://signalvnoise.com/posts/3113-how-key-based-cache-expiration-works">How key-based cache expiration works</a>, 2012: a version in the key.</li>
