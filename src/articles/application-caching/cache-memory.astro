@@ -6,10 +6,10 @@ const { hrefFor } = Astro.props;
 const memoryUsage = `> MEMORY USAGE card:v1:glaze:mug:en-GB:GBP:public
 (integer) 984`;
 const redisConfig = `# redis.conf for Glaze's card cache (Redis 7.0, which reads 32mb as 32 MiB)
-maxmemory 32mb                 # every card, Redis's own memory and Glaze's connections, with room to spare
+maxmemory 32mb                 # every card, Redis's own memory and a full client cap, with a little to spare
 maxmemory-policy allkeys-lru   # any key may be evicted; the least recently used goes first
 maxmemory-samples 5            # keys looked at for each eviction (the default)
-maxmemory-clients 50%          # 16 MiB for all clients; Glaze's 200 count up to 7.3 MiB as they connect`;
+maxmemory-clients 16mb         # all clients together; Glaze's 200 count up to 7.3 MiB as they connect`;
 const infoFields = `> INFO memory
 used_memory:12616064              # everything Redis counts against the limit
 maxmemory:33554432
@@ -163,7 +163,9 @@ evicted_keys:0                    # keys removed to make room, valid or already 
 
 <p>Since Redis 7 you can also cap the memory all clients use together, with <code>maxmemory-clients</code>. Past the cap, Redis disconnects the biggest client, which is usually the slow reader. Glaze would rather one report retried than its customers waited while thousands of cards were rebuilt.</p>
 
-<p>The cap counts the application’s own connections too, though, and with the cap on, Redis counts them most just after they have all connected. Nearly all of the 7.3 MiB that Glaze’s connections take counts against it then. At 5% of the budget, Redis cut off 157 of the 200 as they opened. So Glaze sets the cap at 50%, 16 MiB, which held 400 connections in a test, twice what Glaze has. Today’s cards, the clients and Redis’s own memory still fit in 32 MiB together, so slow readers can’t push out a card.</p>
+<p>The cap counts the application’s own connections too, though, and with the cap on, Redis counts them most just after they have all connected. Nearly all of the 7.3 MiB that Glaze’s connections take counts against it then. At 5% of the budget, Redis cut off 157 of the 200 as they opened. So Glaze sets the cap at 16 MiB, which held 400 connections in a test, twice what Glaze has.</p>
+
+<p>Below the cap, though, client buffers still push out cards, just as in the first tab. So the cap only protects the cards if a full 16 MiB of clients fits under <code>maxmemory</code> beside them. Today it does: about 10 MiB of cards, 16 of clients and 1 of Redis’s own come to 27. In a cache that is already full, a 16 MiB cap would let slow readers evict 16 MiB of cards before the first was cut off.</p>
 
 <p>The second tab shows that run. Each reply, about 3.2 MiB, counts in full while Redis builds it, and most of it then goes out to the network. Seven readers fitted. The eighth would have taken client memory past 16 MiB, so Redis disconnected it. With twenty-four readers, it disconnected 16 and evicted no cards.</p>
 
@@ -223,12 +225,12 @@ evicted_keys:0                    # keys removed to make room, valid or already 
 
 <MemoryFigure kind="recheck" number={13} />
 
-<p>The working set grows much more slowly than the catalogue, because the new products are rarely asked for. It goes from about 6,350 copies to about 20,000, and with Glaze’s connections open, 32 MiB has room for about 24,000 cards, so nothing is evicted. But the hit ratio falls from 91% to 78% and builds triple, from about 210 a second to about 670, all from first requests and requests after expiry, which more memory wouldn’t remove. Had Glaze chosen room for only 10,000 cards, another 160 builds a second would be capacity misses on top.</p>
+<p>The working set grows much more slowly than the catalogue, because the new products are rarely asked for. It goes from about 6,350 copies to about 20,000, and with Glaze’s connections open, 32 MiB has room for about 24,000 cards, so ordinary traffic evicts nothing. The client cap no longer fits beside them, though: 20 MiB of cards and 16 of clients come to more than 32. In a test with 20,000 cards, 24 slow readers evicted 5,310 of them. With <code>maxmemory 40mb</code> the same readers were disconnected and no card went. But the hit ratio falls from 91% to 78% and builds triple, from about 210 a second to about 670, all from first requests and requests after expiry, which more memory wouldn’t remove. Had Glaze chosen room for only 10,000 cards, another 160 builds a second would be capacity misses on top.</p>
 
 <p>Nothing fails on the day the catalogue grows, so you have to watch for it. Three signals show it.</p>
 
 <ul>
-<li><strong><code>evicted_keys</code> starts climbing</strong> while traffic is flat. Check <code>mem_clients_normal</code> for client buffers first, then confirm from the application’s own miss counts that valid copies are being lost.</li>
+<li><strong><code>evicted_keys</code> starts climbing</strong> while traffic is flat. Check <code>mem_clients_normal</code> for client buffers first, and whether the cards and the client cap still fit under <code>maxmemory</code>, then confirm from the application’s own miss counts that valid copies are being lost.</li>
 <li><strong>Builds a second rise</strong> at the database, which is the number that matters. A steady hit ratio can hide this while traffic grows, and in the example above evictions stay at zero while builds triple.</li>
 <li><strong><code>used_memory_rss</code> creeps towards the machine’s or container’s limit</strong>, from new connections, a new replica or a changed format.</li>
 </ul>
@@ -238,8 +240,8 @@ evicted_keys:0                    # keys removed to make room, valid or already 
 <h2 id="decision">Glaze’s settings, and why</h2>
 
 <ul>
-<li><strong><code>maxmemory 32mb</code>:</strong> about 10 MiB for all 10,000 cards at roughly 1,060 bytes each, about 8 MiB for Redis’s bookkeeping and Glaze’s connections, and room for bursts of replies and for growth.</li>
-<li><strong><code>maxmemory-clients 50%</code>,</strong> 16 MiB for all clients: room for twice Glaze’s connections as they connect, measured with the cap on, so that Redis disconnects slow readers rather than evicting cards or cutting off Glaze. Look again before adding servers, or before a deploy that runs old and new pools side by side.</li>
+<li><strong><code>maxmemory 32mb</code>:</strong> about 10 MiB for all 10,000 cards at roughly 1,060 bytes each, 1 MiB for Redis’s own memory and room for the full client cap beside them. It has to grow with the cards, to 40 MiB for the larger catalogue.</li>
+<li><strong><code>maxmemory-clients 16mb</code>:</strong> room for twice Glaze’s connections as they connect, measured with the cap on, so that Redis disconnects slow readers and not Glaze. Look again before adding servers, or before a deploy that runs old and new pools side by side.</li>
 <li><strong><code>allkeys-lru</code>,</strong> so that any card may be evicted and a forgotten expiry can’t jam the cache. With 30-second copies the policy barely matters; with long-lived copies or regular scans, replay your traffic through LRU and an LFU or admission-based policy.</li>
 <li><strong>The price feed kept out of the card budget.</strong></li>
 <li><strong>A machine sized from measured peaks of the whole process,</strong> since a stalled replica took a 32 MiB cache to 144 MiB.</li>
@@ -250,7 +252,7 @@ evicted_keys:0                    # keys removed to make room, valid or already 
 <h2 id="sources">Sources and further reading</h2>
 <p id="numbers"><strong>About the numbers.</strong> Glaze, its products, its traffic, the 30-second lifetime and the 20 ms card build are invented. The traffic model gives 10,000 products with popularity in proportion to one over each product’s rank, the mug at 250 card requests a second, about 2,450 in all, independent requests, and every copy lasting exactly 30 seconds. It counts each product’s usual card, in English and pounds at public prices; the rarer variants, in other languages, currencies and prices, add a few per cent of keys and builds. It leaves out deletes caused by changes, which for a card showing “in stock” add less than one build a second. The price feed, the export, the hour-long copies, the larger catalogue, the connections and the 32 MiB budget were chosen for this article.</p>
 <p>The working set, the curve, the policy comparisons, the export, the savings per byte and the larger catalogue are simulated, not measured. The simulation replays 330 seconds of requests, discards the first 30, and counts room as places in memory. It implements exact LRU, Belady’s optimum, imitations of Redis’s sampled LRU and LFU, and a simplified Window TinyLFU. It removes expired copies promptly, which Redis does not, so its curve is slightly kinder than a real server’s.</p>
-<p>Results described as measured, or as seen in a test, come from two runs of the same script on 2 December 2026, and the tests of <code>maxmemory-clients</code> with Glaze’s connections open from two runs of a second script on 11 December 2026, all on a shared virtual machine, against a disposable Redis 7.0.15 with the jemalloc 5.3.0 allocator, persistence off and, for the replica test, a replica on the same machine. Byte counts are specific to that version and allocator; Redis 8 and Valkey store keys differently. The scripts and their output are kept with this article’s working files.</p>
+<p>Results described as measured, or as seen in a test, come from two runs of the same script on 2 December 2026, and the tests of <code>maxmemory-clients</code> with Glaze’s connections open from three runs of a second script on 11 December 2026, all on a shared virtual machine, against a disposable Redis 7.0.15 with the jemalloc 5.3.0 allocator, persistence off and, for the replica test, a replica on the same machine. Byte counts are specific to that version and allocator; Redis 8 and Valkey store keys differently. The scripts and their output are kept with this article’s working files.</p>
 <ul>
 <li>Redis documentation: <a href="https://redis.io/docs/latest/develop/reference/eviction/">Key eviction</a> (<code>maxmemory</code>, the policies, the buffers left out of the count, the approximated LRU and the LFU settings), <a href="https://redis.io/docs/latest/develop/reference/clients/">Redis client handling</a> (output buffer limits and client eviction with <code>maxmemory-clients</code>), <a href="https://redis.io/docs/latest/commands/memory-usage/">MEMORY USAGE</a>, <a href="https://redis.io/docs/latest/commands/info/">INFO</a>, <a href="https://redis.io/docs/latest/commands/object-freq/">OBJECT FREQ</a> and <a href="https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/memory-optimization/">Memory optimization</a> (provisioning for peak memory, fragmentation, and the cost of an expiry).</li>
 <li>Redis 7.0.15 source: <a href="https://github.com/redis/redis/blob/7.0.15/src/evict.c">evict.c</a> (the sampled eviction pool of 16, the one-second LRU clock, the LFU counter and its decay, the memory counted against the limit, and an eviction counter that counts every key removed, expired or not), <a href="https://github.com/redis/redis/blob/7.0.15/src/server.c">server.c</a> (the check against the limit, and eviction if over it, before each command), <a href="https://github.com/redis/redis/blob/7.0.15/src/expire.c">expire.c</a> (active expiry, which walks the keys with an expiry and repeats while more than about a tenth of those examined had expired) and <a href="https://github.com/redis/redis/blob/7.0.15/redis.conf">redis.conf</a> (<code>maxmemory-clients</code>, and active defragmentation, which needs Redis’s bundled jemalloc).</li>

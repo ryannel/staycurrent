@@ -81,6 +81,8 @@ export const measured = {
   // 50% with 24 slow readers: 16 disconnected, no card evicted, all 200 connections kept.
   clientCap: { poolOpening: 7549696, fivePercentPoolKept: 43, uncapped: { readers: 24, firstEvictionAt: 17, held: 3441 },
     half: { readers: 24, disconnected: 16, evicted: 0, poolKept400: 400, poolKept460: 445 } },
+  // lab-clients-output-3.txt: 20,000 cards, cap 16mb, 24 slow readers. Under maxmemory 32mb
+  // 5,310 cards were evicted; under 40mb, 16 readers were disconnected and none was.
   snapshotCow: 13492224, snapshotUsed: 33332624, // K
   churn: { full: { used: 102286688, rss: 110080000 }, half: { used: 52737088, rss: 110080000, frag: 1.94 }, refilled: { used: 68716576, rss: 121352192 }, purged: { rss: 121352192 } }, // L
 };

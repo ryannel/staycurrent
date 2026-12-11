@@ -11,6 +11,8 @@ Usage: python lab-clients.py <port> <work dir> <cap[:cards saved[:slow readers]]
 Output: lab-clients-output.txt, from: bash lab-clients.sh <work dir> <python> 5%:10000:8 0:10000:24 25%:10000:8 25%:10000:24
 and lab-clients-output-2.txt (same day, second run), from:
   bash lab-clients.sh <work dir> <python> 25%:10000:0:230 50%:10000:8 50%:10000:24 50%:10000:0:400 50%:10000:0:460
+and lab-clients-output-3.txt (same day, the grown catalogue's 20,000 copies), from:
+  bash lab-clients.sh <work dir> <python> 16mb:20000:24:200:32mb 16mb:20000:24:200:40mb
 """
 import json, socket, sys, time
 import redis
@@ -66,12 +68,12 @@ def report(label, extra=""):
           f"cards held {r.dbsize()} evicted_keys {st['evicted_keys']} evicted_clients {st.get('evicted_clients')} "
           f"connected_clients {cl['connected_clients']}{extra}", flush=True)
 
-def run(cap, readers=8, per=4000, fill=40000, pool_size=200):
+def run(cap, readers=8, per=4000, fill=40000, pool_size=200, maxmemory='32mb'):
     r.flushall()
-    r.config_set("maxmemory", "32mb"); r.config_set("maxmemory-policy", "allkeys-lru")
+    r.config_set("maxmemory", maxmemory); r.config_set("maxmemory-policy", "allkeys-lru")
     r.config_set("maxmemory-clients", cap)
     r.config_resetstat()
-    print(f"\n== maxmemory-clients {cap} (maxmemory 32mb, allkeys-lru), {fill:,} cards saved, {readers} slow readers, {pool_size} pooled connections", flush=True)
+    print(f"\n== maxmemory-clients {cap} (maxmemory {maxmemory}, allkeys-lru), {fill:,} cards saved, {readers} slow readers, {pool_size} pooled connections", flush=True)
     base = r.info("memory")["used_memory"]
     pool = open_pool(pool_size)
     time.sleep(0.5)
@@ -101,8 +103,8 @@ def run(cap, readers=8, per=4000, fill=40000, pool_size=200):
     for s in socks + pool: s.close()
     time.sleep(0.5)
 
-# Arguments: cap[:cards saved[:slow readers[:pooled connections]]], e.g. 5% or 25%:10000:24
+# Arguments: cap[:cards saved[:slow readers[:pooled connections[:maxmemory]]]], e.g. 5% or 25%:10000:24
 for arg in sys.argv[3:]:
     cap, *rest = arg.split(":")
     run(cap, fill=int(rest[0]) if rest else 40000, readers=int(rest[1]) if len(rest) > 1 else 8,
-        pool_size=int(rest[2]) if len(rest) > 2 else 200)
+        pool_size=int(rest[2]) if len(rest) > 2 else 200, maxmemory=rest[3] if len(rest) > 3 else '32mb')

@@ -213,7 +213,7 @@ export const headroom = makeScene({
 // `full`: a full cache. Grey is Redis's own memory, blue the cards, amber the slow readers'
 // reply buffers. Each reply first lands past the limit; before the next command Redis
 // evicts cards to get back under it. Counts from lab-output-repair2.txt, J2.
-// `glaze`: Glaze's own budget, with room to spare, under maxmemory-clients 50%. Client
+// `glaze`: Glaze's own budget, with room to spare, under maxmemory-clients 50% (16 MiB, the same as 16mb). Client
 // memory, Glaze's 200 connections (plum) and the readers' buffers (amber), fills from the
 // bottom, so the 16 MiB cap is the bottom half of the grid, drawn as a dashed line. Each
 // reply counts in full while Redis builds it (computed, model.mjs replyBytes), then shrinks
@@ -330,16 +330,16 @@ function drawReplies(t, variant, small) {
 }
 const repliesAlts = {
   full: `A full cache under maxmemory 32 MiB holds ${fmt(R.full.cards)} cards. Eight slow readers arrive one at a time, each asking for ${fmt(R.perReply)} cards in one MGET and reading the reply slowly. Each reply waits in Redis’s output buffer, which counts against maxmemory, so each pushes the count past the limit, and before its next command Redis evicts cards to get back under it. Nobody saves anything, but when all eight are waiting their buffers hold ${MiB(R.waiting.buffers).toFixed(1)} MiB and Redis has evicted ${fmt(R.waiting.evicted)} cards, leaving ${fmt(R.waiting.held)}.`,
-  glaze: `Glaze’s own budget: maxmemory 32 MiB holding its ${fmt(G.full.cards)} cards and its ${G.pool} pooled connections, which count ${MiB(G.full.clients).toFixed(1)} MiB of client memory once settled, with maxmemory-clients at ${G.cap}, 16 MiB for all clients together. The same slow readers arrive. Each reply, about ${MiB(G.replyBytes).toFixed(1)} MiB, counts in full while Redis builds it; most of it then goes to the network, and about ${MiB(G.readers[0][0]).toFixed(1)} MiB stays. Seven readers fit under the cap. The eighth reply would take client memory past 16 MiB, so Redis disconnects that reader. No card is evicted, and all ${G.poolKept} of Glaze’s connections stay open.`,
+  glaze: `Glaze’s own budget: maxmemory 32 MiB holding its ${fmt(G.full.cards)} cards and its ${G.pool} pooled connections, which count ${MiB(G.full.clients).toFixed(1)} MiB of client memory once settled, with client memory capped at 16 MiB for all clients together (maxmemory-clients ${G.cap}). The same slow readers arrive. Each reply, about ${MiB(G.replyBytes).toFixed(1)} MiB, counts in full while Redis builds it; most of it then goes to the network, and about ${MiB(G.readers[0][0]).toFixed(1)} MiB stays. Seven readers fit under the cap. The eighth reply would take client memory past 16 MiB, so Redis disconnects that reader. No card is evicted, and all ${G.poolKept} of Glaze’s connections stay open.`,
 };
 export const replies = makeScene({
   title: 'Large replies and client buffers',
   duration: 14000,
   defaultVariant: 'full',
-  actions: [{ value: 'full', label: 'A full cache' }, { value: 'glaze', label: 'Glaze’s budget, capped at 50%' }],
+  actions: [{ value: 'full', label: 'A full cache' }, { value: 'glaze', label: 'Glaze’s budget, clients capped' }],
   draw: drawReplies,
   alt: repliesAlts.full,
   altFor: v => repliesAlts[v] ?? repliesAlts.full,
-  textAlternative: `A full cache: ${repliesAlts.full} Glaze’s budget, capped at 50%: ${repliesAlts.glaze}`,
+  textAlternative: `A full cache: ${repliesAlts.full} Glaze’s budget, clients capped: ${repliesAlts.glaze}`,
   caption: 'Eight slow readers arrive at a test Redis 7.0.15 server, measured: first a full cache, then Glaze’s own budget with its connections open and client memory capped. The dashed outline is maxmemory, and each square is a quarter of a MiB, so the counts are rounded.',
 });
