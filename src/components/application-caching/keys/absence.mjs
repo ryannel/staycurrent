@@ -1,5 +1,5 @@
 // Figure 8: caching absence. Five requests in turn. Without cached absence, every
-// request for the teapot north no longer sells reaches the database. With it, the
+// request for the teapot Glaze no longer sells reaches the database. With it, the
 // first saves "not found" and the rest hit it. The third variant is the mistake: the
 // database times out on a fill for the mug, the code saves the timeout as "not found",
 // and the next customers are told the mug does not exist.
@@ -48,7 +48,7 @@ function draw(t, variant, small) {
       if (v.timeout) {
         // The read waits, then gives up. The code turns the timeout into "no rows".
         if (now >= reach && now < reach + 1.1) s += text(...dbNote, 'waiting…', { size: 16, colour: '--muted' });
-        if (now >= reach + 1.1) s += chip(...dbNote, 'timed out after 0.5 s', '--miss', { size, opacity: phase(now, reach + 1.1, reach + 1.4) });
+        if (now >= reach + 1.1) s += chip(...dbNote, 'timed out after 50 ms', '--miss', { size, opacity: phase(now, reach + 1.1, reach + 1.4) });
         back = reach + 1.4;
         if (now >= back - 0.2) s += text(small ? 16 : S[0], S[1] + (small ? 84 : 86), 'timeout read as no rows', { size: 16, colour: '--miss', anchor: small ? 'start' : 'middle' });
       } else {
@@ -77,9 +77,9 @@ function draw(t, variant, small) {
 }
 
 const alts = {
-  none: 'Five requests, one after another, for a teapot north no longer sells. Each misses the cache, the database finds no rows, and the customer is told not found. Five requests, five database reads.',
+  none: 'Five requests, one after another, for a teapot Glaze no longer sells. Each misses the cache, the database finds no rows, and the customer is told not found. Five requests, five database reads.',
   cached: 'The same five requests, with absence cached. The first misses, the database finds no rows, and the server saves “teapot: not found” in the cache. The next four hit that entry and are told not found without reaching the database. One database read.',
-  timeout: 'Five requests for the mug. The first misses and asks the database, which is overloaded; the read waits and times out after half a second. The code treats the timeout as no rows and saves “mug: not found”. The next four customers hit that entry and are told the mug does not exist, although it does.',
+  timeout: 'Five requests for the mug. The first misses and asks the database, which is overloaded; the read waits and times out after 50 milliseconds. The code treats the timeout as no rows and saves “mug: not found”. The next four customers hit that entry and are told the mug does not exist, although it does.',
 };
 
 export const absence = makeScene({
@@ -91,5 +91,5 @@ export const absence = makeScene({
   alt: alts.none,
   altFor: v => alts[v] ?? alts.none,
   textAlternative: `${alts.none} ${alts.cached} ${alts.timeout}`,
-  caption: 'Saving “not found” spares the database from repeated requests for something that does not exist. Saving a timeout the same way turns one slow query into a missing product.',
+  caption: 'Five requests in a row. Caching “not found” saves the database from looking up a teapot that doesn’t exist again and again. Saving a timeout the same way tells customers the mug doesn’t exist.',
 });

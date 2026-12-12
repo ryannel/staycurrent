@@ -66,6 +66,6 @@ export const scene = {
   title: 'Type in motion',
   duration: 10000,
   alt: 'App A misses the empty cache, reads the source, builds a £20 card and saves a copy. The next request hits that saved copy and returns the same £20 answer with no source read.',
-  caption: 'App A performs the reads, builds the card and saves the copy. A later hit reuses it: the same £20 answer, with no second source read. The key P7 is shortened for north’s English card in GBP; timing is illustrative.',
+  caption: 'App A performs the reads, builds the card and saves the copy. A later hit reuses it: the same £20 answer, with no second source read. The key P7 is shortened for Glaze’s English card in GBP; timing is illustrative.',
   render
 };

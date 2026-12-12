@@ -71,6 +71,6 @@ function render(t) {
 export const scene = {
  title:'Paper and motion', duration:10000,
  alt:'App A misses an empty cache, reads the source’s P7 facts and builds a £20 blue-mug display card. A second sheet is saved in the cache. The next request reuses that sheet along the short route, leaving the source-read count at one.',
- caption:'App A turns source facts into a product card, then keeps a copy. The next request reuses the copy. North’s English P7 card in GBP; distances and timing are illustrative.',
+ caption:'App A turns source facts into a product card, then keeps a copy. The next request reuses the copy. Glaze’s English P7 card in GBP; distances and timing are illustrative.',
  render
 };

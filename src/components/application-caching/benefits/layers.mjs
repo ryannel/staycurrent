@@ -92,5 +92,5 @@ export const layers = makeScene({
   alt: 'A hundred requests sorted by where each is answered.',
   altFor: v => alts[v] ?? alts.layered,
   textAlternative: `${alts.local} ${alts.shared} ${alts.layered} The shared cache’s own hit ratio falls from 91% to 83% when the local layer is in front, although the database receives the same 9 requests in 100.`,
-  caption: 'Each request tries the server’s memory, then the shared cache, then the database, and stops where it is answered. Compare what reaches the database, not each layer’s own hit ratio.',
+  caption: 'Each request tries the server’s memory, then the shared cache, then the database, and stops where it is answered. Choose a placement to see where 100 requests end up.',
 });

@@ -12,15 +12,15 @@ const FRENCH = new Set([14, 47, 84]);
 
 // Lanes for each variant: a label and the view times that build that lane's keys.
 const variants = {
-  shop: { lanes: [{ label: 'card:north:bowl', times: VIEWS }], tally: ['5 of 8 hit', '3 builds'] },
+  shop: { lanes: [{ label: 'card:glaze:bowl', times: VIEWS }], tally: ['5 of 8 hit', '3 builds'] },
   language: {
     lanes: [
-      { label: 'card:north:bowl:en-GB', times: VIEWS.filter(t => !FRENCH.has(t)) },
-      { label: 'card:north:bowl:fr-FR', times: VIEWS.filter(t => FRENCH.has(t)), french: true },
+      { label: 'card:glaze:bowl:en-GB', times: VIEWS.filter(t => !FRENCH.has(t)) },
+      { label: 'card:glaze:bowl:fr-FR', times: VIEWS.filter(t => FRENCH.has(t)), french: true },
     ],
     tally: ['2 of 8 hit', '6 builds'],
   },
-  customer: { lanes: [{ label: 'card:north:bowl:<customer>', times: VIEWS, perView: true }], tally: ['0 of 8 hit', '8 builds'] },
+  customer: { lanes: [{ label: 'card:glaze:bowl:<customer>', times: VIEWS, perView: true }], tally: ['0 of 8 hit', '8 builds'] },
 };
 
 function draw(t, variant, small) {
@@ -93,8 +93,8 @@ function draw(t, variant, small) {
 }
 
 const alts = {
-  shop: 'Ninety seconds of views of north’s bowl under one key per shop, card:north:bowl. Eight views arrive, at 3, 14, 24, 38, 47, 61, 70 and 84 seconds; those at 14, 47 and 84 come from French readers. Each copy lives 30 seconds. The views at 3, 38 and 70 seconds miss and build the card; the other five hit. Five of eight hit, three builds.',
-  language: 'The same eight views, with the language in the key. The English key, card:north:bowl:en-GB, gets the views at 3, 24, 38, 61 and 70 seconds: those at 3, 38 and 70 miss, and 24 and 61 hit. The French key, card:north:bowl:fr-FR, gets the views at 14, 47 and 84 seconds; they are more than 30 seconds apart, so each French copy expires unread and all three miss. Two of eight hit, six builds.',
+  shop: 'Ninety seconds of views of Glaze’s bowl under one key per shop, card:glaze:bowl. Eight views arrive, at 3, 14, 24, 38, 47, 61, 70 and 84 seconds; those at 14, 47 and 84 come from French readers. Each copy lives 30 seconds. The views at 3, 38 and 70 seconds miss and build the card; the other five hit. Five of eight hit, three builds.',
+  language: 'The same eight views, with the language in the key. The English key, card:glaze:bowl:en-GB, gets the views at 3, 24, 38, 61 and 70 seconds: those at 3, 38 and 70 miss, and 24 and 61 hit. The French key, card:glaze:bowl:fr-FR, gets the views at 14, 47 and 84 seconds; they are more than 30 seconds apart, so each French copy expires unread and all three miss. Two of eight hit, six builds.',
   customer: 'The same eight views, with the customer in the key. Every view is from a different customer, so every view has its own key and misses, and each copy expires 30 seconds later without being read. None of eight hit, eight builds.',
 };
 
@@ -107,5 +107,5 @@ export const split = makeScene({
   alt: alts.shop,
   altFor: v => alts[v] ?? alts.shop,
   textAlternative: `${alts.shop} ${alts.language} ${alts.customer}`,
-  caption: 'The bowl’s eight views in a minute and a half, with each copy living 30 seconds. Each part added to the key divides the same views between more keys, and fewer of them find a copy.',
+  caption: 'Eight views of Glaze’s bowl in a minute and a half, with each cached copy living 30 seconds. With each part added to the key, the same views are spread over more keys and fewer of them find a copy an earlier view left behind.',
 });

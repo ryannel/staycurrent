@@ -15,7 +15,7 @@ from fill_token import Fill, plain_fill
 
 
 # <test>
-KEY = "card:north:mug"
+KEY = "card:glaze:mug"
 
 
 @pytest.fixture

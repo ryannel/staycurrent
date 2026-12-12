@@ -73,6 +73,6 @@ export const trace = makeScene({
   duration: D * 1000,
   draw,
   alt: 'A trace of one request for the mug’s card. Name and price take 0.2 ms, stock 0.8 ms, the rating summary 6.5 ms, the delivery promise 10.5 ms and assembling the card 2.0 ms, 20 ms in all. A card hit replaces all of it with a 0.4 ms lookup.',
-  textAlternative: 'The spans run one after another along a 20 ms axis. Name and price, one row read by primary key from the database: 0.2 ms. Stock level, one row from the database: 0.8 ms. Rating summary, the average of the mug’s 3,112 reviews, calculated by the database: 6.5 ms. Delivery promise, a call to the delivery service: 10.5 ms. Assembling the card in the server: 2.0 ms. In total, 20 ms. Below the trace, a card hit is a single 0.4 ms lookup in the cache that skips all five spans.',
-  caption: 'The spans of one request for the mug’s card, in the order they ran. The delivery service and the rating summary take most of the time; the product row is a hundredth of it.',
+  textAlternative: 'The spans run one after another along a 20 ms axis. Name and price, one row read by primary key from the database: 0.2 ms. Stock, one row from the database: 0.8 ms. Rating summary, the average of the mug’s 3,112 reviews, calculated by the database: 6.5 ms. Delivery promise, a call to the delivery service: 10.5 ms. Assembling the card in the server: 2.0 ms. In total, 20 ms. Below the trace, a card hit is a single 0.4 ms lookup in the cache that skips all five spans.',
+  caption: 'The spans of one request for the mug’s card, in the order they ran. Most of the time goes on the delivery service and the rating summary.',
 });

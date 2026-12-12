@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Run every branch of north_cache.py against a real Redis and a real PostgreSQL.
+"""Run every branch of glaze_cache.py against a real Redis and a real PostgreSQL.
 
 The lab starts its own disposable Redis and PostgreSQL servers in a temporary
 directory, checks it is talking to them and nothing else, runs each case with
 assertions, and removes both servers and their files when it finishes.
 
-    python north_lab.py                     # every case, about fifteen seconds
-    python north_lab.py --library-defaults  # also stall a client left at its defaults
+    python glaze_lab.py                     # every case, about fifteen seconds
+    python glaze_lab.py --library-defaults  # also stall a client left at its defaults
                                             # (adds about a minute)
 
 Run it without Python's -O option, so the assertions stay active. It refuses to run
@@ -32,14 +32,14 @@ from pathlib import Path
 import psycopg
 import redis
 
-import north_cache as nc
-from north_cache import Absent, CardCache, CardContext, Found, Unavailable
+import glaze_cache as gcache
+from glaze_cache import Absent, CardCache, CardContext, Found, Unavailable
 
 RESULTS = []
 
 
 def mug(**changes):
-    parts = dict(shop="north", product="mug", locale="en-GB", currency="GBP",
+    parts = dict(shop="glaze", product="mug", locale="en-GB", currency="GBP",
                  audience="public")
     parts.update(changes)
     return CardContext(**parts)
@@ -182,24 +182,24 @@ def seed(dsn):
     with psycopg.connect(dsn) as conn:
         conn.execute(SCHEMA)
         for product, (en, fr, gbp, eur) in PRODUCTS.items():
-            conn.execute("insert into products values ('north', %s)", [product])
-            conn.execute("insert into product_names values ('north', %s, 'en-GB', %s),"
-                         " ('north', %s, 'fr-FR', %s)", [product, en, product, fr])
+            conn.execute("insert into products values ('glaze', %s)", [product])
+            conn.execute("insert into product_names values ('glaze', %s, 'en-GB', %s),"
+                         " ('glaze', %s, 'fr-FR', %s)", [product, en, product, fr])
             trade = "16.00" if product == "mug" else gbp
             trade_eur = "18.40" if product == "mug" else eur
-            conn.execute("insert into prices values ('north', %s, 'GBP', 'public', %s),"
-                         " ('north', %s, 'EUR', 'public', %s), ('north', %s, 'GBP', 'trade', %s),"
-                         " ('north', %s, 'EUR', 'trade', %s)",
+            conn.execute("insert into prices values ('glaze', %s, 'GBP', 'public', %s),"
+                         " ('glaze', %s, 'EUR', 'public', %s), ('glaze', %s, 'GBP', 'trade', %s),"
+                         " ('glaze', %s, 'EUR', 'trade', %s)",
                          [product, gbp, product, eur, product, trade, product, trade_eur])
-        conn.execute("insert into products values ('south', 'mug')")
-        conn.execute("insert into product_names values ('south', 'mug', 'en-GB', 'Blue mug')")
-        conn.execute("insert into prices values ('south', 'mug', 'GBP', 'public', 18.00)")
+        conn.execute("insert into products values ('trove', 'mug')")
+        conn.execute("insert into product_names values ('trove', 'mug', 'en-GB', 'Blue mug')")
+        conn.execute("insert into prices values ('trove', 'mug', 'GBP', 'public', 18.00)")
 
 
 @contextmanager
 def patched_fetch(after=None, before=None):
     """Run something in the middle of a fill, to schedule a race exactly."""
-    real = nc.fetch_cards
+    real = gcache.fetch_cards
 
     def fetch(db, contexts, limit):
         if before:
@@ -208,19 +208,19 @@ def patched_fetch(after=None, before=None):
         if after:
             after()
         return result
-    nc.fetch_cards = fetch
+    gcache.fetch_cards = fetch
     try:
         yield
     finally:
-        nc.fetch_cards = real
+        gcache.fetch_cards = real
 
 
 # ---- The cases --------------------------------------------------------------------
 def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
-    db = nc.make_db(pg.dsn)
-    client = nc.make_redis("127.0.0.1", r.port)
+    db = gcache.make_db(pg.dsn)
+    client = gcache.make_redis("127.0.0.1", r.port)
     cards = CardCache(client, db)
-    key = nc.card_key(mug())
+    key = gcache.card_key(mug())
 
     def fresh():
         plain.flushall()
@@ -257,7 +257,7 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     assert cards.counts["miss"] == 1 and cards.counts["hit"] == 1
     assert cards.counts["fill"] == 1 and cards.counts["saved"] == 1
     stored = json.loads(plain.get(key))
-    assert stored["context"] == ["north", "mug", "en-GB", "GBP", "public"]
+    assert stored["context"] == ["glaze", "mug", "en-GB", "GBP", "public"]
     pttl = plain.pttl(key)
     assert 26000 < pttl <= 30000, pttl     # 27 to 30 s, jittered, less the time since
     if monitor:
@@ -276,13 +276,13 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     assert len(ours) == 1, ours
     report("one client", "50 requests shared 1 connection from the pool")
 
-    # 3. A south customer gets south's card, and a trade customer the trade card.
-    south = cards.card(mug(shop="south"))
+    # 3. A Trove customer gets Trove's card, and a trade customer the trade card.
+    trove = cards.card(mug(shop="trove"))
     trade = cards.card(mug(audience="trade"))
     french = cards.card(mug(locale="fr-FR", currency="EUR"))
-    assert south.card["price"] == "18.00" and trade.card["price"] == "16.00"
+    assert trove.card["price"] == "18.00" and trade.card["price"] == "16.00"
     assert french.card == {"name": "Mug bleu", "price": "23.00", "currency": "EUR"}
-    report("keys", "south £18.00, trade £16.00, French €23.00, each under its own key")
+    report("keys", "Trove £18.00, trade £16.00, French €23.00, each under its own key")
 
     # 4. Cached absence: the teapot is asked for twice, the database once.
     fresh()
@@ -290,7 +290,7 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     a, b = cards.card(teapot), cards.card(teapot)
     assert a == Absent() and b == Absent()
     assert cards.counts["fill"] == 1 and cards.counts["absent"] == 1
-    absent_ttl = plain.pttl(nc.card_key(teapot))
+    absent_ttl = plain.pttl(gcache.card_key(teapot))
     assert 9000 < absent_ttl <= 10000
     report("cached absence", f"teapot not found, kept {absent_ttl / 1000:.1f} s; "
            "the second request did not reach the database")
@@ -298,7 +298,7 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     # 5. A format the code does not know, under its own key (a format change made
     #    without bumping the v1 in the key): refused, and left in place.
     fresh()
-    newer = '{"format":2,"context":["north","mug","en-GB","GBP","public"],' \
+    newer = '{"format":2,"context":["glaze","mug","en-GB","GBP","public"],' \
             '"found":true,"card":{"name":"Blue mug","price_pence":2000}}'
     plain.set(key, newer, ex=30)
     got = cards.card(mug())
@@ -310,17 +310,17 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
 
     # 6. An entry whose context does not match its key is unusable too.
     fresh()
-    wrong = '{"format":1,"context":["south","mug","en-GB","GBP","public"],' \
+    wrong = '{"format":1,"context":["trove","mug","en-GB","GBP","public"],' \
             '"found":true,"card":{"name":"Blue mug","price":"18.00","currency":"GBP"}}'
     plain.set(key, wrong, ex=30)
     assert cards.card(mug()).card["price"] == "20.00"
     assert cards.counts["unusable"] == 1
-    report("context check", "an entry naming south's context under north's key was refused")
+    report("context check", "an entry naming Trove's context under Glaze's key was refused")
 
     # 6b. An entry older than the card's 30 seconds, counted from its database read, is
     #     never served, whatever its TTL says (a restored snapshot, a clock gone wrong).
     fresh()
-    old = nc.stored(mug(), Found({"name": "Blue mug", "price": "18.00", "currency": "GBP"}),
+    old = gcache.stored(mug(), Found({"name": "Blue mug", "price": "18.00", "currency": "GBP"}),
                     time.time() - 31)
     plain.set(key, old, ex=30)
     assert cards.card(mug()).card["price"] == "20.00"
@@ -331,14 +331,14 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     # 7. The late save: the overview's unguarded sketch, then the guarded read path,
     #    with the price change run inside the fill, between the read and the save.
     def change(amount):
-        return lambda: nc.change_price(db, cards, "north", "mug", "GBP", "public", amount)
+        return lambda: gcache.change_price(db, cards, "glaze", "mug", "GBP", "public", amount)
 
     def sketch(c):                                  # the overview's few lines
-        saved = plain.get(nc.card_key(c))
+        saved = plain.get(gcache.card_key(c))
         if saved is not None:
             return json.loads(saved)["card"]
-        [answer] = nc.fetch_cards(db, [c], 0.05)
-        plain.set(nc.card_key(c), nc.stored(c, answer, time.time()), ex=30)
+        [answer] = gcache.fetch_cards(db, [c], 0.05)
+        plain.set(gcache.card_key(c), gcache.stored(c, answer, time.time()), ex=30)
         return answer.card
 
     fresh()
@@ -376,11 +376,11 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     # 9. A holder that dies: waiters give up at their deadline without reading the
     #    database, and the first request after the token lapses fills.
     fresh()
-    assert plain.eval(nc.RESERVE, 1, key, "d" * 40, 200) == 1   # reserved, then gone
+    assert plain.eval(gcache.RESERVE, 1, key, "d" * 40, 200) == 1   # reserved, then gone
     gave_up, gave_up_ms = took(lambda: cards.card(mug()))
     assert isinstance(gave_up, Unavailable), gave_up
     assert cards.counts["wait gave up"] == 1 and cards.counts["fill"] == 0
-    assert gave_up_ms < nc.CARD_DEADLINE * 1000, gave_up_ms
+    assert gave_up_ms < gcache.CARD_DEADLINE * 1000, gave_up_ms
     time.sleep(0.2)
     assert cards.card(mug()).card["price"] == "20.00" and cards.counts["saved"] == 1
     report("dead holder", f"a waiter gave up after {gave_up_ms:.0f} ms with no database read; "
@@ -423,13 +423,13 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     locker = psycopg.connect(pg.dsn)
     locker.execute("lock table prices in access exclusive mode")
     outcome, outcome_ms = took(lambda: cards.card(spoon))
-    held_after = plain.get(nc.card_key(spoon))
+    held_after = plain.get(gcache.card_key(spoon))
     locker.rollback()
     locker.close()
     assert isinstance(outcome, Unavailable), outcome
     assert cards.counts["fill failed"] == 1 and cards.counts["released"] == 1
     assert held_after is None, held_after                          # no placeholder left
-    assert outcome_ms < nc.CARD_DEADLINE * 1000, outcome_ms
+    assert outcome_ms < gcache.CARD_DEADLINE * 1000, outcome_ms
     retry, retry_ms = took(lambda: cards.card(spoon))
     assert retry.card["price"] == "4.00" and cards.counts["saved"] == 1
     report("failed fill", f"the database timed out: Unavailable after {outcome_ms:.0f} ms, "
@@ -443,7 +443,7 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
         holder.start()
         entered.acquire(timeout=2)                     # the bowl's fill holds the slot
         refused, refused_ms = took(lambda: cards.card(mug(product="vase")))
-        vase_after = plain.get(nc.card_key(mug(product="vase")))
+        vase_after = plain.get(gcache.card_key(mug(product="vase")))
         patient = CardCache(client, db, slot_wait=0.5)  # waiters that may wait longer,
         waiters = [threading.Thread(target=lambda p=p: took(lambda: patient.card(mug(product=p))))
                    for p in ("jug", "plate")]          # so the queue can be seen full
@@ -458,7 +458,7 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
             t.join()
     assert isinstance(refused, Unavailable) and cards.counts["fill refused: no slot"] == 1
     assert vase_after is None and cards.counts["released"] == 1   # refused: let go at once
-    assert nc.SLOT_WAIT * 1000 - 1 <= refused_ms < nc.SLOT_WAIT * 1000 + 20, refused_ms
+    assert gcache.SLOT_WAIT * 1000 - 1 <= refused_ms < gcache.SLOT_WAIT * 1000 + 20, refused_ms
     assert isinstance(full, Unavailable) and patient.counts["fill refused: queue full"] == 1
     assert full_ms < 5, full_ms
     report("refused fill", f"with the slot busy, a fill waited {refused_ms:.0f} ms, was refused "
@@ -472,14 +472,14 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     with patched_fetch(before=pg.pause):
         stalled_db, stalled_db_ms = took(lambda: cards.card(bowl))
     meanwhile, meanwhile_ms = took(lambda: cards.card(mug(product="jug")))
-    held_bowl = plain.get(nc.card_key(bowl))
+    held_bowl = plain.get(gcache.card_key(bowl))
     pg.resume()
     assert isinstance(stalled_db, Unavailable), stalled_db
-    assert stalled_db_ms < nc.CARD_DEADLINE * 1000, stalled_db_ms
+    assert stalled_db_ms < gcache.CARD_DEADLINE * 1000, stalled_db_ms
     assert held_bowl is None                                   # the token was released
     # The slot was free for the next miss, which met the same stalled database and
     # was cut off at its limit too, instead of being refused for want of a slot.
-    assert isinstance(meanwhile, Unavailable) and meanwhile_ms < nc.CARD_DEADLINE * 1000
+    assert isinstance(meanwhile, Unavailable) and meanwhile_ms < gcache.CARD_DEADLINE * 1000
     assert cards.counts["fill failed"] == 2 and cards.counts["fill refused: no slot"] == 0
     time.sleep(0.3)
     assert cards.card(bowl).card["price"] == "24.00"           # the pool recovered
@@ -493,7 +493,7 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     r.pause()
     stalled = [took(lambda: cards.card(mug())) for _ in range(8)]
     # After the cool-off, with Redis still frozen, only one call tries it again.
-    time.sleep(nc.COOL_OFF + 0.05)
+    time.sleep(gcache.COOL_OFF + 0.05)
     tried_before = cards.counts["cache timeout"]
     burst = []
     workers = [threading.Thread(target=lambda: burst.append(took(lambda: cards.card(mug()))))
@@ -506,13 +506,13 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     r.resume()
     assert all(isinstance(a, Found) and a.card["price"] == "20.00" for a, _ in stalled)
     slowest = max(t for _, t in stalled)
-    assert slowest < nc.CARD_DEADLINE * 1000, slowest
-    assert cards.counts["cache timeout"] >= nc.ERRORS_IN_A_ROW
+    assert slowest < gcache.CARD_DEADLINE * 1000, slowest
+    assert cards.counts["cache timeout"] >= gcache.ERRORS_IN_A_ROW
     assert cards.counts["cache skipped"] >= 1
     assert probes == 1, probes
     timings = [round(t, 1) for _, t in stalled]
     burst_ms = sorted(round(t, 1) for _, t in burst)
-    time.sleep(nc.COOL_OFF + 0.05)
+    time.sleep(gcache.COOL_OFF + 0.05)
     # After the stall: every product reads back its own card (no reply mix-ups).
     for p in PRODUCTS:
         back = cards.card(mug(product=p))
@@ -525,8 +525,8 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     # 16. No free pooled connection: counted apart, and not held against Redis.
     fresh()
     one = redis.Redis(connection_pool=redis.BlockingConnectionPool(
-        host="127.0.0.1", port=r.port, max_connections=1, timeout=nc.POOL_WAIT,
-        socket_timeout=nc.CACHE_REPLY, protocol=2))
+        host="127.0.0.1", port=r.port, max_connections=1, timeout=gcache.POOL_WAIT,
+        socket_timeout=gcache.CACHE_REPLY, protocol=2))
     narrow = CardCache(one, db)
     taken = one.connection_pool.get_connection()      # a burst holds the only connection
     busy = [narrow.card(mug()) for _ in range(6)]
@@ -545,7 +545,7 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     assert all(isinstance(a, Found) for a, _ in down)
     down_ms = [round(t, 1) for _, t in down]
     r.start()
-    time.sleep(nc.COOL_OFF + 0.05)
+    time.sleep(gcache.COOL_OFF + 0.05)
     cards.card(mug())
     assert plain_after(r).get(key) is not None
     report("Redis down", f"connection refused, cards served from the database in {down_ms} ms; "
@@ -578,7 +578,7 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     with patched_fetch(before=lambda: (_ for _ in ()).throw(psycopg.OperationalError("down"))):
         partial = cards.cards(listed)
     assert partial == [None] * 5 and cards.counts["released"] == 5
-    assert all(plain.get(nc.card_key(c)) is None for c in listed)
+    assert all(plain.get(gcache.card_key(c)) is None for c in listed)
     report("many cards", "one MGET, one database query for the 3 missing, 3 saves in one "
            "pipeline; the repeat was all hits; a refused batch released its 5 tokens and "
            "left those cards to the page", commands=batch_trace)
@@ -590,21 +590,21 @@ def run_cases(r: RedisServer, pg: PostgresServer, plain: redis.Redis, args):
     for v in variants:
         cards.card(v)
     assert plain.dbsize() == 8
-    assert nc.change_price(db, cards, "north", "mug", "GBP", "public", "22.00")
+    assert gcache.change_price(db, cards, "glaze", "mug", "GBP", "public", "22.00")
     assert plain.dbsize() == 0
     assert cards.card(mug()).card["price"] == "22.00"
-    nc.change_price(db, cards, "north", "mug", "GBP", "public", "20.00")
+    gcache.change_price(db, cards, "glaze", "mug", "GBP", "public", "20.00")
     fresh()
-    real = nc.LIVE_CARD_FORMATS
-    nc.LIVE_CARD_FORMATS = (1, 2)                     # a deploy from v1 to v2 is under way
+    real = gcache.LIVE_CARD_FORMATS
+    gcache.LIVE_CARD_FORMATS = (1, 2)                     # a deploy from v1 to v2 is under way
     try:
         cards.card(mug())
-        plain.set(nc.card_key(mug(), version=2), "a v2 card", ex=30)
-        assert nc.change_price(db, cards, "north", "mug", "GBP", "public", "22.00")
+        plain.set(gcache.card_key(mug(), version=2), "a v2 card", ex=30)
+        assert gcache.change_price(db, cards, "glaze", "mug", "GBP", "public", "22.00")
         assert plain.dbsize() == 0
     finally:
-        nc.LIVE_CARD_FORMATS = real
-        nc.change_price(db, cards, "north", "mug", "GBP", "public", "20.00")
+        gcache.LIVE_CARD_FORMATS = real
+        gcache.change_price(db, cards, "glaze", "mug", "GBP", "public", "20.00")
     report("update", "commit, then one DEL removed all 8 of the mug's cards, and during a "
            "deploy both v1 and v2 keys; the next request filled £22.00")
 
@@ -641,7 +641,7 @@ def main():
         sys.exit("Run this as an ordinary user: PostgreSQL refuses to run as root.")
     if not args.redis_server:
         sys.exit("redis-server was not found: pass --redis-server /path/to/redis-server")
-    directory = Path(tempfile.mkdtemp(prefix="north-lab-"))
+    directory = Path(tempfile.mkdtemp(prefix="glaze-lab-"))
     r = RedisServer(args.redis_server, args.redis_port or free_port(), directory)
     pg = PostgresServer(find_pg_bin(args.pg_bin), args.pg_port or free_port(), directory)
     try:

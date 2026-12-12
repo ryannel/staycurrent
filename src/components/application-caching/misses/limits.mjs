@@ -103,7 +103,7 @@ export const admission = makeScene({
   alt: admissionAlts.none,
   altFor: v => admissionAlts[v] ?? admissionAlts.none,
   textAlternative: `${admissionAlts.none} ${admissionAlts.limit}`,
-  caption: 'The cache has just emptied and misses for different cards arrive about two and a half a millisecond. Each square is a build in flight; the database runs 24 at full speed. Computed from the shop model.',
+  caption: 'The cache has just emptied, and misses for different cards arrive about two and a half every millisecond. Each square is a build in flight, and the database runs 24 at full speed.',
 });
 
 // ---- The shop model: an outage and a restart ----------------------------------------------
@@ -127,10 +127,10 @@ function chart(rows, { event, limit }, t, small, lines) {
   s += path(`M${X0} ${y(CAP)}H${X1}`, { colour: DB, width: 1.6, dash: '8 6' });
   // Reference labels sit at the left, before time 0, where the line of builds stays low.
   if (!small) s += text(X0 + 8, y(CAP) - 26, 'database at', { size: 15, colour: '--ink', weight: 600, anchor: 'start' });
-  s += text(X0 + (small ? 4 : 8), y(CAP) - 8, 'full speed', { size: small ? 14 : 15, colour: '--ink', weight: 600, anchor: 'start' });
+  s += text(X0 + (small ? 4 : 8), y(CAP) - 8, 'full speed', { size: small ? 13 : 15, colour: '--ink', weight: 600, anchor: 'start' });
   if (limit) {
     s += path(`M${X0} ${y(LIM)}H${X1}`, { colour: TOKEN, width: 1.6, dash: '3 4' });
-    s += text(X0 + (small ? 4 : 8), y(LIM) + 20, 'fill limit', { size: small ? 14 : 15, colour: '--ink', weight: 600, anchor: 'start' });
+    s += text(X0 + (small ? 4 : 8), y(LIM) + 20, 'fill limit', { size: small ? 13 : 15, colour: '--ink', weight: 600, anchor: 'start' });
   }
   let d = '';
   rows.forEach(([sec, load], i) => { if (sec <= sweep) d += `${d ? 'L' : 'M'}${x(sec + 0.125).toFixed(1)} ${y(Math.min(10, load)).toFixed(1)}`; });
@@ -150,7 +150,7 @@ function chart(rows, { event, limit }, t, small, lines) {
   }
   s += path(`M${X0} ${b1}H${X1}`, { colour: '--muted', width: 1.2 });
   // The event at time 0.
-  s += path(`M${x(0)} ${top - 10}V${b1}`, { colour: '--muted', width: 1.2, dash: '4 5' });
+  s += path(`M${x(0)} ${top - 10}V${mid}`, { colour: '--muted', width: 1.2, dash: '4 5' }) + path(`M${x(0)} ${b0}V${b1}`, { colour: '--muted', width: 1.2, dash: '4 5' });
   s += small ? text(X1, top - 30, event, { size: 15, colour: '--muted', anchor: 'end' }) : text(x(0) + 6, top - 10, event, { size: 15, colour: '--muted', anchor: 'start' });
   s += axis(X0, X1, axisY, [-5, 0, 5, 10, 15, 20], x, v => v ? `${v} s` : '0', { size: 15 });
   // Key.
@@ -184,7 +184,7 @@ export const restart = makeScene({
   alt: restartAlts.each,
   altFor: v => restartAlts[v] ?? restartAlts.each,
   textAlternative: `Every miss reads: ${restartAlts.each} One fill per key: ${restartAlts.lease} And a fill limit: ${restartAlts.limit}`,
-  caption: 'North’s cache restarts empty at time 0, in the shop model. The top line is card builds started; the bars show what each quarter second’s requests received. Computed, not measured.',
+  caption: 'Glaze’s cache restarts empty at time 0. The line shows how many card builds start, and the bars show what each quarter second’s requests got.',
 });
 
 const outageLines = {
@@ -204,5 +204,5 @@ export const outage = makeScene({
   alt: outageAlts.down,
   altFor: v => outageAlts[v] ?? outageAlts.down,
   textAlternative: `No limit: ${outageAlts.down} Fill limit: ${outageAlts.downlimit}`,
-  caption: 'North’s cache becomes unreachable at time 0, in the shop model. The top line is card builds started; the bars show what each quarter second’s requests received. Computed, not measured.',
+  caption: 'Glaze’s cache becomes unreachable at time 0. The line shows how many card builds start, and the bars show what each quarter second’s requests got.',
 });

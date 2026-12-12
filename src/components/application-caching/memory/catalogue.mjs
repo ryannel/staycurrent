@@ -89,9 +89,9 @@ export const workingset = makeScene({
   duration: 14000,
   defaultVariant: 'story',
   draw: drawWorkingSet,
-  alt: `North’s ${fmt(CARDS)} cards drawn as 400 squares of 25, most popular first. Over a minute of shop time the popular squares fill with copies at once and stay filled; quieter squares fill later and their copies keep expiring and coming back. At any moment about ${fmt(WORKING)} cards have a copy. The first two rows, the top 1,000 cards, receive ${pct(top1000)} of all requests.`,
+  alt: `Glaze’s ${fmt(CARDS)} cards drawn as 400 squares of 25, most popular first. Over a minute of shop time the popular squares fill with copies at once and stay filled; quieter squares fill later and their copies keep expiring and coming back. At any moment about ${fmt(WORKING)} cards have a copy. The first two rows, the top 1,000 cards, receive ${pct(top1000)} of all requests.`,
   textAlternative: `The cache starts empty. Within a fraction of a second every popular card has been asked for, built and saved, and because it is asked for again long before its 30 seconds run out, its copy is renewed on the first request after each expiry and is almost always there. Quieter cards are asked for once every few seconds or less, so their copies appear later, expire, and stay missing until the next request. For the first 30 seconds nothing expires, so the count climbs to nearly 8,000; at 30 seconds the first wave of copies expires together and the count falls back. After a minute the picture settles: about ${fmt(WORKING)} of the ${fmt(CARDS)} cards have a copy at any moment. The top 1,000 cards receive ${pct(top1000)} of all requests.`,
-  caption: 'North’s whole catalogue during its first minute with an empty cache, simulated. Each square follows one typical card from a group of 25 neighbours in popularity, and is filled while that card has a copy. The count overshoots at first, because nothing expires until 30 seconds have passed.',
+  caption: 'Glaze’s whole catalogue during its first minute with an empty cache, simulated. Each square follows one typical card from a group of 25 neighbours in popularity, and is filled while that card has a copy. The count overshoots at first, because nothing expires until 30 seconds have passed, and dips a little before it settles.',
 });
 
 // ---- What each amount of room serves -----------------------------------------------
@@ -154,7 +154,7 @@ function drawCurve(t, variant, small) {
   if (t >= 0.9) labels += outcomeLine(W, H, outcome, small);
   return svg(lines + labels, small, W, H);
 }
-const curveAlt = room => { const r = atRoom(room), o = atRoom(room, 'best'); return `With room for ${fmt(room)} cards at once, about ${MiB(room * measured.perCardWithExpiry).toFixed(1)} MiB of entries, a least-recently-used cache serves ${pct(r.hitRatio)} of north’s card requests and the database builds about ${fmt(r.builds)} cards a second; the best possible choice of what to keep would serve ${pct(o.hitRatio)}. With room for every card it serves ${pct(unlimited.hitRatio)}, which least recently used reaches at about the working set of ${fmt(WORKING)} cards.`; };
+const curveAlt = room => { const r = atRoom(room), o = atRoom(room, 'best'); return `With room for ${fmt(room)} cards at once, about ${MiB(room * measured.perCardWithExpiry).toFixed(1)} MiB of entries, a least-recently-used cache serves ${pct(r.hitRatio)} of Glaze’s card requests and the database builds about ${fmt(r.builds)} cards a second; the best possible choice of what to keep would serve ${pct(o.hitRatio)}. With room for every card it serves ${pct(unlimited.hitRatio)}, which least recently used reaches at about the working set of ${fmt(WORKING)} cards.`; };
 export const curve = makeScene({
   title: 'What room in memory serves',
   duration: 10000,
@@ -164,7 +164,7 @@ export const curve = makeScene({
   alt: curveAlt(3000),
   altFor: v => curveAlt(Number(v) || 3000),
   textAlternative: `Least recently used, by cards of room: ${simulated.curve.filter(p => [500, 1000, 2000, 3000, 4000, 5000, 6000, 7000].includes(p.room)).map(p => `${fmt(p.room)}: ${pct(p.lru.hitRatio)} served, ${fmt(p.lru.builds)} builds a second`).join('; ')}. The best possible policy, which knows every future request: ${simulated.curve.filter(p => [1000, 2000, 3000, 4000].includes(p.room)).map(p => `${pct(p.best.hitRatio)} at ${fmt(p.room)}`).join(', ')}, reaching the ceiling at about 4,000. Room for every card: ${pct(unlimited.hitRatio)}, ${fmt(unlimited.builds)} builds a second.`,
-  caption: 'The share of north’s card requests a cache serves, by how many cards its memory can hold at once, simulated. Move the slider to choose an amount of room. The dotted line across is the most the 30-second lifetime allows, and the dotted line up marks the working set.',
+  caption: 'The share of Glaze’s card requests a cache serves, by how many cards its memory can hold at once, simulated. Move the slider to choose an amount of room. The dotted line across is the most the 30-second lifetime allows, and the dotted line up marks the working set.',
 });
 
 // ---- Rechecking the budget after the catalogue grows --------------------------------
@@ -183,7 +183,7 @@ function drawRecheck(t, _v, small) {
   labels += text((X0 + X1) / 2, Y0 + 56, 'cards of room', { size: 15, colour: '--muted' });
   labels += text(X0 - 10, Y1 - 30, 'requests served from the cache', { size: 15, colour: '--muted', anchor: 'start' });
   lines += path(`M${x(ROOM)} ${Y1 - 6}V${Y0}`, { colour: '--muted', width: 1.4, dash: '4 4' });
-  labels += text(x(ROOM) - 8, Y1 - 12, small ? '32 MiB' : 'maxmemory 32mb', { size: 15, colour: '--muted', anchor: 'end' });
+  labels += text(x(ROOM) - 8, Y1 - 12, small ? '32 MiB' : 'maxmemory 32 MiB', { size: 15, colour: '--muted', anchor: 'end' });
   const series = [
     { pts: today, colour: '--cache', label: `today: ${fmt(CARDS)} products`, at: todayAt, from: 0.05, to: 0.4 },
     { pts: later, colour: '--c2', label: `after: ${fmt(G.products)} products`, at: laterAt, from: 0.45, to: 0.8 },
@@ -203,10 +203,10 @@ function drawRecheck(t, _v, small) {
       labels += chip(lx, ly + 26, `${pct(s.at.hitRatio)} · ${fmt(s.at.builds)} builds/s`, s.colour, { anchor: 'start', size: 15 });
     }
   });
-  if (t >= 0.9) labels += outcomeLine(W, H, ['The budget still holds every copy; builds tripled anyway', 'Nothing evicted; builds tripled'], small);
+  if (t >= 0.9) labels += outcomeLine(W, H, [`Nothing is evicted, and builds go up from ${fmt(todayAt.builds)} to ${fmt(laterAt.builds)} a second`, `Nothing evicted; builds ${fmt(todayAt.builds)} to ${fmt(laterAt.builds)}`], small);
   return svg(lines + labels, small, W, H);
 }
-const recheckText = `Two curves of requests served against cards of room. Today, with ${fmt(CARDS)} products, the curve flattens at about ${fmt(WORKING)} cards, and north’s 32 MiB budget, room for about ${fmt(ROOM)} cards with its connections open, serves ${pct(todayAt.hitRatio)} with ${fmt(todayAt.builds)} builds a second. After the catalogue grows to ${fmt(G.products)} products, about ${fmt(G.total)} requests a second, the curve flattens at about ${fmt(Math.round(G.full.resident / 1000) * 1000)} cards, still inside the budget: it serves ${pct(laterAt.hitRatio)} with ${fmt(laterAt.builds)} builds a second, the same as room for every card would. With room for 10,000 cards it would serve ${pct(G.curve.find(p => p.room === 10000).hitRatio)} with ${fmt(G.curve.find(p => p.room === 10000).builds)} builds a second.`;
+const recheckText = `Two curves of requests served against cards of room. Today, with ${fmt(CARDS)} products, the curve flattens at about ${fmt(WORKING)} cards, and Glaze’s 32 MiB budget, room for about ${fmt(ROOM)} cards with its connections open, serves ${pct(todayAt.hitRatio)} with ${fmt(todayAt.builds)} builds a second. After the catalogue grows to ${fmt(G.products)} products, about ${fmt(G.total)} requests a second, the curve flattens at about ${fmt(Math.round(G.full.resident / 1000) * 1000)} cards, still inside the budget: it serves ${pct(laterAt.hitRatio)} with ${fmt(laterAt.builds)} builds a second, the same as room for every card would. With room for 10,000 cards it would serve ${pct(G.curve.find(p => p.room === 10000).hitRatio)} with ${fmt(G.curve.find(p => p.room === 10000).builds)} builds a second.`;
 export const recheck = makeScene({
   title: 'The same budget after the catalogue grows',
   duration: 10000,
@@ -214,5 +214,5 @@ export const recheck = makeScene({
   draw: drawRecheck,
   alt: recheckText,
   textAlternative: recheckText,
-  caption: 'North’s 32 MiB budget checked against the catalogue as it is now and after it grows tenfold, simulated. The budget did not change; the curve moved under it.',
+  caption: 'Glaze’s 32 MiB budget checked against the catalogue as it is now and after it grows tenfold, simulated. The budget is the same in both; only the traffic changed.',
 });

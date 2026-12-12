@@ -40,7 +40,7 @@ function draw(t, _v, small) {
     const p = ease(phase(now, at, at + 0.35));
     const active = showing && i === current && done <= i;
     s += text(small ? 24 : 40, y + 6, clock(r.at), { size: 17, colour: '--muted', anchor: 'start', opacity: p });
-    s += text(small ? 80 : 100, y + 6, r.change ? `review of the ${r.key}` : `card:north:${r.key}`, { size: 17, weight: active ? 600 : 400, anchor: 'start', opacity: p, colour: r.change ? '--muted' : '--ink' });
+    s += text(small ? 80 : 100, y + 6, r.change ? `review of the ${r.key}` : `card:glaze:${r.key}`, { size: 17, weight: active ? 600 : 400, anchor: 'start', opacity: p, colour: r.change ? '--muted' : '--ink' });
     if (now >= at + 0.5) {
       const label = r.change ? 'delete' : r.hit ? 'hit' : 'miss';
       const colour = r.change ? '--ink' : r.hit ? '--cache' : '--miss';

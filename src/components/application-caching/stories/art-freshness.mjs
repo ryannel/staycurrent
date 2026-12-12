@@ -362,7 +362,7 @@ function depDraw(t, variant, small) {
   if (changed) s += pulse(t, 0.12, D[0], D[1], '--db', 30);
   // Card and list boxes.
   const box = (x, title, sub) => `<rect x="${x - bw / 2}" y="${boxY - 46}" width="${bw}" height="${small ? 148 : 140}" rx="16" fill="var(--color-surface)" stroke="var(--teal)" stroke-width="1.8"/>` + text(x, boxY - 16, title, { size: small ? 16 : 19, weight: 600 }) + text(x, boxY + 8, sub, { size: small ? 15 : 16, colour: '--color-text-secondary' });
-  s += box(cardX, 'P7’s card', 'product:v1:north:P7:…') + box(listX, 'Lists under GBP 21.00', '300 cached variants');
+  s += box(cardX, 'P7’s card', 'product:v1:glaze:P7:…') + box(listX, 'Lists under GBP 21.00', '300 cached variants');
   const after = t >= 0.4;
   s += after ? revChip(cardX, boxY + 50, 2, '--cache', { size: 16 }) : revChip(cardX, boxY + 50, 1, '--cache', { size: 16 });
   if (after) s += text(cardX, boxY + 84, 'card deleted, refilled', { size: small ? 15 : 16, colour: '--color-text-secondary' });
@@ -384,15 +384,15 @@ function depDraw(t, variant, small) {
 }
 const dependencies = makeScene({
   title: 'One change affects two answers', duration: 8000, defaultVariant: 'card', draw: depDraw,
-  actions: [{ value: 'card', label: 'Card only' }, { value: 'known', label: 'Known list keys' }, { value: 'all', label: 'Every north list' }, { value: 'expire', label: 'Lists expire' }],
+  actions: [{ value: 'card', label: 'Card only' }, { value: 'known', label: 'Known list keys' }, { value: 'all', label: 'Every Glaze list' }, { value: 'expire', label: 'Lists expire' }],
   alt: 'P7 changes to GBP 22.00. Deleting only the card fixes the card, but cached lists under GBP 21.00 keep the mug for up to 30 seconds.',
   altFor: v => ({
     card: 'P7 changes to GBP 22.00. Deleting only the card fixes the card. The 300 cached lists of products under GBP 21.00 keep showing the mug until they expire, up to 30 seconds. List expiry costs about 1.5 database-seconds a second.',
     known: 'Deleting the card and the 20 list variants that depend on P7’s price fixes both answers, adding about 6 database-seconds a second to the 1.5 that list expiry already costs. It needs a dependency map that every writer uses.',
-    all: 'Deleting every north list on each change fixes both answers but recomputes 600 lists a second, about 90 database-seconds a second, more than 2.5 times the 34 database-seconds a second allowed for card fills.',
+    all: 'Deleting every Glaze list on each change fixes both answers but recomputes 600 lists a second, about 90 database-seconds a second, more than 2.5 times the 34 database-seconds a second allowed for card fills.',
     expire: 'Deleting the card and letting lists expire keeps the list cost at about 1.5 database-seconds a second. The list may show the mug for up to 30 seconds, as a declared delay.',
   })[v] ?? '',
-  caption: 'Raising P7 to GBP 22.00 changes its card and the membership of north’s lists under GBP 21.00. The bar is the database time the lists cost, against the time the primary can give all card fills. Costs assume 300 list variants at 150 ms, 2 price changes a second and, for known keys, 20 affected variants.',
+  caption: 'Raising P7 to GBP 22.00 changes its card and the membership of Glaze’s lists under GBP 21.00. The bar is the database time the lists cost, against the time the primary can give all card fills. Costs assume 300 list variants at 150 ms, 2 price changes a second and, for known keys, 20 affected variants.',
 });
 
 // ---------------------------------------------------------------------------

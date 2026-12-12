@@ -1,4 +1,4 @@
-// The database's page cache against an application cache, for north's list of products
+// The database's page cache against an application cache, for Glaze's list of products
 // under £21 (24 rows, cheapest first). Values are from the rewrite's disposable PostgreSQL
 // 16 run (docs/article-work/caching-overview-rewrite-2026-12-01/evidence/lab-output.txt):
 // without a suitable index the query read 961 pages, every one already in shared
@@ -75,5 +75,5 @@ export const pages = makeScene({
   alt: 'The list of products under £21, built by the database from pages in memory or read from an application cache.',
   altFor: v => alts[v] ?? alts.scan,
   textAlternative: `${alts.scan} ${alts.index} ${alts.cached} Each square in the drawing stands for about 13 pages.`,
-  caption: 'The list of north’s products under £21. The database’s own cache keeps pages in memory, but the query still has to work through them. An application cache keeps the finished answer.',
+  caption: 'Glaze’s list of products under £21. Every page the query needs is already in the database’s memory, and it still works through 961 of them. With an index it reads 171. From an application cache, the finished list comes back in one lookup.',
 });

@@ -19,231 +19,230 @@ const limit = region('limit');
 const refresh = region('refresh');
 const xfetch = region('xfetch');
 ---
-<p>The blue mug is north’s most popular product. About 250 people a second open its page at the peak of the day, and nearly all of them are served from a saved copy of its card. Then the copy runs out. Usually its 30 seconds are up. About one time in seven, a new review has deleted it a little sooner. Either way, twice a minute or so, the mug has no card in the cache.</p>
+<p>Glaze, an online homeware shop, keeps a copy of each product’s card in Redis so that its product pages don’t have to build one from the database every time. The most popular product is a blue mug. At the busiest time of day about 250 people a second open the mug’s page, and nearly all of them get the card from the cache. Each copy lasts 30 seconds, or a little less when a new review comes in and deletes it, so about twice a minute the mug has no card in the cache.</p>
 
-<p>The first request to notice builds a new one, which takes 20 milliseconds. Requests keep arriving every 4 ms, so about five of them, the first included, find the cache empty before the new card is saved, and each reads the database for the same answer. Five identical reads, twice a minute, is nothing to worry about. This article is about what happens when that number is not five.</p>
+<p>The first request to find it missing builds a new card, which takes 20 milliseconds. Requests are arriving every 4 ms, so by the time that card is saved about four more have looked, found nothing, and gone to the database for exactly the same answer. Five reads instead of one, twice a minute, is nothing the database will notice. But the five can become fifty or five hundred, and this article follows the mug through the ways that happens and what Glaze does about each.</p>
 
 <h2 id="stampede-size">Cache stampedes: how many callers miss together</h2>
 
-<p>The crowd that misses together is easy to size. From the moment the card disappears to the moment its replacement is saved, every lookup misses. That window lasts as long as the first caller’s lookup and build, about 20.4 ms for the mug: 0.4 ms to look in the cache and 20 ms to build. Anyone who arrives inside it misses too. So the crowd is the arrival rate multiplied by the length of the window: 250 × 0.0204 seconds, about five.</p>
+<p>A crowd of requests missing the same key together is called a cache stampede, or a thundering herd, and its size is a simple multiplication. From the moment the card goes until the moment the new one is saved, every lookup misses. For the mug that gap is about 20.4 ms: the 0.4 ms the first request spent looking in the cache, then the 20 ms it spent building. At 250 arrivals a second, 250 × 0.0204 comes to about five.</p>
 
-<p>Both numbers in that multiplication can grow.</p>
-
-<ul>
-<li><strong>More arrivals.</strong> Put the mug on the home page for a sale, and say 2,500 people a second open it. The window is still 20 ms, but about 51 requests now arrive inside it.</li>
-<li><strong>A longer window.</strong> Suppose building the card involves a call to a delivery-date service that has slowed to 200 ms. At the ordinary 250 a second, about 50 requests miss. A card that takes two seconds to build, such as a report, gathers about 500.</li>
-</ul>
+<p>Either number can get bigger. Put the mug on the home page for a sale, so that 2,500 people a second open it, and the gap is still 20 ms but about 51 requests fall into it. Or suppose building the card calls a delivery-date service that has slowed down to 200 ms. Then even at the ordinary 250 a second about 50 requests miss, and a card that takes two seconds to build, such as a report, collects around 500.</p>
 
 <MissesFigure kind="window" number={1} />
 
-<p>Expiry is not the only thing that opens the window. When the mug’s price changes, the delete that follows the commit removes the card on purpose, and the next 20 ms of readers miss exactly as they would at expiry. So does a card evicted to make room. A popular card that changes often opens the window every time, which Facebook’s engineers called a thundering herd. North’s mug avoids the worst of this because its card shows only whether it is in stock, not how many are left, so a sale leaves it alone. A new review does not, and that is the one in seven.</p>
+<p>Expiry isn’t the only thing that opens the gap. When the mug’s price changes, Glaze deletes the card straight after the change commits, and the readers in the next 20 ms miss just as they would at expiry. A new review deletes it too, because the card shows the mug’s rating, and so does eviction when Redis needs room.</p>
 
-<h3 id="fill-time-grows">The window stretches with the crowd</h3>
+<h3 id="fill-time-grows">Fill time grows with the crowd</h3>
 
-<p>There is a second effect. The sale’s 51 misses all want a build, and a database has a fixed number of processors. When more builds run than it has processors, they take turns, and each takes longer.</p>
+<p>The sale’s 51 misses all want a build at the same time, and the database has a fixed number of processors. Once there are more builds than processors, they take turns, and each one takes longer.</p>
 
-<p>A test shows the effect. (Results in this article say how they were found: “in a test” means real PostgreSQL and Redis on one machine, “in a model” means worked out by a program and not measured.) On a four-processor machine, a query that keeps one processor busy for about 20 ms took 21 ms alone. With eight running at once each took 52 ms, with 16 it was 109 ms, and with 64 at once each took 310 ms, fifteen times as long as one alone.</p>
+<p>A test on a four-processor machine shows how much longer. A PostgreSQL query that keeps one processor busy for about 20 ms took 21 ms on its own. With eight running at once, each took 52 ms. With sixteen it was 109 ms, and with sixty-four each one took 310 ms, about fifteen times as long as it did alone.</p>
 
 <MissesFigure kind="slowdown" number={2} />
 
-<p>Put that back into the multiplication. North’s database runs 24 builds at full speed, so at the sale’s rate 51 builds do not take 20 ms each; they take about 40 ms. A 40 ms window at 2,500 arrivals a second lets in about 100 misses, which slow every build further. The window is not a fixed length. It stretches with the crowd it lets in.</p>
+<p>Now put that back into the multiplication. Glaze’s database runs 24 builds at full speed, so when the sale’s 51 arrive together each takes about 40 ms instead of 20. A 40 ms gap at 2,500 requests a second lets in about 100 misses, and those slow every build down again, which lets in more.</p>
 
-<p>Only a saved card closes the window, and this is where it turns dangerous. Give each fill a time limit, which you should, and once builds are slow enough every fill is cut off before it can save anything. The window never closes. The cache stays empty while the database works flat out, and the overload carries on after whatever started it has gone. Everything that follows is a way of making sure it never starts.</p>
+<p>The gap stays open until a card is saved. Every fill should have a time limit, and Glaze cuts a fill’s database read off at 50 ms, but once the crowd slows the reads past 50 ms, every fill is cut off before it saves anything. The mug’s card then stays missing for as long as the sale lasts, while the database works flat out on builds it throws away.</p>
+
+<p>When the sale ends, the mug’s builds speed up and one is saved. It’s worse when the whole cache empties at once, after a restart, say. Every card is missing, and the shop’s 2,450 requests a second are about twice what the database can build. Builds stay too slow to finish even after the cache is back, until traffic falls below what the database can manage without the cache. Bronson and colleagues call this a metastable failure, and a look-aside cache that can’t refill is one of their examples.</p>
 
 <h2 id="request-coalescing">Request coalescing: one fill per key in each process</h2>
 
-<p>The simplest cure is for a request that misses to check whether another request in the same process is already building that card. If so, it waits for that build and takes a copy of the result. Only a request that finds nobody building starts a fill. Amazon’s engineers call this <strong>request coalescing</strong>, Go’s <code>x/sync</code> library calls it <code>singleflight</code>, Caffeine’s loading cache in Java does it unasked, and nginx offers it as <code>proxy_cache_lock</code>.</p>
+<p>The simplest fix is for a request that misses to check whether another request in the same process is already building that card. If one is, it waits for that build and takes a copy of the result, and only a request that finds nobody building starts a fill. Amazon’s engineers call this <strong>request coalescing</strong>. Go has it as <code>singleflight</code> in its <code>x/sync</code> library, Caffeine’s loading cache in Java does it without being asked, and nginx offers it as <code>proxy_cache_lock</code>.</p>
 
-<p>The bookkeeping is a small table from key to the fill in progress. Here it is in Python with <code>asyncio</code>. The listings in this article come from one small <code>Server</code> class that was run in the tests. Each card is stored with the time it was read from the database, <code>{"card", "observed_at"}</code>.</p>
+<p>All it takes is a small table from each key to the fill in progress. Here it is in Python with <code>asyncio</code>; a server that gives each request its own thread keeps a lock and an event per key instead. The listings in this article come from one small <code>Server</code> class that the tests ran, which stores each card with the time it was read from the database, as <code>{"card", "observed_at"}</code>.</p>
 
 <Code code={coalesce} lang="python" theme="css-variables" />
 
-<p>Three details matter more than they look.</p>
+<p>Three things in it are easy to get wrong.</p>
 
 <ul>
-<li><strong>The entry is removed when the fill ends</strong>, whether it succeeded or not, and only if it is still the entry for that fill. The table records fills in progress, not results. Results belong in the cache, which knows how long they may be kept, and a failed fill left in the table would hand its error to every later caller.</li>
-<li><strong>A failure is shared, but not kept.</strong> If the database read fails, every caller waiting on that fill gets the error at once, which is better than each of them trying again. The next request starts afresh.</li>
-<li><strong>The fill belongs to no single caller.</strong> If the first caller closes the page, the fill must not be cancelled with their request, because others are waiting on it. Here <code>shield</code> does that, and the fill carries a deadline of its own. Go’s <code>singleflight</code> runs whichever function the first caller passed, so if that function uses the first caller’s request context, everyone inherits its cancellation. Give the shared work a context and time limit of its own.</li>
+<li><strong>The entry comes out of the table when the fill ends</strong>, whether it worked or not, and only if it’s still the entry for that fill. The table is only for fills in progress. Results go in the cache, which knows how long they can be kept, and a failed fill left in the table would hand its error to every caller after it.</li>
+<li><strong>A failure is shared but not kept.</strong> If the database read fails, everyone waiting on that fill gets the error together, which is better than each of them trying the database again. The next request after that starts a fresh fill.</li>
+<li><strong>The fill doesn’t belong to the caller who started it.</strong> If that person closes the page, the fill mustn’t be cancelled with their request, because other people are waiting on it. Here <code>shield</code> takes care of that, and the fill has a deadline of its own. Go’s <code>singleflight</code> needs care on this point: it runs the function the first caller passed in, so if that function uses the first caller’s request context, everyone inherits that caller’s cancellation. Give the shared work a context and a time limit of its own.</li>
 </ul>
 
 <MissesFigure kind="coalesce" number={3} />
 
-<p>The table lives in one process’s memory. North runs one process per server, so for north “each process” and “each server” are the same. A Python server that runs eight worker processes on each host has eight tables per host, 160 across twenty hosts, and shares correspondingly less.</p>
+<p>The table lives in one process’s memory. Glaze runs one process per server, so for Glaze sharing within a process and sharing within a server come to the same thing. A Python service that runs eight worker processes on each host has eight tables per host, 160 across twenty hosts, and shares that much less.</p>
 
 <h3 id="per-server-sharing">How much one server can share</h3>
 
-<p>North has twenty servers, and a load balancer sends each request to one of them at random. Take the mug’s ordinary five misses. Twenty servers, five requests: most likely each lands on a different server, each finds no fill in progress, and each starts one. Five misses, five database reads. Coalescing has done nothing.</p>
+<p>Glaze has twenty servers, and its load balancer sends each request to one of them at random. Take the mug’s ordinary five misses again. With twenty servers and five requests, the likeliest outcome is that each lands on a different server. Each finds nothing in progress there and starts a fill of its own, so the database still gets five reads.</p>
 
-<p>At the sale’s 2,500 a second the picture changes. The 51 misses land on most of the twenty servers, about three apiece, and each server shares its own down to one read. Each server reads at most once, so twenty reads is the most that is left. In a test with twenty servers, coalescing cut about 52 reads per expiry to 18 or 19.</p>
+<p>The sale is different. Its 51 misses spread over most of the twenty servers, two or three apiece, and each server shares its own misses down to one read. Since each server reads at most once, twenty reads is the most that can be left. In a test with twenty servers, coalescing brought about 52 reads per expiry down to 18 or 19.</p>
 
 <MissesFigure kind="servers" number={4} />
 
-<p>So coalescing pays when one process sees several misses for the same key at once: a very busy key, a slow fill, or a cache inside the server’s own memory that every server fills for itself. For a shared cache and a moderately busy key, the misses are spread too thinly. Sharing across servers needs the shared cache itself.</p>
+<p>Coalescing helps most when one process sees several misses for the same key at once: a very busy key, a slow fill, or a cache in each server’s own memory that every server fills for itself. With a shared cache and a key that’s only moderately busy, the misses are spread too thinly for it to do much, and sharing one fill across servers has to go through the shared cache itself.</p>
 
-<h3 id="bounding-the-wait">Bounding the wait</h3>
+<h3 id="bounding-the-wait">Deadlines for waiters and fills</h3>
 
-<p>Every waiter is a request held open with a person at the other end of it, so each needs a deadline of its own. Take it from the page’s budget: the mug’s page gives its card at most 100 ms. A request that has waited that long stops waiting and answers with something else, as does one whose fill failed. The code signals “no card in time” with one error, <code>Unavailable</code>, and the page catches it. </p>
+<p>Every request waiting on someone else’s fill has a person at the other end of it, so each one needs a deadline. Glaze takes it from the page’s budget, which gives the card at most 100 ms. A request that has waited that long stops waiting and answers with something cheaper, and so does one whose fill failed: the old card if it’s still young enough, or otherwise a reduced card with just the name and price, which takes one quick read. In the code both come out as one error, <code>Unavailable</code>, which the page catches.</p>
 
 <Code code={page} lang="python" theme="css-variables" />
 
-<p>What the request answers with, an old copy or a reduced card, comes later. What it must not do is read the database itself. A waiter that has run out of patience is waiting because the database is slow, and one more build only deepens that. nginx makes the opposite choice by default: when <code>proxy_cache_lock_timeout</code> passes, after five seconds, the waiting request goes to the origin, uncached. That suits an origin with room to spare, not a database that is already the bottleneck.</p>
+<p>A request that has run out of patience doesn’t start a full build of its own. It has been waiting because the database is slow, and one more build would make that worse. nginx does the opposite by default. When <code>proxy_cache_lock_timeout</code> runs out after five seconds, the waiting request goes to the origin, and the response isn’t cached. That’s reasonable for an origin with room to spare, but not for a database that is already the bottleneck.</p>
 
-<p>The fill needs a limit too: its database read may take at most 50 ms, so that a stuck read cannot hold anything for ever. The client has to enforce it, because PostgreSQL’s own <code>statement_timeout</code> cannot fire if the server has stopped. Even <code>asyncio.timeout</code> around the query was not enough. In a test with PostgreSQL’s processes paused, a query given 50 ms came back after 10 seconds, because on a timeout psycopg asks the server to cancel the query and then waits for an answer a stopped server never gives. So the fill reads through a helper that shuts the connection’s socket when the limit passes, which makes the stuck read fail at once. In the same test it gave up after 52 ms.</p>
+<p>The fill needs a limit too, so that a stuck read can’t hold everyone up indefinitely, and Glaze cuts the fill’s database read off at 50 ms. The client has to enforce that limit, because PostgreSQL’s own <code>statement_timeout</code> can’t fire if the server has stopped. Cancelling the query from Python isn’t enough either, because psycopg then asks the server to cancel it and waits for a reply that a stopped server never sends. So Glaze’s fill closes the connection when the limit passes.</p>
 
 <MissesFigure kind="deadline" number={5} />
 
-<p>The figure’s second variant shows the edge of the cliff. A fill that cannot finish within its limit is cut off and saves nothing, and the next caller starts the same doomed fill again. Deadlines keep each person’s wait short. Keeping fills quick enough to finish is the job of the limit on fill work, later on.</p>
+<p>If the database is too slow for the build to finish in 50 ms, the build is cut off and saves nothing, its waiters take their fallback, and the next caller starts the same build and is cut off in the same way. Nobody waits long, but the card doesn’t get built either.</p>
 
-<h2 id="lease">Sharing a fill across servers: the fill token</h2>
+<h2 id="lease">Sharing a fill across servers with a fill token</h2>
 
-<p>To share one fill among twenty servers they need somewhere they all look, and they already have one: the cache. The mechanism is a <strong>fill token</strong>. Before reading the database, a fill writes a short-lived marker into the card’s own key, starting <code>filling:</code>. If anything changes the product in the meantime, the delete that follows removes the key, marker and all, and when the slow fill tries to save its now-old card, the save is refused because its marker has gone. That is the token’s first job, protecting against a late save. It is made of three small Redis scripts, <code>RESERVE</code>, <code>PUBLISH</code> and <code>RELEASE</code>, each run as one atomic step, and <a href={hrefFor('versioned-fills')}>Versioned cache fills</a> builds them. The token lives 200 ms.</p>
+<p>For twenty servers to share one fill they need somewhere they all look, and they already have the cache. Before a fill reads the database, it writes a short-lived marker into the card’s own key, <code>card:glaze:mug</code> in the figures (standing for whichever of the mug’s eight keys, for its languages, currencies and audiences, is missing). The marker is a <strong>fill token</strong> starting <code>filling:</code>, and it lives for 200 ms. Three small Redis scripts handle it, each run as one atomic step: <code>RESERVE</code> writes a token only into an empty key, <code>PUBLISH</code> saves the card only if the key still holds the publisher’s own token, and <code>RELEASE</code> removes the holder’s own token. (This <code>PUBLISH</code> is Glaze’s own script, not Redis’s pub/sub command of the same name.)</p>
 
-<p>Its second job is to tell everyone else that a fill is under way. A server that misses tries <code>RESERVE</code>. If it wins, it reads the database, builds the card and publishes it. If it loses, the key holds someone else’s token, and the server waits, looking again every few milliseconds. Once the card is published, its next look is a hit.</p>
+<p>A server that misses tries <code>RESERVE</code>. If it gets the token, it reads the database, builds the card and publishes it. If it doesn’t, somebody else is already filling, so it waits and looks again every few milliseconds, and once the card has been published its next look is a hit.</p>
 
 <Code code={lease} lang="python" theme="css-variables" />
 
-<p>Three details beyond the waiting. A waiter that finds the key empty again tries to reserve it itself, because an empty key means the holder gave up or a change deleted its token. The holder’s build runs through a cap on builds in flight, described under “Limiting fill work”. And a holder whose fill fails, or is turned away, gives its token back at once with <code>RELEASE</code>. Otherwise the key stays blocked for the rest of the 200 ms and every waiter watches a fill that is no longer running.</p>
+<p>A waiter that finds the key empty again tries to reserve it itself, because an empty key means the holder gave up or a change deleted its token. A holder whose fill fails, or that isn’t allowed to start because the database already has enough builds running, gives its token back at once with <code>RELEASE</code>, so the waiters don’t spend the rest of the 200 ms watching a fill that has stopped.</p>
 
 <MissesFigure kind="lease" number={6} />
 
-<p>In a test with twenty servers running this code, the database received exactly one read per expiry, at 250 requests a second and at 2,500.</p>
+<p>With twenty simulated servers running this code, the database got one read per expiry, at the sale’s rate as well as the mug’s ordinary one.</p>
 
-<p>Facebook runs the same idea at far larger scale in its memcache tier, where the token is called a lease. A cache server hands out the right to fill a key at most once every ten seconds, and anyone else who misses is told to wait a moment and try again. For a set of keys prone to herds, its engineers report that leases cut the peak database query rate from 17,000 a second to 1,300.</p>
+<p>Facebook runs the same idea at far larger scale in its memcache tier, where the token is called a lease. A memcache server hands out the right to fill a key at most once every ten seconds, and anyone else who misses in that time is told to wait briefly and try again. On a set of keys prone to herds, Facebook’s engineers report that leases brought the peak rate of database queries down from 17,000 a second to 1,300.</p>
 
-<p>Waiting costs a lookup per look, which is cheap next to a database read but wasteful when 50 waiters all do it. Put coalescing in front of the token, as the <code>card</code> method does by calling <code>fill</code>, and only one request in each process polls Redis. In the same test at the sale’s rate, that cut the pollers from about 50 to about 18. A waiter could instead block on a notification, through Redis pub/sub or a blocking pop, at the price of more moving parts.</p>
+<p>Each look is a Redis lookup, cheap next to a database read but not free with 50 waiters. Putting the coalescing table in front of the token means only one request on each server polls, which at the sale’s rate cut the pollers from about 50 to about 18. Waiters could instead block on a notification, through Redis pub/sub or a blocking pop, at the cost of more moving parts.</p>
 
-<h3 id="lease-not-lock">What waiting changes about the token</h3>
+<h3 id="lease-not-lock">Stampede locks and leases</h3>
 
-<p>Waiting sharpens one point about the token’s short life. A holder that dies leaves its token blocking the key, and everyone who arrives meanwhile waits for a fill that will never finish, until their own deadlines rescue them and they take their fallback. So a fill that fails while its server is alive releases the token at once, a waiting server reserves it and fills the card, and the lifetime matters only for holders that die. <a href={hrefFor('versioned-fills')}>Versioned cache fills</a> shows the cases.</p>
+<p>The usual advice for stampedes is a short-lived lock on the key, and the token looks a lot like one. But it expires after 200 ms whether or not the fill has finished, which makes it a lease. If a holder stalls and its token lapses, another server can reserve the key and start a second fill. That costs one more database read and nothing worse, because when the stalled holder tries to publish, the key no longer holds its token and the save is refused.</p>
 
-<h3 id="one-token">One token, two jobs</h3>
+<p>The lifetime also frees the key when a holder dies. Until then, everyone who arrives waits for a fill that will never finish, and takes their fallback when their own deadline runs out. A fill that fails on a server that’s still running releases its token at once, so the 200 ms matters only when a server dies or stalls mid-fill. <a href={hrefFor('versioned-fills')}>Versioned cache fills</a> builds the three scripts and goes through how that lifetime was chosen.</p>
 
-<p>You might expect to keep a separate stampede lock under a key of its own. One token is better. It keeps the work single, it keeps the save honest, and because the delete revokes it, it copes with a change during a fill without any extra code. Follow it through one.</p>
+<p>A separate stampede lock, under a key of its own next to the card, would hold the waiters back just as well, but it wouldn’t guard the save. A price change’s delete removes the card’s key and leaves the lock alone, so a holder that read £20 just before the change still has its lock afterwards, and saves £20. The token is in the card’s key, so the delete takes it.</p>
 
-<p>Server A reserves the key and reads £20. Server B looks, sees A’s token and waits. The price commits at £22, and the delete removes the key, token and all. A tries to save its £20 card and is refused, because its token has gone. B looks again and finds nothing, so it reserves the key, reads £22 and saves it. Readers get £22, and the database was read twice, which is right, because the answer changed in between.</p>
+<p>Putting the token in the card’s key does mean that everything reading the key, including other services and bulk lookups, has to treat a value starting <code>filling:</code> as a miss, never as a card.</p>
 
-<MissesFigure kind="onetoken" number={7} />
+<h2 id="stale-while-revalidate">Stale-while-revalidate: serving the old card during a refresh</h2>
 
-<p>A lock under its own key would have stopped B’s read just as well. But the delete would have left that lock alone, and A’s £20 would have been saved over the empty key. Two rules come with the single token. Every reader of the key, including other services and bulk lookups, must treat a value starting <code>filling:</code> as a miss, never as a card. And a hit is checked before use, for its format, its context and its age.</p>
+<p>The token turns the sale’s 50 database reads into one, but 50 people still wait for it, and most of them would have been perfectly happy with the card from a moment earlier. So could the cache keep handing that out while one request builds the next?</p>
 
-<h2 id="stale-while-revalidate">Serving the old copy while one fill runs</h2>
+<p>It can, and the idea goes by several names. HTTP calls it <strong>stale-while-revalidate</strong>. Caffeine calls it refresh, and you set it with <code>refreshAfterWrite</code>. Amazon’s engineers describe a soft TTL and a hard TTL: after the soft one callers try to refresh, and until the hard one the old value may still be served.</p>
 
-<p>The token turns 50 database reads into one, but 50 people still wait for it. Most of them would have been just as happy with the card from a moment ago. Couldn’t the cache keep handing that out while one caller builds the next?</p>
+<p>Whether you may do this is a freshness question first. Glaze’s rule is that the mug’s card may be shown for up to 30 seconds after its price was read from the database, counted from the <code>observed_at</code> time the card carries, and never longer. It’s never shown out of date to the person who has just changed the price, and checkout never uses it, because checkout reads the price from the database. </p>
 
-<p>It can, and the pattern has many names. HTTP calls it <strong>stale-while-revalidate</strong>. Caffeine calls it refresh, set with <code>refreshAfterWrite</code>. Amazon’s engineers describe a soft TTL and a hard TTL: after the soft one, callers try to refresh, and until the hard one the old value may still be served.</p>
+<p>A card that was deleted because something changed is known to be wrong, so it isn’t served at all. Facebook’s memcache can instead hand a deleted value, marked stale, to callers that say they can use one; Glaze’s rule is stricter.</p>
 
-<p>Whether you may do this is a freshness decision before it is a performance one. North’s rule is that the mug’s card may be shown up to 30 seconds after its price was read from the database, counted from the <code>observed_at</code> time the card carries, and never older. It is never shown old to the person who has just changed the price, and never used at checkout. And a card deleted because something changed is known to be wrong, so it is not served at all. (Facebook’s memcache can instead serve a deleted value marked stale to callers that accept it. North’s rule is stricter.)</p>
+<p>Inside those rules the design is short. The hard limit stays at 30 seconds, which the card’s Redis expiry and its age check already enforce, and Glaze adds a soft limit at 20. A reader who finds a card more than 20 seconds old starts a fresh build in the background and returns the old card straight away. Everyone else carries on getting the old card, now a few moments past its soft limit, until the new one is saved.</p>
 
-<p>Inside those rules the design is short. Keep the hard limit at 30 seconds, as the card’s Redis expiry and its age check already do, and add a soft limit at 20. A reader who finds a card older than 20 seconds starts a fresh build in the background and returns the old card straight away. Everyone else keeps getting the old card, which is at most a few moments past its soft limit.</p>
+<MissesFigure kind="serveold" number={7} />
 
-<MissesFigure kind="serveold" number={8} />
+<p>Now nobody waits when the mug’s card gets old. The database builds it about every 20 seconds instead of every 30, and every reader gets an answer at once. Changes are the exception. A review or a price change deletes the card, and a deleted card is never served. The readers just after it wait for one 20 ms fill through the token, which for the mug happens about once every three minutes. A quiet product may have no reader at all between its 20th and 30th second, and then it simply expires and misses in the ordinary way, with no crowd behind the miss.</p>
 
-<p>Now nobody waits at the mug’s expiry. The database builds the card about every 20 seconds rather than 30, and every reader gets an instant answer. The exception is a change. A review or a price change deletes the card, a deleted card is never served old, and the readers just after it wait for one 20 ms fill through the token. For the mug that happens about once every three minutes. A quiet product may see no reader between its 20th and 30th second, and then it simply expires and misses the ordinary way, which is fine: a quiet product has no crowd to protect.</p>
-
-<p>The refresh needs a guard of its own. A refresh is a fill, so it can read £20 just before a price change and save it just after the delete. It cannot use a fill token, because the old card has to stay in the key to be served. But it does not need one. The card it saw is something the delete removes, so the refresh saves only if the key still holds that very card, byte for byte. If a delete came in between, the card has gone and the save is refused. The check is a small Redis script on one key, so it works on a Redis Cluster without care over hash slots.</p>
+<p>A refresh can save late, just as a fill can. It might read £20 just before a price change and save it just after the delete. It can’t use a fill token, because the old card has to stay in the key to be served. Instead it saves only if the key still holds the card it started from, byte for byte. A delete in between removes that card, so the save is refused.</p>
 
 <Code code={refresh} lang="python" theme="css-variables" />
 
-<p>Choosing which reader refreshes only saves work, so a short marker under its own key does it, taken with <code>SET … NX</code> for 200 ms. A marker the delete leaves behind does no harm, because correctness comes from comparing the card. The refresh goes through the same limit on fill work as any other fill. In a test, three readers on three servers past the soft limit all got the old card at once and one refresh saved the new one, and when a price change landed in the middle of a refresh, its save of £20 was refused.</p>
+<p>Choosing which reader does the refresh only saves work, so a short marker under a key of its own does it, taken with <code>SET … NX</code> for 200 ms. A marker the delete leaves behind does no harm, because the comparison with the card is what keeps the save correct. The refresh goes through the same limit on fill work as any other fill.</p>
 
-<p>A refresh that fails or is turned away leaves the old card in place and the next reader tries again, as with Caffeine. A hard limit is still a hard limit: past 30 seconds the card goes, refresh or no refresh.</p>
+<p>A refresh that fails or is turned away leaves the old card where it is, and the next reader tries again, which is also what Caffeine does. The hard limit still holds, so at 30 seconds the card goes whether or not a refresh has succeeded.</p>
 
-<h2 id="refresh-ahead">Refreshing before expiry</h2>
+<h2 id="refresh-ahead">Refreshing before expiry: refresh-ahead and XFetch</h2>
 
-<p>The soft limit relies on a reader noticing that the card is getting old. Another approach, <strong>refresh-ahead</strong>, refreshes before expiry, so that a popular card never expires at all. The plainest version is a worker that refreshes a list of hot cards on a timer, say the top 100 every 20 seconds. It works, but someone has to keep the list, and the worker refreshes cards whether or not anyone still wants them.</p>
+<p>Another approach, <strong>refresh-ahead</strong>, refreshes popular cards before they expire, so that they never do. The plainest version is a worker that refreshes a list of hot cards on a timer, say the top 100 every 20 seconds. That works, but someone has to keep the list, and the worker refreshes cards whether or not anyone still wants them.</p>
 
-<p>A cleverer version needs no list and no coordination. Andrea Vattani, Flavio Chierichetti and Keegan Lowenstein worked out how each reader can decide for itself, at random, whether to refresh early. The chance is tiny while the card has plenty of time left and grows as expiry approaches. They called it XFetch. Each reader adds a random head start to the time now, and refreshes if that reaches past the card’s expiry.</p>
+<p>Andrea Vattani, Flavio Chierichetti and Keegan Lowenstein worked out a version that needs no list and no coordination, and called it XFetch. Each reader decides for itself, at random, whether to refresh early. The chance is tiny while the card has plenty of time left and grows as its expiry gets closer. In practice each reader adds a random head start to the current time and refreshes if that reaches past the card’s expiry.</p>
 
 <Code code={xfetch} lang="python" theme="css-variables" />
 
-<p>The head start is the last build time, multiplied by <code>BETA</code> and by <code>-ln(random)</code>. That last factor is usually small, so most readers look ahead by less than one build time, and a rare one looks a few builds ahead. The busier the card, the more readers roll the dice, and the earlier one of them wins. The winner refreshes in the background exactly as the soft limit’s reader does, with the same marker and guarded save.</p>
+<p>The head start is the last build time multiplied by <code>BETA</code> and by <code>-ln(random)</code>. That last factor is usually small, so most readers look less than one build time ahead, and the odd one looks several builds ahead. A busier card has more readers trying their luck, so one of them gets there sooner. Whoever wins refreshes in the background just as the soft limit’s reader does, with the same marker and the same guarded save.</p>
 
-<MissesFigure kind="early" number={9} />
+<MissesFigure kind="early" number={8} />
 
-<p>In a model of 20,000 cards with the mug’s 20 ms build, XFetch at the sale’s 2,500 a second started under three refreshes per card and nobody missed, where 51 readers would otherwise have missed. The paper shows this rule is close to the best of those that do not need to know the request rate: duplicate refreshes stay few however busy the key. The marker catches most of them and the guarded save makes the rest harmless.</p>
+<p>In a model of 20,000 cards like the mug at the sale’s 2,500 requests a second, XFetch started fewer than three refreshes per card and nobody missed, where otherwise 51 readers would have. The paper shows that the rule is close to the best possible among rules that don’t need to know the request rate, and duplicate refreshes stay few however busy the key gets. The marker catches most of them, and the guarded save makes the rest harmless.</p>
 
-<p>North uses the soft limit for its product cards, because it is simpler and needs no extra fields. XFetch suits cards that are costly to build, because it refreshes less often for the same protection. Memcached’s meta protocol has a deterministic version: a lookup can ask to be the one client that refreshes an item with less than a given time left.</p>
+<p>Glaze uses the soft limit for its product cards, because it’s simpler and needs nothing extra stored with the card. XFetch suits cards that are expensive to build, because it refreshes less often for the same protection. Memcached’s meta protocol has a deterministic version of the idea, where a lookup can ask to be the one client that refreshes an item with less than a given time left.</p>
 
 <h2 id="ttl-jitter">Expiry jitter: spreading lifetimes apart</h2>
 
-<p>Everything so far is about one key. A different trouble comes from many keys that expire together because they were saved together: a cache that has just restarted and refilled, a script that warms a thousand cards, a price import that touches every product. Thirty seconds later all of them expire within the same second or two. Each expiry is a small stampede, and now thousands arrive at once. Worse, they do not spread out by themselves. Each card is refilled by its first reader after it expires, a fraction of a second later, so the refilled cards expire together again 30 seconds after that.</p>
+<p>Everything so far has been about one key. A different problem comes from many keys that expire together because they were saved together. A cache that has just restarted and refilled does this, and so does a script that warms a thousand cards, or a price import that touches every product. Thirty seconds later they all expire within a second or two of each other, and each expiry is a small stampede of its own. They don’t drift apart by themselves, either. Each card is refilled by its first reader a fraction of a second after it expires, so the refilled cards expire together again 30 seconds after that.</p>
 
-<p>In a model of 2,000 cards saved within one second, all 2,000 expired in the same second, and 30 seconds after that nearly all still expired within two seconds of each other.</p>
+<p>A model saved 2,000 cards within one second, and all 2,000 expired in the same second. Thirty seconds after that, nearly all of them still expired within two seconds of each other.</p>
 
-<MissesFigure kind="jitter" number={10} />
+<MissesFigure kind="jitter" number={9} />
 
-<p>The cure is to give each card a slightly different lifetime, chosen at random when it is saved. That is <strong>jitter</strong>. Draw lifetimes between 27 and 30 seconds and the same 2,000 cards stopped expiring together: at most about 670 expired in the busiest second instead of 2,000, and each later cycle spread them further. North’s jitter only ever shortens a lifetime, because 30 seconds is the most a card may be trusted. A card that lives 27 seconds is refilled a little more often, and nobody sees anything older than the budget allows.</p>
+<p>The fix is to give each card a slightly different lifetime, picked at random when it’s saved, which is called <strong>jitter</strong>. With lifetimes drawn between 27 and 30 seconds, the same 2,000 cards stopped expiring together. The busiest second had about 670 expiries instead of 2,000, and each later cycle spread them further. Glaze’s jitter only ever shortens a lifetime, because 30 seconds is the longest a card may be trusted. A card that lives 27 seconds is refilled a little more often, and nobody sees anything older than the budget allows.</p>
 
-<p>Jitter and the soft limit do different jobs. Cards saved together reach the soft limit together, but each refresh serves the old card meanwhile, so nobody waits. Jitter matters for the cards nobody read between their 20th and 30th second, which in a catalogue of 10,000 products is most of them. Those expire, and readers do wait.</p>
+<p>Jitter and the soft limit do different jobs. Cards saved together reach their soft limit together too, but each refresh serves the old card while it runs, so nobody waits. Jitter is for the cards that nobody reads between their 20th and 30th second, which in a catalogue of 10,000 products is most of them. Those cards do expire, and their next readers do wait.</p>
 
 <h2 id="fill-limits">Limiting fill work across all keys</h2>
 
-<p>Every cure so far shares the work for one key. None of them helps when the misses are for many different keys, because each miss really is the only request for its card. That happens more often than it sounds. A cache that restarts empty misses on everything at once. A change to the key format turns every key into a new one. A crawler walking the whole catalogue asks for cards nobody else wants. A cache short of memory evicts, and every evicted card is a fresh miss. And when the cache cannot be reached at all there is no token to take, so every request is a fill.</p>
+<p>Everything so far shares the work for a single key. None of it helps when the misses are for lots of different keys, because then each miss really is the only request for its card. That happens more often than you might think.</p>
 
-<p>The database needs a limit of its own, one that counts card builds whatever their keys. North asks for about 2,450 cards a second at its peak. With a warm cache about 91% hit, so the database builds about 210 a second. It can build about 1,200 a second at full stretch, and beyond that builds share the processors and all of them slow down. So north sets its limit just below: at most 1,000 builds a second, leaving room for checkout and everything else.</p>
+<p>A cache that restarts empty misses on everything at once. A change to the key format turns every key into a new one. A crawler working through the whole catalogue asks for cards nobody else wants. A cache that is short of memory evicts, and every evicted card comes back as a fresh miss. And when the cache can’t be reached at all, there’s no token to take, so every request is a fill.</p>
 
-<p>Limit how many builds run at once, not how many start each second. Little’s law connects them: the number in progress equals the rate times how long each takes, so a thousand a second at 20 ms each is 20 builds at once. The difference shows when the database slows down. A limit on starts keeps sending a thousand a second into a database that can no longer finish them. A limit on builds at once lets fewer start as each takes longer, because a new one starts only when an old one finishes.</p>
+<p>So the database needs a limit of its own, one that counts card builds whatever key they’re for. At its peak Glaze gets about 2,450 card requests a second. With a warm cache about 91% of them hit, so the database builds about 210 cards a second. It can build about 1,200 a second at full stretch, and beyond that the builds share its processors and all of them slow down. Glaze sets its limit a little below that, at about 1,000 builds a second, which leaves room for checkout and everything else the database does.</p>
 
-<p>Figure 11 plays the hardest case in a model, the first 120 ms after the cache empties. Every request misses a different card, and twice as many arrive as the database can build. With no limit, every miss starts a build. Past 24 at once every build slows, and builds that pass their 50 ms limit are cut off having saved nothing. After 120 ms only 19 cards have been saved and 154 builds cut off.</p>
+<p>Limit how many builds run at once rather than how many start each second. Little’s law connects the two: the number in progress is the rate multiplied by how long each one takes, so a thousand a second at 20 ms each is 20 builds at once. The difference shows when the database slows down. A limit on starts keeps sending a thousand a second into a database that can no longer finish them. A limit on builds at once lets fewer start as each one takes longer, because a new build starts only when an old one finishes.</p>
 
-<MissesFigure kind="admission" number={11} />
+<p>Figure 10 plays out the hardest case in a model, the first 120 ms after the cache empties. Every request misses a different card, and requests arrive twice as fast as the database can build. With no limit, every miss starts a build. Past 24 at once, every build slows down, and builds that reach their 50 ms limit are cut off having saved nothing. After 120 ms only 19 cards have been saved, and 154 builds have been cut off.</p>
 
-<p>With a limit of 20, the database never slows. Every admitted build finishes in 20 ms and is saved: 102 in the same 120 ms, none cut off. The limit turns away more misses than it admits, and that is not a flaw. The excess exists either way. The limit decides only what it costs: a quick reduced card for some callers, rather than every build dragged past its limit and nobody served.</p>
+<MissesFigure kind="admission" number={10} />
 
-<p>Enforce the limit in the application, in front of the database read, and not in Redis, because one of the cases it guards against is Redis being unreachable. Twenty builds across twenty servers is one per server, with a short queue behind it.</p>
+<p>With a limit of 20, the database never slows. Every build it lets in finishes in 20 ms and is saved, 102 of them in the same 120 ms, and none is cut off. More than half the misses are turned away and get a reduced card, but without the limit those same misses would have been builds that dragged everyone’s past the deadline.</p>
+
+<p>Enforce the limit in the application, in front of the database read, and not in Redis, because one of the cases it has to cover is Redis being unreachable. Twenty builds across twenty servers is one per server, with a short queue behind it.</p>
 
 <Code code={limit} lang="python" theme="css-variables" />
 
-<p>A build the limit turns away raises <code>Refused</code>, a kind of <code>Unavailable</code> that the page handles like any other failure, and the token holder gives its token back as it does after a failed read.</p>
+<p>A build that the limit turns away raises <code>Refused</code>, which is a kind of <code>Unavailable</code>, so the page handles it like any other failure. The token holder gives its token back, just as it does after a failed read.</p>
 
-<p>Splitting one limit across servers has a cost: an idle place on one server cannot take a burst on another, so a short queue absorbs the unevenness. North queues two requests for up to 40 ms. In a model of its ordinary load, a queue that waited only 10 ms turned away about one miss in nine, because the build ahead takes 20 ms, and a 40 ms wait turned away almost none. A connection pooler in front of the database, with 20 connections for card builds, gives the same protection as one pooled limit.</p>
+<p>Splitting one limit across servers has a cost. A free place on one server can’t take a burst that lands on another, so a short queue soaks up the unevenness. Glaze queues two requests for up to 40 ms. In a model of its ordinary load, a queue that waited only 10 ms turned away about one miss in nine, because the build ahead of it takes 20 ms. A 40 ms wait turned away almost none. A connection pooler in front of the database, with 20 connections for card builds, gives the same protection as one shared limit.</p>
 
-<p>The split also has to follow the fleet. Forty servers with the same setting would let 40 builds run at once, more than the database can carry, and eight worker processes per host would let 160. Set the per-process limit from the total you want, and recompute it when the fleet changes.</p>
+<p>The split also has to keep up with the fleet. Forty servers with the same setting would let 40 builds run at once, more than the database can carry, and eight worker processes per host would let 160. Work out the per-process limit from the total you want, and work it out again whenever the fleet changes.</p>
 
-<p>A crawler needs two more defences. Many of its requests are for names that do not exist, and a product that does not exist never gets a card, so every request for it is a fill. Refuse names that cannot be valid before any fill, and cache the absence of names that look valid. Then give unauthenticated and bot traffic a smaller limit of its own, so a crawler’s long tail cannot take the places the mug’s page needs. Google’s SRE book calls this shedding the least important work first.</p>
+<p>Crawlers need two more defences. Many of their requests are for products that don’t exist, which never get a card, so every request for one is a fill. Refuse names that can’t be valid before any fill starts, and cache the absence of ones that look valid. Then give unauthenticated and bot traffic a smaller limit of its own, so that a crawler’s long tail can’t take the places the mug’s page needs. Google’s SRE book calls this shedding the least important work first.</p>
 
 <h3 id="refused-fills">What a refused caller receives</h3>
 
-<p>A limit is only useful if refusal is quick and comes with a good answer. For the mug’s page, in order of preference:</p>
+<p>A limit is only useful if refusing is quick and the refused caller still gets a good answer. For the mug’s page, in order of preference, that is:</p>
 
 <ul>
 <li><strong>An old copy the budget allows.</strong> If the cache still holds the card within its 30 seconds, as it does with a soft limit, serve that.</li>
-<li><strong>A reduced card.</strong> Most of the 20 ms build goes on things other than the mug’s name and price, such as the delivery date. A card made from the name and price alone needs one read by primary key, about a hundredth of a full build’s work in a test against PostgreSQL. It shows the right price and leaves the delivery date to the basket. Even reads that cheap add up, so they get a small limit of their own. When that is full too, the caller gets the next answer.</li>
+<li><strong>A reduced card.</strong> Most of the 20 ms build goes on things other than the mug’s name and price, such as the delivery date. A card with just the name and price needs one read by primary key, which in a test against PostgreSQL was about a hundredth of the work of a full build. It shows the right price and leaves the delivery date to the basket. Even reads that cheap add up, so they get a small limit of their own, and when that’s full as well the caller gets the last option.</li>
 <li><strong>A quick, honest error</strong>, for callers that can do something with one, such as another service. An HTTP 503 with a <code>Retry-After</code> header tells it to come back later rather than straight away.</li>
 </ul>
 
-<p>What a refused caller must not get is a long wait in a queue, which only moves the waiting somewhere else: by the time the database reaches them, the people who sent the requests have gone. Nor should it try again at once, which turns one refusal into several requests. A rising count of refused fills is the clearest early sign that the database is near its limit, so count them.</p>
+<p>What a refused caller shouldn’t get is a long wait in a queue, which only moves the waiting somewhere else. By the time the database gets round to those requests, the people who sent them have gone. Nor should it try again at once, which turns one refusal into several requests. A rising count of refused fills is the clearest early sign that the database is near its limit, so count them.</p>
 
 <h3 id="cache-unreachable">When the cache cannot be reached</h3>
 
-<p>The same limit protects the database when the cache is down. Without the cache every request needs a build, about 2,450 a second for north, twice what the database can carry, and there is no token to share fills. In a model of the shop, that load slowed every build until its read was cut off, and from then on no request got its card in time.</p>
+<p>The same limit protects the database when the cache is down. Without the cache every request needs a build, about 2,450 a second for Glaze, twice what the database can carry, and there’s no token to share fills through. In a model of the shop, that load slowed every build until its read was cut off, and from then on no request got its card in time.</p>
 
-<MissesFigure kind="outage" number={12} />
+<MissesFigure kind="outage" number={11} />
 
-<p>With the limit, the model’s database runs its thousand builds a second and stays quick. Some requests got full cards and the rest got reduced ones straight away. That is worse service than usual, and visibly so, but every page answered quickly and the database stayed healthy for when the cache came back.</p>
+<p>With the limit, the model’s database runs its thousand builds a second and stays quick. Some requests get full cards and the rest get reduced ones straight away. That’s a worse service than usual, and customers can see it, but every page answers quickly and the database is still healthy when the cache comes back.</p>
 
 <h2 id="empty-cache">Refilling an empty cache gradually</h2>
 
-<p>The hardest miss of all is the cache that restarts empty. Every key misses at once, sharing helps only within each key, and the database sees the whole shop’s traffic when it is least ready. A model of the shop replays a restart: north’s 2,450 card requests a second spread over 10,000 products, a few of them getting most of the traffic. Three designs:</p>
+<p>The hardest case of all is a cache that restarts empty, because every key misses at once and sharing only helps within each key. A model of the shop replays a restart. Glaze’s 2,450 card requests a second are spread over 10,000 products, with a few of them getting most of the traffic, and the model compares three designs.</p>
 
 <ul>
-<li><strong>Every miss reads.</strong> The database is swamped within a fraction of a second and builds start failing. Most requests got nothing in time.</li>
-<li><strong>One fill per key, through the token.</strong> Better, but not enough. It removes duplicate reads of popular cards, but the database still gets a build for every different card wanted at once. The hit ratio stalled well short of normal, and most requests still got nothing in time.</li>
-<li><strong>The token and the fill limit.</strong> The database never has more than 20 builds in flight, so every build finishes and is saved. Most requests got full cards from the start and the rest got reduced ones; reduced cards were rare within two seconds, and the hit ratio was back near its usual level after about ten.</li>
+<li><strong>Every miss reads the database.</strong> The database is swamped within a fraction of a second, builds start failing, and most requests get nothing in time.</li>
+<li><strong>One fill per key, through the token.</strong> This removes the duplicate reads of popular cards, but the database still gets a build for every different card that’s wanted at once. The hit ratio stalls well below normal, and most requests still get nothing in time.</li>
+<li><strong>The token and the fill limit.</strong> The database never has more than 20 builds in flight, so every build finishes and is saved. Most requests get full cards from the start and the rest get reduced ones. Reduced cards are rare after two seconds, and the hit ratio is back near its usual level after about ten.</li>
 </ul>
 
-<MissesFigure kind="restart" number={13} />
+<MissesFigure kind="restart" number={12} />
 
-<p>Why does a limit make recovery quicker when it lets less work through? Because the work it lets through finishes. The token alone is close to the edge: in the model, a quarter more database capacity was enough for it to recover. You rarely know which side of that edge your own system is on, and the limit makes the answer not matter. It also refills in the right order, because the cards that come back first are the ones asked for most, so the cache is useful again long before it is full.</p>
+<p>The limit lets less work through and still gets the cache back sooner, because every build it lets through finishes. The token on its own is close to the edge: in the model, a quarter more database capacity was enough for it to recover. You rarely know which side of that edge your own system is on, and with the limit it doesn’t matter. The limit also refills the cache in a useful order, because the cards that come back first are the ones asked for most, so the cache is useful again long before it’s full.</p>
 
-<p>Three things help further. Warm the most requested cards from recent logs before the cache takes traffic, at a pace inside the fill limit and with jittered lifetimes, or the whole warmed set expires together 30 seconds later. When replacing a cache, send the new one a tenth of the traffic first and more as its hit ratio climbs. And Facebook, when a whole cluster of memcache servers starts cold, has its clients fetch missing values from a warm cluster, which brings it to full capacity in hours rather than days. <a href={hrefFor('operating-caches')}>Operating a cache</a> covers practising all this by running with the cache switched off.</p>
+<p>Three more things help. Warm the most requested cards from recent logs before the cache takes traffic, at a pace inside the fill limit and with jittered lifetimes, or the whole warmed set will expire together 30 seconds later. </p>
 
-<h2 id="choosing">Putting it together for north</h2>
+<p>When replacing a cache, send the new one a tenth of the traffic first, and more as its hit ratio climbs. And when a whole cluster of Facebook’s memcache servers starts cold, its clients fetch missing values from a warm cluster, which brings the cold one up to full capacity in a few hours rather than a few days. <a href={hrefFor('operating-caches')}>Operating a cache</a> covers practising all this by running with the cache switched off.</p>
 
-<p>Each cure answers a different kind of miss, and north ends up using most of them together.</p>
+<h2 id="choosing">Putting it together for Glaze</h2>
+
+<p>Each of these deals with a different kind of miss, and Glaze ends up using most of them at once.</p>
 
 <div class="cache-table-scroll"><table>
-<thead><tr><th scope="col">What misses</th><th scope="col">What north does</th></tr></thead>
+<thead><tr><th scope="col">What misses</th><th scope="col">What Glaze does</th></tr></thead>
 <tbody>
 <tr><th scope="row">One popular card expires</th><td>Refresh after 20 seconds while serving the old card, within the 30-second hard limit; the refresh saves only over the card it saw</td></tr>
 <tr><th scope="row">One card is deleted by a change</th><td>One fill through the token; the others wait up to their 100 ms deadline, then take a fallback</td></tr>
@@ -257,12 +256,12 @@ const xfetch = region('xfetch');
 </tbody>
 </table></div>
 
-<p>None of these is much code. What makes them work is deciding three numbers first: how long a page may wait for its card, how old a card may be, and how many builds the database can carry at once. With those settled, every miss, whether one card or ten thousand, has an answer that keeps both the person and the database waiting no longer than they can afford.</p>
+<p>Most of that table follows from three numbers Glaze had to settle first: how long the page will wait for its card (100 ms), how old a card may be (30 seconds), and how many builds the database can carry at once (20).</p>
 
 <section class="essay-sources" aria-labelledby="sources">
 <h2 id="sources">Sources and further reading</h2>
-<p id="numbers"><strong>About the numbers.</strong> North, its products, the 250 and 2,450 requests a second, the 20 ms build, the 0.4 ms lookup, the 30-second lifetime, the twenty servers, the database’s 1,200 builds a second, the fill limit of 1,000, the 100 ms card deadline, the 50 ms database limit, the 200 ms fill token and the 40 ms queue wait are the collection’s shared, invented values. This article adds round values of its own: the sale’s 2,500 a second, the 200 ms and two-second builds, the 20-second soft limit and the 27-to-30-second jitter. The figures’ clocks show order and proportion, not measured durations.</p>
-<p>A “test” ran the article’s code on one shared four-processor virtual machine, with disposable PostgreSQL 16.15 and Redis 7.0.15 (persistence off), through Python clients (psycopg 3.3.9, psycopg-pool 3.3.3, redis-py 8.2.0). The slowdown figures are medians over three rounds of a query calibrated to about 20 ms alone; the stampede counts come from twenty simulated servers in one process talking to those real services, five runs per setting. These show orders of magnitude and the order of events, not production timings. A “model” is computed, not measured: the XFetch refresh counts (20,000 simulated cards per setting), the expiry waves, the queue-wait refusals, and the shop’s restart and outage. The shop model draws requests from the collection’s popularity curve, has the database share its 24 full-speed builds among everything in flight, and applies the fill limit across the shop. Its curves show the shape of each design’s behaviour, not a forecast.</p>
+<p id="numbers"><strong>About the numbers.</strong> Glaze, its products, the 250 and 2,450 requests a second, the 20 ms build, the 0.4 ms lookup, the 30-second lifetime, the twenty servers, the database’s 1,200 builds a second, the fill limit of 1,000, the 100 ms card deadline, the 50 ms database limit, the 200 ms fill token and the 40 ms queue wait are the collection’s shared, invented values. This article adds round values of its own: the sale’s 2,500 a second, the 200 ms and two-second builds, the 20-second soft limit and the 27-to-30-second jitter. The figures’ clocks show order and proportion rather than measured durations, and the random draws in Figure 9 are made up to show how the rule behaves.</p>
+<p>A “test” ran the article’s code on one shared four-processor virtual machine, with disposable PostgreSQL 16.15 and Redis 7.0.15 (persistence off), through Python clients (psycopg 3.3.9, psycopg-pool 3.3.3, redis-py 8.2.0). The slowdown figures are medians over three rounds of a query calibrated to about 20 ms alone; the stampede counts come from twenty simulated servers in one process talking to those real services, five runs per setting. These show orders of magnitude and the order of events, not production timings. A “model” is computed, not measured: the XFetch refresh counts (20,000 simulated cards per setting), the expiry waves, the queue-wait refusals, and the shop’s restart and outage, which Figures 10 to 12 draw. The shop model draws requests from the collection’s popularity curve, has the database share its 24 full-speed builds among everything in flight, and applies the fill limit across the shop. Its curves show the shape of each design’s behaviour, not a forecast.</p>
 <ul>
 <li>Nishtala et al., <a href="https://www.usenix.org/system/files/conference/nsdi13/nsdi13-final170_update.pdf">Scaling Memcache at Facebook</a>, NSDI 2013: leases against stale sets and thundering herds, one token per key every ten seconds, waiting clients, the drop from 17K to 1.3K database queries a second, and stale values for callers that can use them (§3.2.1); Cold Cluster Warmup and its two-second hold-off (§4.3).</li>
 <li>Vattani, Chierichetti and Lowenstein, <a href="https://www.vldb.org/pvldb/vol8/p886-vattani.pdf">Optimal Probabilistic Cache Stampede Prevention</a>, PVLDB 8(8), 2015: stampede size as request rate times recomputation time, and XFetch with its parameter β, with its optimality among rules that do not depend on the request rate.</li>

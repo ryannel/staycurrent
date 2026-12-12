@@ -139,7 +139,7 @@ class FillLimit:
 
 
 class Server:
-    """One of north's server processes: its own table of fills and its own fill limit.
+    """One of Glaze's server processes: its own table of fills and its own fill limit.
     The lab runs twenty of these against one Redis and one PostgreSQL."""
 
     def __init__(self, cache, db, read, limit=None):

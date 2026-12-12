@@ -1,4 +1,4 @@
-"""North's product-card cache: the complete read path from "Caching with Redis".
+"""Glaze's product-card cache: the complete read path from "Caching with Redis".
 
 One module, shared by every request handler on a server. It reads cards through Redis,
 fills them from PostgreSQL, and keeps working when either is slow or gone. Everything
@@ -31,7 +31,7 @@ from redis.retry import Retry
 # Every number below is in seconds. The card must be ready within CARD_DEADLINE. No step
 # starts unless its worst case fits in the time left, so the slowest path still fits.
 CARD_DEADLINE = 0.100     # the whole card, from lookup to answer
-CACHE_REPLY = 0.010       # one cache command: the overview's 10 ms
+CACHE_REPLY = 0.010       # waiting for the reply to one cache command
 CACHE_CONNECT = 0.010     # opening a new connection to Redis
 POOL_WAIT = 0.002         # waiting for a free connection from the pool
 CACHE_CALL_MAX = POOL_WAIT + CACHE_CONNECT + CACHE_REPLY   # the slowest one call can be
@@ -63,7 +63,7 @@ ALLOWED = {"locale": {"en-GB", "fr-FR"}, "currency": {"GBP", "EUR"},
 
 @dataclass(frozen=True)
 class CardContext:
-    shop: str          # from the address: "north"
+    shop: str          # from the address: "glaze"
     product: str       # from the path: "mug"
     locale: str        # resolved from Accept-Language: "en-GB" or "fr-FR"
     currency: str      # "GBP" or "EUR"
@@ -184,7 +184,7 @@ def read_entry(raw: bytes | None, c: CardContext) -> Entry:
     observed_at = value.get("observed_at")
     if not isinstance(observed_at, (int, float)) \
             or time.time() - observed_at >= CARD_MAX_AGE:
-        return Entry("unusable")              # older than Freshness allows: never serve
+        return Entry("unusable")              # older than CARD_MAX_AGE: never serve
     if value.get("found") is False:
         return Entry("absent")
     card = value.get("card")
@@ -554,8 +554,8 @@ class CardCache:
 
 
 def change_price(db, cards: CardCache, shop, product, currency, audience, amount) -> bool:
-    """Commit, then delete: the overview's bare delete. If the delete fails, the old
-    card lasts until its TTL; Freshness and invalidation makes it reliable."""
+    """Commit, then delete. If the delete fails, the old card lasts until its TTL;
+    an outbox or change data capture would make the delete reliable."""
     with db.connection() as conn:
         with conn.transaction():
             conn.execute("update prices set amount = %s where shop = %s and product = %s"

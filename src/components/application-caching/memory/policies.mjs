@@ -60,10 +60,10 @@ export const policies = makeScene({
   defaultVariant: 'short',
   actions: [{ value: 'short', label: '30-second copies' }, { value: 'long', label: 'Hour-long copies' }],
   draw: drawPolicies,
-  alt: `Simulated card builds a second for north’s traffic with 30-second copies and room for 3,000 cards. ${policyText(simulated.policies)}.`,
-  altFor: v => v === 'long' ? `The same traffic with copies kept for an hour and room for 2,000 cards. ${policyText(simulated.longLived)}.` : `Simulated card builds a second for north’s traffic with 30-second copies and room for 3,000 cards. ${policyText(simulated.policies)}.`,
+  alt: `Simulated card builds a second for Glaze’s traffic with 30-second copies and room for 3,000 cards. ${policyText(simulated.policies)}.`,
+  altFor: v => v === 'long' ? `The same traffic with copies kept for an hour and room for 2,000 cards. ${policyText(simulated.longLived)}.` : `Simulated card builds a second for Glaze’s traffic with 30-second copies and room for 3,000 cards. ${policyText(simulated.policies)}.`,
   textAlternative: `30-second copies, room for 3,000 cards: ${policyText(simulated.policies)}. Hour-long copies, room for 2,000 cards: ${policyText(simulated.longLived)}.`,
-  caption: 'Four eviction policies replayed on the same simulated five minutes of north’s traffic, with the best any policy could do. Each build is a miss that reaches the database; the dashed bar knows every future request, so no real cache can match it.',
+  caption: 'Four eviction policies replayed on the same simulated five minutes of Glaze’s traffic, with the best any policy could do. Each build is a miss that reaches the database; the dashed bar knows every future request, so no real cache can match it.',
 });
 
 // ---- The nightly export ---------------------------------------------------------------
@@ -138,8 +138,8 @@ function drawFeed(t, variant, small) {
   // The feed arriving.
   // It travels in below the grid, so it never sits on the squares.
   const from = [X0, Y0 + gridH + 30], to = [X0 + gridW, Y0 + gridH + 30];
-  if (arrive > 0 && arrive < 1) labels += chip(from[0] + (to[0] - from[0]) * ease(arrive), from[1], 'price feed 1.6 MB', '--c2', { size: 15, anchor: arrive < 0.5 ? 'start' : 'end' });
-  if (!keep && arrive >= 1) labels += chip(X0 + gridW, Y0 + gridH + 30, 'feed over 64 KB: sent, not kept', '--c2', { anchor: 'end', size: 15 });
+  if (arrive > 0 && arrive < 1) labels += chip(from[0] + (to[0] - from[0]) * ease(arrive), from[1], 'price feed 1.6 MiB', '--c2', { size: 15, anchor: arrive < 0.5 ? 'start' : 'end' });
+  if (!keep && arrive >= 1) labels += chip(X0 + gridW, Y0 + gridH + 30, 'feed over 64 KiB: sent, not kept', '--c2', { anchor: 'end', size: 15 });
   // The balance of work saved.
   const by = Y0 + gridH + (small ? 110 : 96), bx0 = small ? X0 : 290, bx1 = small ? 410 : 700;
   const sc = v => bx0 + (bx1 - bx0) * v / (PB.displaced.msPerSecond * 1.05);
@@ -166,12 +166,12 @@ export const feed = makeScene({
   title: 'A large value against many cards',
   duration: 11000,
   defaultVariant: 'keep',
-  actions: [{ value: 'keep', label: 'Keep the feed' }, { value: 'refuse', label: 'Refuse values over 64 KB' }],
+  actions: [{ value: 'keep', label: 'Keep the feed' }, { value: 'refuse', label: 'Refuse values over 64 KiB' }],
   draw: drawFeed,
-  alt: `A full cache with room for 3,000 cards. North’s price feed arrives and takes the room of ${fmt(PB.feed.cardsOfRoom)} cards. Kept for five minutes and asked for about once a minute, the feed saves ${fmt(PB.feed.msPerSecond)} ms of database work a second; the room it took would have saved about ${fmt(PB.displaced.msPerSecond)} ms a second as cards.`,
-  altFor: v => v === 'refuse' ? `With a 64 KB limit on what is kept, the feed is built and sent but not kept, and the ${fmt(PB.feed.cardsOfRoom)} cards stay, saving about ${fmt(PB.displaced.msPerSecond)} ms of database work a second against the feed’s ${fmt(PB.feed.msPerSecond)} ms.` : feed.alt,
-  textAlternative: `The feed costs ${MiB(measured.feedUsage).toFixed(1)} MiB in Redis, the room of ${fmt(PB.feed.cardsOfRoom)} cards. Built in 3 seconds and asked for about once a minute while each copy lasts five minutes, it saves about ${fmt(PB.feed.msPerSecond)} ms of database work a second. In a cache with room for 3,000 cards, giving the feed that room adds about ${fmt(PB.displaced.buildsPerSecond)} card builds a second, ${fmt(PB.displaced.msPerSecond)} ms of database work. Refusing to keep values over 64 KB keeps the cards.`,
-  caption: 'The price feed north builds for price-comparison sites, against the cards it would displace when memory is short. Work saved is computed from the shop model.',
+  alt: `A full cache with room for 3,000 cards. Glaze’s price feed arrives and takes the room of ${fmt(PB.feed.cardsOfRoom)} cards. Kept for five minutes and asked for about once a minute, the feed saves ${fmt(PB.feed.msPerSecond)} ms of database work a second; the room it took would have saved about ${fmt(PB.displaced.msPerSecond)} ms a second as cards.`,
+  altFor: v => v === 'refuse' ? `With a 64 KiB limit on what is kept, the feed is built and sent but not kept, and the ${fmt(PB.feed.cardsOfRoom)} cards stay, saving about ${fmt(PB.displaced.msPerSecond)} ms of database work a second against the feed’s ${fmt(PB.feed.msPerSecond)} ms.` : feed.alt,
+  textAlternative: `The feed costs ${MiB(measured.feedUsage).toFixed(1)} MiB in Redis, the room of ${fmt(PB.feed.cardsOfRoom)} cards. Built in 3 seconds and asked for about once a minute while each copy lasts five minutes, it saves about ${fmt(PB.feed.msPerSecond)} ms of database work a second. In a cache with room for 3,000 cards, giving the feed that room adds about ${fmt(PB.displaced.buildsPerSecond)} card builds a second, ${fmt(PB.displaced.msPerSecond)} ms of database work. Refusing to keep values over 64 KiB keeps the cards.`,
+  caption: 'The price feed Glaze builds for price-comparison sites, against the cards it would displace when memory is short. Work saved is computed from the shop model.',
 });
 
 // ---- Redis's sampled LRU -----------------------------------------------------------
@@ -204,7 +204,7 @@ function drawSampled(t, variant, small) {
   if (e > 0) { const note = `the oldest key, idle ${IDLE[oldest]} s, ${pick.includes(oldest) ? 'was picked' : 'was not picked'}`; labels += small ? text(X0, ty + 30, `evicted: idle ${IDLE[victim]} s`, { size: 16, anchor: 'start', weight: 600 }) + text(X0, ty + 56, `(${note})`, { size: 15, anchor: 'start', colour: '--muted' }) : text(X0, ty + 30, `evicted: idle ${IDLE[victim]} s (${note})`, { size: 16, anchor: 'start', weight: 600 }); }
   if (t >= 0.9) labels += outcomeLine(W, H, variant === 'ten'
     ? ['A bigger sample finds the oldest key more often', 'More samples: closer to exact LRU']
-    : ['Redis evicts the oldest key it happens to look at', 'Oldest of a sample, not of all'], small);
+    : ['Redis evicts the oldest key it happens to look at', 'Evicts the oldest of five'], small);
   return svg(marks + labels, small, W, H);
 }
 export const sampled = makeScene({

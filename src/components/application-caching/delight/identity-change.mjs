@@ -69,7 +69,7 @@ function identity(t, variant = 'story') {
   const wrong = separate < .5;
   const switchReady = separate > .62;
   let s = tag(280, 35, wrong ? 'One address. Two different answers.' : 'Give each answer its own address.', 'dc-heading');
-  s += shop(145, 'north', '20', 'mint') + shop(415, 'south', '18', 'lilac');
+  s += shop(145, 'Glaze', '20', 'mint') + shop(415, 'Trove', '18', 'lilac');
   // Keys move along the visible lanes; the machine compares key designs, not a live migration.
   s += `<path d="M145 154 C145 192 ${lx} 181 ${lx} 252 M415 154 C415 192 ${rx} 181 ${rx} 252" fill="none" stroke="var(--dc-track)" stroke-width="8" stroke-linecap="round"/>`;
   s += `<path d="M145 154 C145 192 ${lx} 181 ${lx} 252 M415 154 C415 192 ${rx} 181 ${rx} 252" fill="none" stroke="var(--dc-edge)" stroke-width="1" stroke-dasharray="2 9"/>`;
@@ -79,17 +79,17 @@ function identity(t, variant = 'story') {
     s += ticket(mix(145, 235, arrived), ticketY - 14, 'P7', 'mint', -7);
     s += ticket(mix(415, 325, arrived), ticketY + 24, 'P7', 'lilac', 7);
   } else {
-    s += ticket(lx, 207, 'north:P7', 'mint', -wobble, .95);
-    s += ticket(rx, 207, 'south:P7', 'lilac', wobble, .95);
+    s += ticket(lx, 207, 'glaze:P7', 'mint', -wobble, .95);
+    s += ticket(rx, 207, 'trove:P7', 'lilac', wobble, .95);
   }
   if (spread < .01) s += drawer(280, 326, 'P7', '20', 'mint');
   else {
-    s += drawer(lx, 326, switchReady ? 'north:P7' : 'P7', '20', 'mint', mix(1, .95, spread));
-    s += drawer(rx, 326, switchReady ? 'south:P7' : 'P7', '18', 'lilac', mix(.6, .95, spread), spread);
+    s += drawer(lx, 326, switchReady ? 'glaze:P7' : 'P7', '20', 'mint', mix(1, .95, spread));
+    s += drawer(rx, 326, switchReady ? 'trove:P7' : 'P7', '18', 'lilac', mix(.6, .95, spread), spread);
   }
   if (wrong) {
     const a = smooth(phase(t, .22, .31));
-    s += `<g opacity="${variant === 'merged' ? 1 : a}"><rect x="87" y="478" width="386" height="38" rx="19" fill="var(--dc-warning)"/>${tag(280, 504, 'South’s card is £18. This copy says £20.', 'dc-small dc-on-tint')}</g>`;
+    s += `<g opacity="${variant === 'merged' ? 1 : a}"><rect x="87" y="478" width="386" height="38" rx="19" fill="var(--dc-warning)"/>${tag(280, 504, 'Trove’s card is £18. This copy says £20.', 'dc-small dc-on-tint')}</g>`;
   } else {
     s += `<rect x="65" y="478" width="430" height="38" rx="19" fill="var(--dc-mint)"/>${tag(280, 504, 'Two shop keys. Two correct answers.', 'dc-small dc-on-tint')}`;
   }
@@ -101,7 +101,7 @@ function priceCard(x, y, value, rotation = 0, opacity = 1, fold = 0, source = fa
   return `<g opacity="${opacity}" transform="translate(${x} ${y}) rotate(${rotation})">
     <g filter="url(#change-shadow)"><rect x="-87" y="-107" width="174" height="214" rx="16" fill="url(#change-paper)" stroke="var(--dc-edge)"/>
       <path d="M-87-86 V-91 Q-87-107-71-107 H71 Q87-107 87-91 V-86Z" fill="var(--dc-mint)"/>
-      ${tag(0, -58, 'north / P7', 'dc-key')}${mug('change', -6, -13, .94)}
+      ${tag(0, -58, 'Glaze / P7', 'dc-key')}${mug('change', -6, -13, .94)}
       <g transform="translate(0 75) scale(1 ${flip})">${tag(0, 0, `£${value}`, 'dc-price-large')}</g>
     </g>
   </g>`;
@@ -151,8 +151,8 @@ function change(t, variant = 'story') {
 export const scenes = {
   identity: {
     title: 'A key is an address for an answer',
-    caption: 'P7 alone sends south to north’s £20 card. Including the shop keeps the £20 and £18 answers apart. These are alternative key designs, with entries already filled; language, currency and format are omitted from the short labels.',
-    alt: 'North’s P7 costs £20 and south’s costs £18. A shared key P7 returns north’s £20 card for both shops. Separate north:P7 and south:P7 keys return the correct card to each shop.',
+    caption: 'P7 alone sends Trove to Glaze’s £20 card. Including the shop keeps the £20 and £18 answers apart. These are alternative key designs, with entries already filled; language, currency and format are omitted from the short labels.',
+    alt: 'Glaze’s P7 costs £20 and Trove’s costs £18. A shared key P7 returns Glaze’s £20 card for both shops. Separate glaze:P7 and trove:P7 keys return the correct card to each shop.',
     duration: 14000,
     durationFor: variant => variant === 'story' ? 14000 : 4000,
     render: identity,

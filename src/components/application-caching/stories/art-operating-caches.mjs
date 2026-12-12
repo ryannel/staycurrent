@@ -453,7 +453,7 @@ const cluster = makeScene({
   actions: [{ value: 'three', label: 'Three shards' }, { value: 'six', label: 'Six shards' }],
   alt: 'Three shards own slot ranges and receive 5,791, 6,536 and 7,673 card lookups a second. P7’s card, slot 1056, sends all 250 requests a second to shard 1; the list under £21, slot 8198, sends 400 a second to shard 2.',
   altFor: v => v === 'six' ? 'Six shards receive between 2,554 and 4,988 card lookups a second. P7’s card still sends all 250 requests a second to shard 1, and the list sends 400 a second to shard 4.' : 'Three shards own slot ranges and receive 5,791, 6,536 and 7,673 card lookups a second. P7’s card, slot 1056, sends all 250 requests a second to shard 1; the list under £21, slot 8198, sends 400 a second to shard 2.',
-  caption: 'Card traffic by shard, from the real slots of the example’s key names; the list is north’s list of products under £21. Adding shards spreads keys, unevenly, but each key’s requests still go to the one shard that owns its slot.',
+  caption: 'Card traffic by shard, from the real slots of the example’s key names; the list is Glaze’s list of products under £21. Adding shards spreads keys, unevenly, but each key’s requests still go to the one shard that owns its slot.',
 });
 
 // ---------------------------------------------------------------- Figure 9: first-step demand

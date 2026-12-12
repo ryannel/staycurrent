@@ -62,5 +62,5 @@ export const read = makeScene({
   draw,
   alt: 'A customer asks the server for the mug’s card. The empty cache misses, so the server reads the mug at £20 from the database, saves a copy in the cache and replies. A second request for the mug then hits the saved copy. The counters end at one miss, one hit and one database read.',
   textAlternative: 'The first request for the mug’s card goes from the customer to the server, which looks in the cache and finds nothing: a miss. The server reads the mug at £20 from the database, saves a copy of the card in the cache and returns £20 to the customer. The second request for the mug finds the saved copy: a hit. It returns £20 without asking the database, so after two answers the database has served one read.',
-  caption: 'Cache-aside: the server looks in the cache first, reads the database only on a miss, and saves what it read. The second request reuses that copy.',
+  caption: 'Cache-aside. The first request misses, so the server reads the database and saves a copy. The second request finds that copy in the cache.',
 });

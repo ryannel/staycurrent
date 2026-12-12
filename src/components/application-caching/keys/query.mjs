@@ -1,4 +1,4 @@
-// Figure 4: keys for a query with options. Six addresses for north's product list.
+// Figure 4: keys for a query with options. Six addresses for Glaze's product list.
 // The first four ask for the home page's list; the last two sort by two fields in
 // opposite orders, so they are different lists. Three ways of making the key.
 import { chip, chipWidth, curve, disc, makeScene, phase, pulse, svg, text } from '../bounce/ink.mjs';
@@ -23,7 +23,9 @@ const tallies = {
   sorted: ['4 keys, and one of them is wrong', 'two different sort orders share a key', '--miss'],
   parsed: ['3 keys for 3 different lists', 'one copy of each, and none shared wrongly', '--cache'],
 };
-const IDS = ['--c1', '--c2', '--c3', '--c0', '--muted', '--db'];
+// Colour says which list a key holds: the home page's list, then the two two-field
+// sorts. A key that holds two different lists is the failure colour.
+const LISTS = ['--c1', '--c3', '--c2'];
 
 function draw(t, variant, small) {
   const keys = keysFor[variant] ?? keysFor.raw;
@@ -38,7 +40,7 @@ function draw(t, variant, small) {
   const KX = small ? 26 : 736;
   // A key is wrong when addresses with different meanings share it.
   const wrong = k => new Set(keys.map((kk, i) => kk === k ? MEANING[i] : null).filter(m => m !== null)).size > 1;
-  const colourOf = k => wrong(k) ? '--miss' : IDS[distinct.indexOf(k) % IDS.length];
+  const colourOf = k => wrong(k) ? '--miss' : LISTS[MEANING[keys.indexOf(k)]];
   const at = i => 0.6 + i * 0.85;
   let s = text(AX, small ? 22 : 24, 'Address', { size: small ? 17 : 18, weight: 600, anchor: 'start', colour: '--muted' });
   if (small) s += text(W - 16, 22, 'Key', { size: 17, weight: 600, anchor: 'end', colour: '--muted' });
@@ -76,7 +78,7 @@ function draw(t, variant, small) {
 }
 
 const alts = {
-  raw: 'Six addresses for north’s product list. The first four ask for the same list: under=21&sort=price, the same in the other order, under=21.00 with page=1 stated, and the same with a tracking parameter. The last two sort by price then name, and by name then price. Keyed on the address as sent, they make six keys for three different lists.',
+  raw: 'Six addresses for Glaze’s product list. The first four ask for the same list: under=21&sort=price, the same in the other order, under=21.00 with page=1 stated, and the same with a tracking parameter. The last two sort by price then name, and by name then price. Keyed on the address as sent, they make six keys for three different lists.',
   sorted: 'The same six addresses with their name=value pairs sorted as text, as Python’s sorted(parse_qsl(…)) does. The first two now share a key, but the third and fourth still have keys of their own. The last two both become sort=name&sort=price&under=21, one key for two different lists, so one reader is given the other’s list. Four keys, one of them wrong.',
   parsed: 'The same six addresses parsed into the query the database runs. The first four all become under=2100:sort=price:page=1:size=24. The last two become sort=price,name and sort=name,price, keeping their order. Three keys for three different lists.',
 };
@@ -90,5 +92,5 @@ export const query = makeScene({
   alt: alts.raw,
   altFor: v => alts[v] ?? alts.raw,
   textAlternative: `${alts.raw} ${alts.sorted} ${alts.parsed}`,
-  caption: 'Six addresses for three different lists. The figure leaves out the start of each key, list:v1:north:en-GB:GBP, which is the same for all six. Only the parsed query gives one key per list.',
+  caption: 'Six addresses that ask for three different lists, keyed three ways. Colour shows which list a key holds. Every key starts with list:v1:glaze:en-GB:GBP, which is left out here. Only the parsed query gives each list exactly one key.',
 });

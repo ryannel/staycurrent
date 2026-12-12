@@ -1,4 +1,4 @@
-// North's traffic model, from "Deciding what and where to cache" and shared by the
+// Glaze's traffic model, from "Deciding what and where to cache" and shared by the
 // collection, in one place, so the figures, the articles and the evidence scripts agree. Everything here is the shop's invented
 // workload and arithmetic on it; nothing is a measurement of a running service.
 //
@@ -21,7 +21,7 @@ export const totalRate = (() => { let s = 0; for (let i = 1; i <= PRODUCTS; i++)
 // five misses at each of the mug's expiries belong to Handling cache misses.
 export const keyHitRatio = (lambda, life) => (lambda * life) / (1 + lambda * life);
 
-// What deletes a card. North's card shows the price, whether the product is in stock, and
+// What deletes a card. Glaze's card shows the price, whether the product is in stock, and
 // its rating, so a copy is deleted whenever any of them changes (commit, then delete). The
 // card shows whether the product is in stock, not how many are left, so a sale changes the
 // card only when it sells the last one; availability changes are rare and spread over the
@@ -29,7 +29,7 @@ export const keyHitRatio = (lambda, life) => (lambda * life) / (1 + lambda * lif
 // brings a review, which changes the rating, so reviews follow popularity: the mug gets one
 // about every three minutes at peak. Prices change about twice a second across the shop at
 // busy times (as in Freshness and invalidation), spread evenly over the catalogue.
-// Pass `changes` to the functions below to count these deletes: CHANGES is north's card;
+// Pass `changes` to the functions below to count these deletes: CHANGES is Glaze's card;
 // { stockLevel: true } is the card Deciding what and where to cache rejects, which shows the
 // stock level, so that every sale deletes it. Without `changes`, copies end only by expiry.
 export const SALE_SHARE = 0.01;
@@ -63,7 +63,7 @@ export function liveCopies(life, servers = 1, changes = null) {
   for (let i = 1; i <= PRODUCTS; i++) n += servers * keyHitRatio(rate(i) / servers, keyLife(i, life, changes));
   return n;
 }
-// North's card cache as decided: one shared cache, 30-second copies, deleted on each change.
+// Glaze's card cache as decided: one shared cache, 30-second copies, deleted on each change.
 export const CARD_HIT = hitRatio(30, 1, CHANGES);
 // The share of requests that go to the top `k` products.
 export function headShare(k) {
@@ -95,7 +95,7 @@ export function pickProduct(u) {
 // none) in front of a shared cache (life l2, 0 for none). Counts where each request was
 // answered. Optional events empty a layer at a given second, and `bin` collects database
 // builds per bin of seconds for the cold-start figure. With `changes`, the log also holds
-// north's changes (reviews, price and availability changes, at `scale` times their peak rate, drawn
+// Glaze's changes (reviews, price and availability changes, at `scale` times their peak rate, drawn
 // from a second seeded generator so the requests are the same as without them). Each
 // change deletes the shared copy; local copies are deleted too when there is no shared
 // layer (each server must hear of the change), and otherwise are left to expire, as a
@@ -152,7 +152,7 @@ export function replay({ seconds = 300, warm = 60, l1 = 0, l2 = 30, servers = SE
   return { ...counts, builds, rate: counts.requests / seconds };
 }
 
-// The mug's card build, as north's trace shows it (milliseconds, illustrative).
+// The mug's card build, as Glaze's trace shows it (milliseconds, illustrative).
 export const trace = [
   { id: 'row', label: 'Name and price', detail: 'one row by primary key', ms: 0.2, source: 'database' },
   { id: 'stock', label: 'Stock', detail: 'one row', ms: 0.8, source: 'database' },
@@ -162,7 +162,7 @@ export const trace = [
 ];
 export const traceTotal = trace.reduce((a, s) => a + s.ms, 0);
 
-// Candidate answers north could cache, for weighing hits by what they spare.
+// Candidate answers Glaze could cache, for weighing hits by what they spare.
 // rate: requests a second; cost: ms the answer takes to produce, as the requester waits for
 // it; hit: share of lookups that hit. Only Deciding what and where to cache uses these.
 export const candidates = [
@@ -190,7 +190,7 @@ export const DB_CAPACITY = 1200;
 
 // Request times. Builds vary: 20 ms on average, but the slowest one in a hundred waits
 // about 56 ms, mostly on the delivery service (a log-normal with σ = 0.5). Lookups vary
-// a little around 0.4 ms. Both are north's illustrative distributions.
+// a little around 0.4 ms. Both are Glaze's illustrative distributions.
 const SIGMA_BUILD = 0.5, SIGMA_LOOKUP = 0.39;
 export const buildMedian = BUILD / Math.exp(SIGMA_BUILD ** 2 / 2);
 // Inverse of the standard normal distribution (Acklam's approximation).

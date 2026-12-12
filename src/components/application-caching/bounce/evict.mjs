@@ -132,5 +132,5 @@ export const evict = makeScene({
   alt: 'A full cache with room for four cards, each with time left to live.',
   altFor: v => alts[v] ?? alts.lru,
   textAlternative: `Evict least recently used: ${alts.lru} Refuse new writes: ${alts.refuse}`,
-  caption: 'A full cache must drop something or refuse something. Eviction removes cards that were still valid, so their next requests miss; refusing writes keeps old cards and caches nothing new.',
+  caption: 'A full cache has to drop something or turn something away. Evicting removes cards that were still good, so their next requests miss. Refusing writes keeps the cards already there, and nothing new gets cached.',
 });

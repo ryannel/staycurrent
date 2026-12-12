@@ -8,7 +8,7 @@ import { chip, chipWidth, makeScene, phase, pulse, svg, text, travel } from '../
 import { keyRow } from './kit.mjs';
 
 const D = 10;
-const PREFIX = 'search:v1:north:en-GB:GBP';
+const PREFIX = 'search:v1:glaze:en-GB:GBP';
 const SEARCHES = [
   { name: 'Search A', term: 'blue:mug', tag: 'gift', colour: '--c1', digest: '38f301ac86a2…' },
   { name: 'Search B', term: 'blue', tag: 'mug:gift', colour: '--c0', digest: 'ccdc424bc21c…' },
@@ -81,9 +81,9 @@ function draw(t, variant, small) {
 }
 
 const alts = {
-  join: 'Search A is the term blue:mug with the tag gift. Search B is the term blue with the tag mug:gift. Each search’s term and tag go behind the prefix search:v1:north:en-GB:GBP and are joined with colons. Both make the key search:v1:north:en-GB:GBP:blue:mug:gift, so there is one entry for two searches, and B is shown A’s results.',
-  escape: 'The same two searches with each part escaped, so a colon inside a part becomes %3A. Search A makes search:v1:north:en-GB:GBP:blue%3Amug:gift and search B makes search:v1:north:en-GB:GBP:blue:mug%3Agift: two keys.',
-  digest: 'The same two searches written as compact JSON, ["blue:mug","gift",1] and ["blue","mug:gift",1], and hashed with SHA-256. The keys keep the readable prefix, search:v1:north:en-GB:GBP:, and end in different digests, beginning 38f301ac86a2 for A and ccdc424bc21c for B.',
+  join: 'Search A is the term blue:mug with the tag gift. Search B is the term blue with the tag mug:gift. Each search’s term and tag go behind the prefix search:v1:glaze:en-GB:GBP and are joined with colons. Both make the key search:v1:glaze:en-GB:GBP:blue:mug:gift, so there is one entry for two searches, and B is shown A’s results.',
+  escape: 'The same two searches with each part escaped, so a colon inside a part becomes %3A. Search A makes search:v1:glaze:en-GB:GBP:blue%3Amug:gift and search B makes search:v1:glaze:en-GB:GBP:blue:mug%3Agift: two keys.',
+  digest: 'The same two searches written as compact JSON, ["blue:mug","gift",1] and ["blue","mug:gift",1], and hashed with SHA-256. The keys keep the readable prefix, search:v1:glaze:en-GB:GBP:, and end in different digests, beginning 38f301ac86a2 for A and ccdc424bc21c for B.',
 };
 
 export const encoding = makeScene({
@@ -95,5 +95,5 @@ export const encoding = makeScene({
   alt: alts.join,
   altFor: v => alts[v] ?? alts.join,
   textAlternative: `${alts.join} ${alts.escape} ${alts.digest}`,
-  caption: 'Two different searches, each joined behind the same readable prefix. Joined with colons, they make one key; escaped, or encoded and hashed, they make two. The digests are cut short here; each is 64 hexadecimal digits.',
+  caption: 'Two different searches behind the same readable prefix. Joined with colons they make one key; escaped, or encoded and hashed, they make two. The digests are cut short here, and each is really 64 hexadecimal digits.',
 });

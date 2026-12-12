@@ -44,7 +44,7 @@ function panel(seconds,cached) {
   let s='<svg viewBox="0 0 400 330" aria-hidden="true">';
   // The browser is the receipt: five identical cards, no hidden score or latency claim.
   s+=`<rect x="10" y="4" width="380" height="70" rx="5" fill="${paper}" stroke="var(--color-rule-strong)"/>`;
-  s+=path('M10 23H390')+text(26,18,'north / product P7',11,'--color-text-secondary','start','mono');
+  s+=path('M10 23H390')+text(26,18,'Glaze / product P7',11,'--color-text-secondary','start','mono');
   for(let i=0;i<5;i++) {
     const x=52+i*72;
     if(i<q.answers)s+=`<g transform="translate(${x} 49)"><rect x="-29" y="-20" width="58" height="40" rx="3" fill="color-mix(in srgb,var(--blue) 9%,${paper})"/>${mug(-13,0,.3)}${text(13,7,'£20',16,'--color-text','middle','serif')}</g>`;

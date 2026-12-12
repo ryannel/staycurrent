@@ -136,5 +136,5 @@ export const deploy = makeScene({
   alt: alts.none,
   altFor: v => alts[v] ?? alts.none,
   textAlternative: `${alts.none} ${alts.overwrite} ${alts.leave} ${alts.key}`,
-  caption: 'Six requests for the mug’s card during a deploy, from old servers that store "20.00" and new servers that store 2000; halfway through, the copies expire. With one key and no check, both kinds of server misread the other’s entry. With the version in the key, each format keeps its own entry.',
+  caption: 'Six requests for the mug’s card during a deploy, from old servers that store "20.00" and new servers that store 2000. The copies expire halfway through. With one key and no check, each kind of server misreads the other’s entry; with the version in the key, each format keeps an entry of its own.',
 });
