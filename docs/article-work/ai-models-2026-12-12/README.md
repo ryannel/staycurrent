@@ -1,0 +1,96 @@
+# AI models collection, December 2026
+
+**Commission (owner, 12 December 2026):** plan a collection on AI models for engineers,
+delivered in batches. This stage is planning only. Nothing is written or published until
+the owner reviews the plan and commissions a batch. Work stays on branch
+`claude/inspiring-babbage-onjlvb`. Coordinator: the owner.
+
+**Plan:** `docs/coverage/ai-models-2026-12-12.yaml`; shared example
+`docs/coverage/ai-models-2026-12-12-example.md`; checked sources
+`docs/coverage/ai-models-2026-12-12-sources.md`.
+
+## The reader
+
+An engineer who uses AI models and builds with them: writing software, making games,
+creating 2D and 3D assets, working across image, video, sound and text. They want to work
+as an expert practitioner: understand what a model is and why it behaves as it does,
+read a model description and know what it implies, choose models, sizes, quantisation and
+hardware, adapt models with existing software, control what models produce, test results
+properly, design systems that use models, and follow the field without being misled.
+
+They are not training foundation models, doing research mathematics or collecting tips
+for particular products.
+
+## Rules the owner set
+
+1. **First principles, built upwards.** Teach the underlying mechanisms so readers form
+   an intuition, for prompting and for system design, that they could rebuild for a new
+   model themselves.
+2. **Durable only.** Include a topic if it can be explained from the mechanism and would
+   still hold if the leading model changed next year. No prompt recipes, product how-tos
+   or model rankings. A "this is how to prompt" article is out; a principle such as
+   "everything in the context conditions the output, including what you tell the model
+   not to do" is in, explained from attention and conditioning. One overview article is
+   explicitly dated and written to be revised; nothing else is.
+3. **Mechanism → implication → decision → check.** Explain a mechanism only as far as it
+   changes a decision a practitioner makes, then teach the decision and how to verify
+   it. The owner's examples: understand what each family of quantisation does, what it
+   means for a quantised model and how to choose between them; for LoRA training, assume
+   the reader uses existing software, and teach the steps, what each setting does, how
+   to choose values and how to test each saved checkpoint.
+4. **Little training.** Training is explained only as far as it explains behaviour.
+   Readers are not taught to pre-train models.
+5. **Settings by effect, not by value.** Explain what a setting does and its common
+   names; teach readers to find good values by testing rather than giving defaults that
+   date.
+6. **Testing is a running thread.** Introduced in the foundations and reused by later
+   articles: comparing checkpoints, quantisation levels, prompts, models and production
+   features.
+7. **Architectures are taught as families with trade-offs.** A reader told "a
+   400B-parameter mixture-of-experts model with 17B active" should know what that means,
+   what it needs to run and what it implies about capability.
+8. **The craft boundary.** The collection teaches how the model produces something and
+   how to control and check what it produces; the reader brings their own standard for
+   what "good" means in their medium. Game assets will be a separate series. So 3D
+   articles teach how models build geometry, textures and materials and the leading
+   techniques, open-weight and commercial (by what the companies document), but not
+   what makes a good game asset. Image articles teach how image generation works, not
+   how to make good anime. The same applies to video, audio, motion and coding. Each
+   brief says what it leaves to other series.
+9. **Small scope per article.** One question per article; each topic in one article;
+   breadth lives in parent articles and the dated overview; merge or cut rather than
+   add bridging articles.
+
+## Choices settled in conversation
+
+- Whiteboard-level maths: vectors, probabilities and gradients through figures and
+  interactive models, no derivations.
+- Hands-on teaching uses small, durable models (in-browser where possible) rather than
+  worksheets tied to a hosted product.
+- Interpretability gets one article, enough for ablation, probing and steering.
+- 3D gets the fullest treatment among 3D, video and audio; video and audio are lighter.
+- Responsible use is a short article of the questions to ask, not legal advice.
+- The game studio is the shared example, as a setting only.
+- No dated assessments in this commission.
+
+## Batches
+
+Delivery order; each batch is useful on its own and builds only on earlier ones.
+
+| Batch | Contents |
+| --- | --- |
+| 1. How models work | Introduction, foundations, how language models work |
+| 2. Working with models | Principles, coding agents, evaluations |
+| 3. Reading and running models | Architectures, the dated overview, running models, quantisation, model files |
+| 4. Images and adapting models | Image generation and control, adapters, LoRA training, fine-tuning, interpretability |
+| 5. 3D, video and audio | How each is generated; responsible use |
+| 6. Building with models | Systems, retrieval, agents, cost and latency, evaluation in production, security, pipelines |
+
+## Status
+
+| Stage | State |
+| --- | --- |
+| Plan | Drafted 12 December 2026 |
+| Plan review | Not started |
+| Writing | Not commissioned |
+| Publication | Not authorised |
