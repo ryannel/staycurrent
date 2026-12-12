@@ -25,7 +25,8 @@ ordinary site maintenance does not need them.
 - `staycurrent-plan`: decide what ground the articles cover and how they fit together.
 - `staycurrent-write`: write, rewrite or repair an article and its figures.
 - `staycurrent-review`: review a plan, article or collection, or confirm a repair.
-- `staycurrent-orchestrate`: run a multi-article commission from plan to delivery.
+- `staycurrent-orchestrate`: run a multi-article commission from plan to delivery with the
+  authoring driver in `scripts/authoring/`.
 
 Explicit instructions from the owner take precedence over the skills. Follow the
 commission's stages and stopping point, and resolve routine choices within that scope.

@@ -1,0 +1,106 @@
+// A commission's settings, plan and saved state.
+import { readFileSync, writeFileSync, mkdirSync, existsSync, renameSync } from 'node:fs';
+import { join, resolve, dirname } from 'node:path';
+import { parse } from 'yaml';
+import { newEntity } from './machine.mjs';
+
+export const DEFAULTS = {
+  perspectives: ['reader', 'practitioner', 'animations', 'scope'],
+  scope: { planReview: true, batches: [] },
+  maxRounds: 3,
+  maxCheckAttempts: 3,
+  maxJobAttempts: 2,
+  maxAgents: 4,
+  maxBuilds: 2,
+  budgetUsd: null,
+  gateRules: ['dense-prose'],
+  previewPortBase: 4600,
+  worktreeRoot: '../staycurrent-worktrees',
+  commit: true,
+  commitTrailer: '',
+  agent: {
+    command: 'claude',
+    model: 'opus',
+    timeoutMinutes: 90,
+    permissionMode: 'acceptEdits',
+    allowedTools: ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Skill', 'Agent', 'TodoWrite'],
+    reviewerDisallowedTools: ['Edit', 'Write', 'NotebookEdit'],
+    maxBudgetUsdPerJob: null,
+  },
+};
+
+export function loadCommission(dir, root = process.cwd()) {
+  const commissionDir = resolve(root, dir);
+  const file = join(commissionDir, 'authoring.json');
+  if (!existsSync(file)) throw new Error(`No authoring.json in ${dir}`);
+  const raw = JSON.parse(readFileSync(file, 'utf8'));
+  const config = { ...DEFAULTS, ...raw, agent: { ...DEFAULTS.agent, ...raw.agent }, scope: { ...DEFAULTS.scope, ...raw.scope } };
+  for (const k of ['collection', 'plan', 'collectionSlug', 'previewFlag']) {
+    if (!config[k]) throw new Error(`authoring.json needs "${k}"`);
+  }
+  const plan = loadPlan(resolve(root, config.plan));
+  const paths = {
+    root,
+    commissionDir,
+    rel: dir.replace(/\/$/, ''),
+    stateFile: join(commissionDir, 'authoring', 'state.json'),
+    statusFile: join(commissionDir, 'authoring', 'STATUS.md'),
+    recordsDir: join(commissionDir, 'authoring', 'records'),
+    logsDir: resolve(root, '.authoring-runs', commissionDir.split('/').pop()),
+    worktreeRoot: resolve(root, config.worktreeRoot),
+  };
+  return { config, plan, paths };
+}
+
+export function loadPlan(file) {
+  const plan = parse(readFileSync(file, 'utf8'));
+  const keys = plan.articles.map((a) => a.key);
+  if (new Set(keys).size !== keys.length) throw new Error('Duplicate article keys in the plan');
+  for (const a of plan.articles) {
+    if (a.parent && !keys.includes(a.parent)) throw new Error(`${a.key}: unknown parent ${a.parent}`);
+    if (typeof a.batch !== 'number') throw new Error(`${a.key}: no batch`);
+  }
+  plan.byKey = Object.fromEntries(plan.articles.map((a) => [a.key, a]));
+  plan.order = plan.reading_order ?? keys;
+  return plan;
+}
+
+// The entities a commission's scope covers.
+export function initialEntities(plan, config) {
+  const entities = {};
+  if (config.scope.planReview) entities['@plan'] = newEntity({ key: '@plan', kind: 'plan', phase: 'plan', stage: 'reviewing', round: 1 });
+  for (const n of config.scope.batches) {
+    const arts = plan.articles.filter((a) => a.batch === n);
+    if (!arts.length) throw new Error(`Batch ${n} has no articles`);
+    for (const a of arts) entities[a.key] = newEntity({ key: a.key, kind: 'article', batch: n, parent: a.parent ?? null });
+    entities[`@batch-${n}`] = newEntity({ key: `@batch-${n}`, kind: 'batch', batch: n, stage: 'waiting', phase: 'batch' });
+  }
+  return entities;
+}
+
+export function loadState({ paths }) {
+  if (!existsSync(paths.stateFile)) return null;
+  return JSON.parse(readFileSync(paths.stateFile, 'utf8'));
+}
+
+export function saveJson(file, value) {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
+  renameSync(tmp, file);
+}
+
+// Adds entities for batches or a plan review newly put in scope, keeping existing ones.
+export function extendScope(state, plan, config) {
+  const added = [];
+  for (const [k, v] of Object.entries(initialEntities(plan, config))) {
+    if (!state.entities[k]) { state.entities[k] = v; added.push(k); }
+  }
+  return added;
+}
+
+// Reading order: plan first, then articles in the plan's order, then batches.
+export function ordered(state, plan) {
+  const rank = (k) => (k === '@plan' ? -1 : k.startsWith('@batch-') ? 1e6 + Number(k.slice(7)) : plan.order.indexOf(k));
+  return Object.values(state.entities).sort((a, b) => rank(a.key) - rank(b.key));
+}

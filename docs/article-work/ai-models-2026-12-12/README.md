@@ -119,11 +119,17 @@ Four research agents checked the draft against primary sources
   hosted fine-tuning service is closing to new jobs, which confirms the rule to teach
   mechanisms and date every product claim.
 
+## Authoring
+
+The authoring driver (`scripts/authoring/`) runs this commission with the settings in
+`authoring.json`. Its scope is the plan review only, until the owner commissions a batch.
+Where everything stands is in `authoring/STATUS.md`, which the script writes.
+
 ## Status
 
 | Stage | State |
 | --- | --- |
 | Plan | Drafted 12 December 2026; briefs revised against primary sources, then restructured for teaching without a running example, the same day |
-| Plan review | Not started |
+| Plan review | Ready to run with the authoring driver |
 | Writing | Not commissioned |
 | Publication | Not authorised |

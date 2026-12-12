@@ -1,0 +1,177 @@
+// The real executors: agents run as fresh `claude -p` sessions; checks, merges and
+// worktrees run locally. Each returns an outcome for the machine.
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { schemaFor, validate } from './schemas.mjs';
+import { buildJob, worktreeFor, AGENT_JOBS } from './jobs.mjs';
+
+export function sh(cmd, args, { cwd, env, input, timeoutMs } = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '', timedOut = false;
+    const timer = timeoutMs ? setTimeout(() => { timedOut = true; child.kill('SIGTERM'); setTimeout(() => child.kill('SIGKILL'), 10000); }, timeoutMs) : null;
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    child.on('error', (err) => { stderr += String(err); });
+    child.on('close', (code) => { if (timer) clearTimeout(timer); resolve({ code: timedOut ? 'timeout' : code, stdout, stderr }); });
+    child.stdin.end(input ?? '');
+  });
+}
+
+const tail = (text, lines = 150) => text.split('\n').slice(-lines).join('\n');
+
+function lock() {
+  let last = Promise.resolve();
+  return (fn) => { const run = last.then(fn, fn); last = run.catch(() => {}); return run; };
+}
+
+function semaphore(n) {
+  let free = n; const waiting = [];
+  return async (fn) => {
+    if (free > 0) free -= 1; else await new Promise((r) => waiting.push(r));
+    try { return await fn(); } finally { const next = waiting.shift(); if (next) next(); else free += 1; }
+  };
+}
+
+export function createExecutors(commission) {
+  const { config, paths } = commission;
+  const mainLock = lock();
+  const builds = semaphore(config.maxBuilds);
+  let mainBranch = null;
+  const branch = async () => (mainBranch ??= (await sh('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: paths.root })).stdout.trim());
+  let runCount = 0;
+
+  async function ensureWorktree(wt) {
+    if (!existsSync(wt.path)) {
+      await mainLock(async () => {
+        mkdirSync(paths.worktreeRoot, { recursive: true });
+        const exists = (await sh('git', ['rev-parse', '--verify', '--quiet', wt.branch], { cwd: paths.root })).code === 0;
+        const args = exists ? ['worktree', 'add', wt.path, wt.branch] : ['worktree', 'add', '-b', wt.branch, wt.path, await branch()];
+        const r = await sh('git', args, { cwd: paths.root });
+        if (r.code !== 0) throw new Error(`git worktree add failed: ${r.stderr}`);
+      });
+    }
+    if (!existsSync(join(wt.path, 'node_modules'))) {
+      const r = await sh('pnpm', ['install', '--frozen-lockfile', '--prefer-offline'], { cwd: wt.path, timeoutMs: 15 * 60e3 });
+      if (r.code !== 0) throw new Error(`pnpm install failed: ${tail(r.stderr || r.stdout, 40)}`);
+    }
+  }
+
+  // Commits what an agent left uncommitted: everything in its own worktree, or only the
+  // named paths in the main checkout.
+  async function commitAll(cwd, message, paths = ['-A']) {
+    const st = await sh('git', ['status', '--porcelain', ...(paths[0] === '-A' ? [] : ['--', ...paths])], { cwd });
+    if (!st.stdout.trim()) return false;
+    await sh('git', ['add', ...(paths[0] === '-A' ? ['-A'] : ['--', ...paths])], { cwd });
+    const staged = await sh('git', ['diff', '--cached', '--quiet'], { cwd });
+    if (staged.code === 0) return false;
+    await sh('git', ['commit', '-q', '-m', message + (config.commitTrailer ? `\n\n${config.commitTrailer}` : '')], { cwd });
+    return true;
+  }
+
+  async function build(cwd) {
+    return builds(() => sh('pnpm', ['build'], { cwd, env: { [config.previewFlag]: '1' }, timeoutMs: 30 * 60e3 }));
+  }
+
+  async function gateIssues(cwd, previewPath) {
+    if (!config.gateRules.length) return [];
+    const r = await sh('node', ['scripts/check-site/run.mjs', '--json', `--rule=${config.gateRules.join(',')}`], { cwd });
+    try {
+      return JSON.parse(r.stdout).issues.filter((i) => i.where.includes(previewPath));
+    } catch {
+      return [{ rule: 'site-check', where: previewPath, message: tail(r.stdout + r.stderr, 20) }];
+    }
+  }
+
+  async function runAgent(j, state) {
+    const spec = buildJob(j, state, commission);
+    if (spec.worktree) await ensureWorktree(spec.worktree);
+    const e = state.entities[j.key];
+    if (j.job === 'repair' && e.needsSync && spec.worktree) {
+      const r = await sh('git', ['merge', '--no-edit', await branch()], { cwd: spec.worktree.path });
+      if (r.code !== 0) {
+        await sh('git', ['merge', '--abort'], { cwd: spec.worktree.path });
+        return { ok: false, error: `could not bring the worktree up to date with ${await branch()}: ${tail(r.stdout + r.stderr, 30)}` };
+      }
+    }
+    const schema = schemaFor(j.job, spec.schemaContext);
+    const a = config.agent;
+    const args = ['-p', '--output-format', 'json', '--model', a.model, '--json-schema', JSON.stringify(schema), '--permission-mode', a.permissionMode];
+    if (a.maxBudgetUsdPerJob) args.push('--max-budget-usd', String(a.maxBudgetUsdPerJob));
+    if (spec.reviewer && a.reviewerDisallowedTools.length) args.push('--disallowedTools', ...a.reviewerDisallowedTools);
+    args.push('--allowedTools', ...a.allowedTools);
+    const started = Date.now();
+    const r = await sh(a.command, args, { cwd: spec.cwd, input: spec.prompt, timeoutMs: a.timeoutMinutes * 60e3 });
+
+    let out = null;
+    try { out = JSON.parse(r.stdout); } catch { /* reported below */ }
+    const cost = out?.total_cost_usd ?? 0;
+    const n = String(++runCount).padStart(4, '0');
+    mkdirSync(paths.logsDir, { recursive: true });
+    writeFileSync(join(paths.logsDir, `${n}-${j.key.replace('@', '_')}-${j.job.replace(':', '-')}.json`), JSON.stringify({
+      job: j, cwd: spec.cwd, seconds: Math.round((Date.now() - started) / 1000), exit: r.code, cost,
+      prompt: spec.prompt, result: out?.result, structured_output: out?.structured_output, stderr: tail(r.stderr, 80),
+    }, null, 2));
+
+    if (r.code === 'timeout') return { ok: false, cost, error: `timed out after ${a.timeoutMinutes} minutes` };
+    if (!out) return { ok: false, cost, error: `no JSON result (exit ${r.code}): ${tail(r.stderr || r.stdout, 20)}` };
+    if (out.is_error || out.subtype !== 'success') return { ok: false, cost, error: `agent ended with ${out.subtype}: ${String(out.result ?? '').slice(0, 500)}` };
+    const errors = validate(schema, out.structured_output);
+    if (errors.length) return { ok: false, cost, error: `report does not match its schema: ${errors.slice(0, 10).join('; ')}` };
+    if (spec.worktree) await commitAll(spec.worktree.path, `authoring: ${j.key} ${j.job} (work the agent left uncommitted)`);
+    else if (!spec.reviewer) await mainLock(() => commitAll(paths.root, `authoring: ${j.key} ${j.job}`, [config.plan, config.reference, config.sources].filter(Boolean)));
+    return { ok: true, cost, data: out.structured_output };
+  }
+
+  async function checks(j, state) {
+    const e = state.entities[j.key];
+    const wt = worktreeFor(j.key, commission);
+    await ensureWorktree(wt);
+    await commitAll(wt.path, `authoring: ${j.key} uncommitted work before checks`);
+    const r = await build(wt.path);
+    if (r.code !== 0) return { ok: true, data: { passed: false, output: `pnpm build failed (exit ${r.code}):\n${tail(r.stdout + r.stderr)}` } };
+    const preview = e.report?.preview_path ?? `/review/${config.collectionSlug}/${j.key}/`;
+    const built = await sh('test', ['-d', join(wt.path, 'dist', preview.replace(/^\//, ''))]);
+    if (built.code !== 0) return { ok: true, data: { passed: false, output: `The build has no page at ${preview} with ${config.previewFlag}=1.` } };
+    const issues = await gateIssues(wt.path, preview);
+    if (issues.length) {
+      return { ok: true, data: { passed: false, output: `Gate rules (${config.gateRules.join(', ')}) report ${issues.length} issue(s) on ${preview}:\n${issues.map((i) => `- ${i.rule} ${i.where}: ${i.message}`).join('\n')}` } };
+    }
+    return { ok: true, data: { passed: true } };
+  }
+
+  async function merge(j) {
+    const wt = worktreeFor(j.key, commission);
+    const into = await branch();
+    return mainLock(async () => {
+      const up = await sh('git', ['merge', '--no-edit', into], { cwd: wt.path });
+      if (up.code !== 0) {
+        await sh('git', ['merge', '--abort'], { cwd: wt.path });
+        return { ok: true, data: { merged: false, output: `bringing ${wt.branch} up to date failed:\n${tail(up.stdout + up.stderr, 40)}` } };
+      }
+      const r = await sh('git', ['merge', '--no-ff', '--no-edit', wt.branch], { cwd: paths.root });
+      if (r.code !== 0) {
+        await sh('git', ['merge', '--abort'], { cwd: paths.root });
+        return { ok: true, data: { merged: false, output: tail(r.stdout + r.stderr, 40) } };
+      }
+      return { ok: true, data: { merged: true } };
+    });
+  }
+
+  async function batchChecks() {
+    const r = await mainLock(() => build(paths.root));
+    return { ok: true, data: r.code === 0 ? { passed: true } : { passed: false, output: tail(r.stdout + r.stderr) } };
+  }
+
+  async function execute(j, state) {
+    const kind = j.job.split(':')[0];
+    if (AGENT_JOBS.has(kind)) return runAgent(j, state);
+    if (kind === 'checks') return checks(j, state);
+    if (kind === 'merge') return merge(j, state);
+    if (kind === 'batch-checks') return batchChecks(j, state);
+    throw new Error(`No executor for ${j.job}`);
+  }
+
+  return { execute, commitAll, mainLock, branch };
+}
