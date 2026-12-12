@@ -5,8 +5,8 @@ delivered in batches. This stage is planning only. Nothing is written or publish
 the owner reviews the plan and commissions a batch. Work stays on branch
 `claude/inspiring-babbage-onjlvb`. Coordinator: the owner.
 
-**Plan:** `docs/coverage/ai-models-2026-12-12.yaml`; shared example
-`docs/coverage/ai-models-2026-12-12-example.md`; checked sources
+**Plan:** `docs/coverage/ai-models-2026-12-12.yaml`; reference sheet and example rules
+`docs/coverage/ai-models-2026-12-12-reference.md`; checked sources
 `docs/coverage/ai-models-2026-12-12-sources.md`.
 
 ## The reader
@@ -70,7 +70,17 @@ for particular products.
 - Interpretability gets one article, enough for ablation, probing and steering.
 - 3D gets the fullest treatment among 3D, video and audio; video and audio are lighter.
 - Responsible use is a short article of the questions to ask, not legal advice.
-- The game studio is the shared example, as a setting only.
+- **No single running example** (owner, 12 December 2026). One story carried through
+  articles about very different models would feel forced, and varied examples teach
+  transferable principles better. Articles choose their own examples, pair examples
+  across modalities where a principle spans them, and share a thread only inside a part
+  whose articles form one pipeline. A reference sheet fixes the machines and models used
+  in arithmetic. This departs from the planning skill's shared example, on the owner's
+  instruction.
+- **Structured for teaching** (owner: "whatever's best for teaching"). The overview shows
+  a text request and an image request whole before any part is taught; prerequisites
+  come just before they are first needed; every article runs from a concrete case
+  through the mechanism and its implications to a decision and how to check it.
 - No dated assessments in this commission.
 
 ## Batches
@@ -79,12 +89,13 @@ Delivery order; each batch is useful on its own and builds only on earlier ones.
 
 | Batch | Contents |
 | --- | --- |
-| 1. How models work | Introduction, foundations, how language models work |
-| 2. Working with models | Principles, coding agents, evaluations |
-| 3. Reading and running models | Architectures, the dated overview, running models, quantisation, model files |
-| 4. Images and adapting models | Image generation and control, adapters, LoRA training, fine-tuning, interpretability |
-| 5. 3D, video and audio | How each is generated; responsible use |
-| 6. Building with models | Systems, retrieval, agents, cost and latency, evaluation in production, security, pipelines |
+| 1. How models work | The overview (a text and an image request end to end), then the foundations |
+| 2. How language models work | Tokens, attention, context, assistants, reasoning, failures, multimodal input |
+| 3. Working with models | Judging outputs, principles of working with models, coding agents, evaluations |
+| 4. Reading and running models | Architectures, the dated overview, running models, quantisation, model files |
+| 5. Images and adapting models | Image generation and control, adapters, LoRA training, fine-tuning, interpretability |
+| 6. 3D, video and audio | How each is generated; responsible use |
+| 7. Building with models | Systems, retrieval, agents, cost and latency, evaluation in production, security, pipelines |
 
 ## What the source checks changed
 
@@ -112,7 +123,7 @@ Four research agents checked the draft against primary sources
 
 | Stage | State |
 | --- | --- |
-| Plan | Drafted 12 December 2026; briefs revised against primary sources the same day |
+| Plan | Drafted 12 December 2026; briefs revised against primary sources, then restructured for teaching without a running example, the same day |
 | Plan review | Not started |
 | Writing | Not commissioned |
 | Publication | Not authorised |
