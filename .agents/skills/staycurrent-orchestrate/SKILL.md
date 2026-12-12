@@ -1,6 +1,6 @@
 ---
 name: staycurrent-orchestrate
-description: Run a commissioned Stay Current collection from plan to delivery. Use when a commission covers more than one article; a single article uses plan, write and review directly.
+description: Run a commissioned Stay Current collection from plan to delivery with the authoring driver (scripts/authoring/run.mjs). Use when a commission covers more than one article; a single article uses plan, write and review directly.
 ---
 
 # Run a collection
@@ -11,28 +11,45 @@ every article to be a pleasure to read, to sound like a person wrote it, to have
 of animations and to be true. The commission names the subject, the stages wanted and
 where to stop.
 
-You coordinate the work, and other agents do the planning, writing and reviewing. Start
-each of them fresh, with [staycurrent-plan](../staycurrent-plan/SKILL.md),
-[staycurrent-write](../staycurrent-write/SKILL.md) or
-[staycurrent-review](../staycurrent-review/SKILL.md). You write their briefs, decide
-which findings to accept, look after the plan and shared example once they exist, and
-settle questions between articles. Have the plan reviewed before writing starts, because
-every article is written to it. Have each article reviewed, and its accepted findings
-repaired and then confirmed by a fresh reader. Finally, have the assembled collection
-read as a whole. You decide the order, how many agents run at once, and how many rounds each article gets.
+The authoring driver runs the commission. It starts every planner, writer and reviewer as
+a fresh agent, checks their reports, moves each piece of work through its stages, and
+alone decides when work is done. Read [its README](../../../scripts/authoring/README.md)
+before your first run. You coordinate: you set the commission up, start and watch runs,
+and bring to the owner every decision that is theirs.
 
-A brief says what the work is for and gives its inputs by path. Ask for a short reply,
-because every reply goes into your context. Don't tell reviewers what you think of the work, because reviewers tend to agree with a conclusion they are given.
+Three things aren't yours to do. You don't write, review or judge articles, and you don't
+mark anything done: the script does that from the reviewers' findings. You don't accept or
+reject findings: Critical and Medium findings are accepted, disputes go to the script's
+adjudicator, and only the owner can accept work with findings still open. And you don't
+start planners, writers or reviewers as your own subagents, because the script can't check
+or record work it didn't start.
 
-Use Opus at its default effort for every agent. When the owner tested this, Sonnet and
-Opus at low effort both missed the style of writing the voice guide describes.
+## Setting up
 
-Keep one README for the commission in `docs/article-work/<commission>/`, with the
-commission, where each article stands, and what was decided about each finding. A long commission will outlast your context window, and when it does you carry on from this file. Keep
-the evidence for anything an article presents as observed.
+1. The collection needs a plan (staycurrent-plan) and a commission record in
+   `docs/article-work/<commission>/README.md` with the owner's rules.
+2. Write `docs/article-work/<commission>/authoring.json`, with `scope` set to what the owner
+   has commissioned and no more. A plan review comes first unless the owner says otherwise;
+   batches join `scope.batches` as the owner commissions them, followed by the `scope`
+   command.
+3. Run `init`, then check a few briefs with `prompt` before the first `run`.
 
-If a build or an agent fails, work through it and carry on. Stop only where the
-commission says to, or for a decision that belongs to the owner, such as a change of
-scope or publication. The collection is done when every article's accepted findings have
-been repaired and confirmed, the findings from reading the whole collection have been
-dealt with, `pnpm build` passes, and the README is up to date.
+## Running
+
+Run the commission with `run` and let its output reach you. A run stops when nothing more
+can move without the owner, when the budget is reached, or when you stop it; running again
+carries on from the saved state.
+
+When work is escalated, `STATUS.md` says what and why. Work out what the escalation shows:
+a writer's question for the owner, findings that survived every round, a failing build, or
+an agent or tool fault. Put the owner's decisions to them in plain words, naming the
+article, and record what they decide with `decide` and their words. Fix faults in the
+environment (a missing dependency, a port in use) yourself, then `decide … retry`.
+
+If the process itself needs changing, such as a prompt template, a review perspective or
+a limit, that is maintenance of the driver: propose it to the owner rather than working
+around the script.
+
+The commission is done when the script reports every piece of work in scope done,
+`pnpm build` passes, and the commission README links to `authoring/STATUS.md`.
+Publication is a separate decision that belongs to the owner.
