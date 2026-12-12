@@ -86,11 +86,33 @@ Delivery order; each batch is useful on its own and builds only on earlier ones.
 | 5. 3D, video and audio | How each is generated; responsible use |
 | 6. Building with models | Systems, retrieval, agents, cost and latency, evaluation in production, security, pipelines |
 
+## What the source checks changed
+
+Four research agents checked the draft against primary sources
+(`docs/coverage/ai-models-2026-12-12-sources.md`). The changes that matter most:
+
+- **Negation.** Well established for older language models and image models' text
+  encoders. For current instruction-tuned models it is a plausible priming mechanism
+  whose size is barely measured. Conditioning must say exactly that, and report the
+  providers' "say what to do" advice as guidance, not evidence.
+- **Agents.** "Errors compound" became the measured finding: reliable success covers
+  much shorter tasks than success half the time.
+- **Running models.** Generation speed from bandwidth is an upper bound, the cache
+  arithmetic depends on the attention design, and many models now ship at low
+  precision, so the "original" may already be quantised.
+- **Interpretability.** Steering and sparse-autoencoder features often do worse than
+  simple baselines on practical tasks; the article must not oversell them.
+- **Licences.** Several open-weight licences exclude the UK or EU, which matters to
+  British readers; base-model licences bind adapters and merges.
+- **Products change.** Hosted video products closed or were replaced during 2026, and a
+  hosted fine-tuning service is closing to new jobs, which confirms the rule to teach
+  mechanisms and date every product claim.
+
 ## Status
 
 | Stage | State |
 | --- | --- |
-| Plan | Drafted 12 December 2026 |
+| Plan | Drafted 12 December 2026; briefs revised against primary sources the same day |
 | Plan review | Not started |
 | Writing | Not commissioned |
 | Publication | Not authorised |
