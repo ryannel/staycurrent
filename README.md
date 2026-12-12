@@ -39,5 +39,5 @@ Every push to `main` builds and deploys to GitHub Pages via `.github/workflows/p
 ## How It’s Made
 
 - **Themes & Accessibility:** System, Dark, and Light themes resolved before first paint (`data-theme`), with theme-matched article artwork and CSS-only fallbacks when JavaScript is disabled.
-- **AI-Assisted Editorial Pipeline:** Four agent skills in `.agents/skills/` (`staycurrent-plan`, `staycurrent-write`, `staycurrent-review`, `staycurrent-orchestrate`) govern planning, drafting, and independent multi-role review (reader, teach-back check, senior practitioner, and rendered animation check). All published content carries explicit AI disclosures.
+- **AI-Assisted Editorial Pipeline:** Four agent skills in `.agents/skills/` (`staycurrent-plan`, `staycurrent-write`, `staycurrent-review`, `staycurrent-orchestrate`) govern planning, drafting, and independent multi-role review (reader, senior practitioner, and rendered animation check). All published content carries explicit AI disclosures.
 - **Documentation & History:** See [site direction](docs/site-direction.md), [editorial guide](docs/editorial-guide.md), and the [editorial & commission log](docs/editorial-log.md) for publication records, preview flags, and historical notes.

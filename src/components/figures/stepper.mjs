@@ -1,6 +1,13 @@
 // Step controls for any stepped figure: Play/Pause, Back, Next, Reset, a step
-// counter and a hold bar. The markup contract and timing rule are described in
-// .agents/skills/staycurrent-write/references/stepper.md.
+// counter and a hold bar. The figure builds the scene; this file supplies playback
+// and controls. It finds its parts in the figure root by data attribute:
+//   data-play, data-back, data-next, data-reset  the four buttons
+//   data-step         the step counter, such as "2 / 5"
+//   data-hold         the hold bar, containing one span
+//   data-live         every part whose text changes between steps
+//   data-explanation  the step's explanation, with aria-live="polite"
+// Mark every changing part data-live, because the hold is timed from that text.
+// The hold bar doesn't animate for readers who prefer reduced motion.
 // Back and Next use aria-disabled rather than disabled at the ends, so keyboard
 // focus stays on the control. While playing, each step is held for the text that
 // changed on arriving at it, read at roughly 230 words a minute, with a floor.

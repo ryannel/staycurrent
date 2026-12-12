@@ -1,8 +1,7 @@
 # Tree format
 
 A collection's plan is a list of articles. Each has a `key`, a `title`, its `parent`
-(null for the root) and a `brief`, and the collection gives a `reading_order`. Titles
-face the reader, so use the field's established, searchable terms where they fit; the
+(null for the root) and a `brief`, and the collection gives a `reading_order`. Readers see the titles and find articles by searching, so use the terms people in the field already use; the
 writer polishes the final wording.
 
 ```yaml
@@ -23,10 +22,8 @@ articles:
       indexes on a live database.
 ```
 
-A parent is useful without its children, and its brief says which ground it leaves to
-each child; the child's brief says what it takes over.
+Write a parent so that it is useful on its own. Its brief names the topics it leaves to each child, and each child's brief names the topics it takes on.
 
 Collections planned before December 2026 use an older layout with `topic`, nested
 `heading` lists, `optional` articles and `exit_questions`. Read their keys, parents and
-briefs as above; their headings and exit questions are earlier planning, not
-instructions to the writer.
+briefs as above; their headings and exit questions are background from earlier planning, and writers don't have to follow them.

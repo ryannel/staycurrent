@@ -1,30 +1,16 @@
 # Figures
 
-How figures look is set by
-[Figure style: ink and tokens](../../../../docs/figure-style.md). The owner wants plenty
-of animations alongside the prose; what they show and how many there are is the writer's
-judgement. This guide covers the components to build them with and how to check them.
+[Figure style](../../../../docs/figure-style.md) sets how figures look. You decide what each figure shows and how many to include.
 
-## Building
+Build animated flows with `src/components/relational-motion/`, whose README gives the
+scene contract. Extend its drawing library rather than drawing a new version of a part,
+so that the same part looks the same in every article. Figures that the reader steps
+through and counts use the shared stepper, `src/components/figures/stepper.mjs`, and its
+header gives the markup it expects. Use the site's colour tokens only, so that figures
+work in both themes, and give every interactive figure a text alternative. Readers read the labels and captions in a figure as closely as the prose, so check their wording as carefully.
 
-- **Animated flows.** Use `src/components/relational-motion/`: `MotionFigure.astro` with
-  scenes built from `drawing.mjs`. Its README gives the scene contract. Extend the
-  drawing library rather than drawing a new variant of a role icon, so the same part
-  looks the same in every article.
-- **Counted states.** When the reader needs to step through states and count them, use
-  the shared stepper; see the [stepper guide](stepper.md).
-- **Data register.** Draw real values in cells: keys, pages, records, bytes. Use exact
-  result tables and query plans when inspecting the values is the point.
-- Keep a figure's data and outcomes in one place, and use site colour tokens only, so
-  figures work in both themes.
-- Give every interactive figure a text alternative, for readers using a screen reader.
-
-
-## Checks
-
-Check each new or changed figure on the rendered page, because source code can't show
-whether an animation reads well: at 375 px and on desktop, in light and dark, watched
-from its first frame to its settled final frame, with every control used, including by
-keyboard. The figure style lists the defects to look for and the contrast it needs. A
-change to a shared layout, player or drawing primitive needs the same checks on the
-figures that use it. Without browser access, report these checks as not done.
+Check each new or changed figure on the rendered page, because the source can't show
+whether an animation reads well. Look at it at 375 px and on desktop, in light and dark,
+from its first frame to its settled frame, and use every control, including by keyboard.
+The figure style lists the defects to look for. If you have no browser, report these
+checks as not done.
