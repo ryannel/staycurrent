@@ -5,101 +5,50 @@ description: Review a Stay Current plan, article or collection, or confirm a rep
 
 # Review
 
-Review finds out, before the owner sees an article, whether it gives readers what Stay
-Current promises: a really comfortable read, with plenty of supporting animations, that
-leaves a newcomer able to make the decisions an expert makes in the ground the article
-covers. Reviewers report problems and what works; they don't edit. The
-coordinator, meaning whoever assigned the review, decides which findings to accept,
-arranges repairs and decides when the work is done.
+A review finds out, before the owner reads an article, whether it gives readers what Stay
+Current promises. The article should be a pleasure to read, sound like a person wrote
+it, have animations that make it easier to follow, and be true throughout, and it should
+leave a newcomer able to make the decisions an expert makes. You report problems and the
+things that work well, and you don't edit the article. Whoever assigned the review
+decides which findings to accept.
 
-## Why reviewers start fresh
+In the caching collection the owner found three problems that none of the model reviews had caught. Check for each of them:
 
-A reviewer is useful because it hasn't seen how the work was made. Start each reviewer
-as a fresh agent, without the author's conversation, and give it the work, the audience
-and what it is judging against. Leave out the author's view of the work, its known
-weaknesses and earlier verdicts, because a reviewer handed a conclusion tends to come
-back agreeing with it.
+- Passages, often in the second half of an article, that read like a specification or a
+  manual.
+- Recaps, previews, links to sibling articles and sentences that only reconcile one
+  article with another, which together make the reading heavy.
+- The style of writing that the [voice guide](../staycurrent-write/references/voice.md)
+  describes as typical of language models. Quote the sentences where you notice it.
 
-Model reviewers also tend to approve prose that is fluent and correct. Three problems
-got past every model review of the caching collection and were found by the owner:
+You will usually be given one of these review tasks:
 
-- Articles opened on a list of facts and read like a specification.
-- Weight: recaps, announcements of what is coming, references to sibling articles,
-  provenance in the body, and sentences that only reconcile one article with another.
-  Each is defensible, together they make reading heavy, and each round of fixes tended
-  to add more.
-- A model's register, which the voice guide describes under "A person's voice"
-  ([voice](../staycurrent-write/references/voice.md)). A model doesn't hear its own
-  accent, so listen for it on purpose, and quote the sentences where you hear it.
+- **A reader** who is curious and new to the subject reads the built page, prose and
+  animations. Say whether it was a pleasure to read and sounded like one person, and
+  where you stalled, reread or lost the thread.
+- **A senior practitioner**, who would recommend the article to new hires, checks the
+  claims against primary sources. Say what an expert would still need to know after reading it, and which parts teach something a practitioner wouldn't use.
+- **The animations** reviewer watches each figure on the rendered page, as the
+  [figure guide](../staycurrent-write/references/figures.md) describes. Say whether each
+  one makes its step easier to understand, whether it works, and whether it agrees with
+  the text and the other figures.
+- **A plan** is read by a senior practitioner, who says whether it covers what an expert
+  needs and gives each topic to one article.
+- **A collection** is read once as a whole. Check that ideas are explained before they
+  are used, that names and numbers agree between articles, and that no lesson is taught
+  twice. Where two articles disagree, say which one is wrong.
+- **A confirmation** checks whether each accepted finding has gone, whether anything the
+  repair added is true, and whether the article has become any heavier.
 
-Judge the article as a reader would feel it, and treat these as problems in their own
-right.
+For each finding, give its location, the problem it causes the reader and your evidence,
+and keep any fix you suggest separate from that. Also name the passages that work well,
+so that a repair keeps them. Grade each finding, so that reports from different
+reviewers can be compared:
 
-## The perspectives
-
-A new or substantially rewritten article is read from each of these perspectives, each
-by a separate reviewer, because each one hides what the others look for. The coordinator
-starts the reviewers, and may combine perspectives for a small article or change.
-
-**A reader.** Someone curious and new to the subject reads the built article, prose and
-animations, as a reader would. Was it comfortable, did it read as one piece by one
-writer, and did that writer sound like a person? Where did they stall, reread, hold a
-fact they didn't yet need, or lose the thread, and where did it carry them along? Their
-first impressions are the evidence, so they read without the plan or any notes about how
-the article was made.
-
-**Teach-back.** A reviewer with only the article's prose and its brief explains the
-ground back, in its own words, as it would to a colleague, and says where it had to
-guess or use knowledge the article didn't give. The coordinator, or a second reviewer
-given the sources, then judges whether the explanation is right. This shows whether the
-article teaches what the plan promised.
-
-**A senior practitioner.** An engineer who runs this technology in production and would
-recommend the article to new hires. Are the claims right against primary sources, and is
-anything presented as measured actually measured? What would an expert miss after
-reading it, and what does it teach that an expert doesn't need? What is the best
-existing explanation of the subject elsewhere, and would they send a new hire here
-instead?
-
-**The animations.** Someone who watches each figure on the rendered page, as the [figure
-guide](../staycurrent-write/references/figures.md) describes. Does each one make its
-step easier to understand? Is it legible, does it work, and does it agree with the text
-and with the other figures?
-
-A **plan** is read by the senior practitioner: does the ground cover what an expert
-needs, and does each part of it have one owning article? A **collection** is read once
-as a whole, along its reading routes: ideas arrive before they are used, names and
-example facts agree, and no lesson is taught in full twice. It reuses the article
-reviews rather than repeating them. Where articles disagree, the remedy is usually to
-correct the one that is wrong, not to explain the difference to the reader.
-
-## Findings
-
-For each finding, give the location, the reader's problem and the evidence, such as a
-passage, a source or something observed on the page. Keep what you observed apart from
-any fix you suggest, and name the passages that work, so a repair keeps them. Rank each
-finding:
-
-- **Critical:** the reader comes away with a false understanding or would take a wrong
-  action, or a figure contradicts the text.
-- **Medium:** the reader stalls, rereads or has to supply something missing, can't
-  explain part of the article's ground, or spends time on something they didn't need.
+- **Critical:** the reader would come away believing something false or would act
+  wrongly, or a figure contradicts the text.
+- **Medium:** the reader stalls, rereads, has to work something out that the article
+  should have given them, or spends time on something they didn't need.
 - **Low:** optional polish.
 
-A review that finds nothing at Critical or Medium says so; that is a complete review.
-
-## Repairs and confirmation
-
-Pass findings to the writer as the reader's problem and the understanding wanted, not as
-replacement wording. After a substantive repair, have a fresh reviewer read the changed
-passage in its surroundings and confirm the problem is gone, and that the article reads
-no heavier for the fix. A small factual or
-typographical fix needs only its own check.
-
-## Done
-
-A review-only assignment stops with its findings. For an article going to the owner,
-review is done when every accepted Critical and Medium finding has been repaired and
-confirmed. If part of the ground still isn't taught after one repair, the coordinator
-decides whether to repair again, change the brief or accept the gap, and records why.
-Finishing review doesn't authorise publication; that is the owner's decision.
+If you find nothing at Critical or Medium, say so; the review is still complete.

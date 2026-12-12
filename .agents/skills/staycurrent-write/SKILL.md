@@ -6,66 +6,36 @@ description: Write, rewrite or repair a Stay Current article and its figures. Us
 # Write an article
 
 A Stay Current article takes a curious engineer who may be new to the subject to the
-point where they can make the decisions an expert makes. The owner wants it to be a
-really comfortable read, with plenty of animations that make it easy to digest. How the
-article gets there is your judgement.
+point where they can make the decisions an expert makes. The owner wants each article to
+be a pleasure to read and to sound like a person wrote it. It should have plenty of
+animations that make it easier to follow, and everything in it should be true. You choose how to get there.
 
-## What you start from
+The plan gives what the article covers and says where it hands over to the
+articles beside it. In a collection, every article uses the shared example in
+`docs/coverage/`. If you need to change the example, propose it to whoever assigned the
+work, because other writers use it too. The [voice guide](references/voice.md) describes
+the writing the owner wants, and the [figure guide](references/figures.md) covers the
+components and checks for animations.
 
-The plan gives the ground the article covers and where it hands over to its
-neighbours. A collection also has a shared example in `docs/coverage/`, so that every
-article uses the same shop and the same products; if you need something it doesn't
-have, propose it to the coordinator, because other writers use the same example. A standalone article without a plan gets
-one first, from [staycurrent-plan](../staycurrent-plan/SKILL.md).
+The owner has also asked for the following.
 
-The [voice guide](references/voice.md) describes the reader and the writing the owner
-admires. The [figure guide](references/figures.md) covers the components the animations
-are built with.
+- Some readers skip the figures, so the prose has to make sense with every figure
+  removed.
+- Someone may arrive at the article from a search without having read any of the others,
+  so write for that person. Recaps of other articles, previews of what's coming and
+  sentences that reconcile one article with another make the reading heavier. Link to
+  another article where the reader would want to go there.
+- If the article says something was measured or observed, there has to be a real run
+  behind it, as [database verification](references/database-verification.md) describes.
+  List sources under "Sources and further reading".
+- When one product is used to illustrate a general subject, as Redis is for caching,
+  teach the general subject, and mention where other implementations differ in ways that
+  would change a decision.
 
-## Reading as one piece
+When you repair an article, each finding describes a problem a reader had. Fix it in
+whatever way reads best. If you add a sentence for each finding, a few rounds make the article long and heavy, so it is often better to rewrite or cut the passage.
 
-Each article should read as if one person sat down and wrote it for the reader in front
-of them. That reader may arrive from a search, knowing nothing of the plan, the other
-articles or how this one was made. A collection holds together through its shared
-example and its navigation, so the prose doesn't have to keep saying so. Recaps of the
-overview, announcements of what is coming, citations of sibling articles, the
-provenance of numbers in the body and sentences that reconcile one article with another
-each seem reasonable, and together they turn an article into a filing system. Point to
-another article where the reader would want to go there, and keep provenance for the
-sources and the notes on the numbers.
-
-## What the owner requires
-
-- **The prose stands alone.** Some readers skip the figures, so the article must still
-  be complete with every figure, caption and control removed.
-- **Claims are true.** Check technical claims against primary sources and list them
-  under "Sources and further reading". Present something as measured or observed only
-  if it was; [database verification](references/database-verification.md) covers what
-  counts.
-- **Parent and child.** Give a useful answer at this article's level and leave the full
-  treatment to the child article.
-- **One product, general subject.** When one product illustrates a general subject, as
-  Redis does for caching, teach the subject, and say where other implementations differ
-  in a way that changes a decision.
-
-## Repairs
-
-A review finding describes a problem a reader had, so fix the problem in whatever way
-reads best, without starting a wider restyle. Every round of review tends to make an
-article longer and heavier, because the easy fix is to add a sentence. Often the better
-fix is to rewrite or cut, so that the passage reads as if it had always been that way and
-the article is no harder to read than before.
-
-## Done
-
-The article is done when it covers its ground for a reader who has only the article,
-`pnpm build` passes, and new or changed figures pass the checks in the figure guide. A
-prose-only draft records the rendered checks as pending rather than integrating just to
-run them.
-
-Return the article on its branch, previewed on a `/review/` route as the repository's
-instruction file describes under Delivery. With it, give the check results and the
-commands that produced them, any changes you propose to the scope or the shared example,
-and anything you could not check. Whoever assigned the work arranges its review with
-[staycurrent-review](../staycurrent-review/SKILL.md): the coordinator in a collection,
-otherwise the owner. Publication is a separate decision for the owner.
+The work is done when the article covers what its brief asks for someone who reads only this
+article, `pnpm build` passes, and any new or changed figures pass the checks in the
+figure guide. Report which checks you ran, anything you couldn't check, and any change
+you'd like to make to the scope or the shared example.

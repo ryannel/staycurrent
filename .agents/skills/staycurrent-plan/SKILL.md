@@ -1,45 +1,30 @@
 ---
 name: staycurrent-plan
-description: Plans a Stay Current collection or standalone article, deciding what ground the articles cover, how they fit together and the example they share. Use before writing new articles, or when replanning existing ones.
+description: Plans a Stay Current collection or standalone article, deciding what the articles cover, how they fit together and the example they share. Use before writing new articles, or when replanning existing ones.
 ---
 
 # Plan articles
 
-Stay Current takes a curious engineer who is new to a subject to the point where they
-can make the decisions an expert makes. A collection does that with several articles,
-and the plan's job is to make them sit together as one piece: between them they cover
-the ground an expert needs, each part of that ground has one home, and the articles
-agree with each other. How each article is written, structured or illustrated is the
-writer's decision, not the plan's.
-
-To decide the ground, find out what an expert in the subject knows that a competent
-engineer doesn't, from primary sources and recognised practitioner writing. Keep your
-notes in `docs/coverage/<collection>-dossier.md` if they help you or a later planner.
+Stay Current takes a curious engineer who is new to a subject to the point where they can
+make the decisions an expert makes. The plan works out what that takes, using primary
+sources and writing by practitioners, and divides it between articles so that each part
+is covered in one place and the articles fit together. Leave out anything an expert
+wouldn't need, because each article takes its reader a long time to read. The writer of each article decides how to write it.
 
 The plan records:
 
-- **The articles:** which articles there are, which is the parent of which, and the
-  order a reader would meet them. A subject stays inside another article when a page of
-  its own wouldn't save the reader effort.
-- **Each article's ground:** a short brief saying what the article covers and where it
-  hands over to its neighbours. Reviewers use it to check the ground was covered.
-- **A shared example,** for a collection: the people, products and names the articles
-  use, so that the same shop has the same mug in every article. It goes in
-  `docs/coverage/<collection>-example.md`.
-
-The example's names are read hundreds of times, so they deserve the same care as the
-ground. A good name is understood at first sight as what it names, doesn't collide with
-a term the subject uses, and is written as readers expect, with a capital for a proper
-name. A caching collection that called its two shops "north" and "south", in lower
-case, failed on all three: in a subject where regions and data centres are real, they
-read as places.
+- Which articles there are, which is the parent of which, and the order a reader meets
+  them. Each article gets a short brief saying what it covers and what it leaves to the
+  articles beside it.
+- For a collection, a shared example in `docs/coverage/<collection>-example.md`, with the
+  people, products and names that every article uses. Readers see these names hundreds
+  of times, so each should be clear at first sight, shouldn't clash with a term in the
+  subject, and should be written the way such names usually are. A caching collection
+  once named its two shops "north" and "south", and readers took them for regions.
 
 A collection's plan goes in `docs/coverage/<collection>.yaml`, in the
-[tree format](references/tree.md). A standalone article only needs its brief, settled
-against the articles it sits beside, in `docs/article-work/<slug>/`.
+[tree format](references/tree.md). A standalone article needs only its brief, in
+`docs/article-work/<slug>/`.
 
-## Done
-
-The plan is ready when every part of the ground has one owning article with a brief.
-Return the paths, with any open questions about scope, to the coordinator. In a
-collection, the coordinator has the plan reviewed before writing starts.
+The plan is ready when every topic belongs to one article with a brief.
+Return the paths and any open questions about scope.
