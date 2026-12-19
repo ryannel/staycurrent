@@ -1,7 +1,7 @@
 # AI models: authoring status
 
 Written by `scripts/authoring/run.mjs` after every change; don't edit it by hand.
-Updated 2026-12-19T22:48:29.494Z. Spent so far: $41.92 of $400.
+Updated 2026-12-19T22:49:07.539Z. Spent so far: $41.92 of $400.
 Last run stopped 2026-12-19T20:40:12.151Z: nothing more can move without the owner.
 
 ## Waiting on the owner
@@ -15,7 +15,7 @@ Nothing.
 | Plan review | done | 2 |  | $3.45 |
 | AI models | done | 1 |  | $15.67 |
 | What a model is and how it learns | done | 1 |  | $13.95 |
-| Embeddings and representations | checking | 1 | 14 | $8.85 |
+| Embeddings and representations | confirming | 1 | 14 | $8.85 |
 | Pre-training, fine-tuning and preference training | writing | 1 |  | $0.00 |
 | Generating one token at a time | writing | 1 |  | $0.00 |
 | Generating by removing noise | writing | 1 |  | $0.00 |
