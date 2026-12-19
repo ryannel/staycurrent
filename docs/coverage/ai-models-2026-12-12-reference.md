@@ -1,7 +1,7 @@
 # AI models: reference sheet and examples
 
 This collection has **no single running example**. The owner decided on 12 December 2026
-that one story carried through 55 articles about very different models would feel forced,
+that one story carried through more than fifty articles about very different models would feel forced,
 and that varied examples teach transferable principles better. This sheet replaces the
 shared example the planning skill normally asks for.
 
@@ -31,7 +31,7 @@ shared example the planning skill normally asks for.
 | Reading and running models | Fitting the **30B mixture-of-experts reference model** onto the **workstation**: its memory, speed, quantisation and the files to download. |
 | Images and adapting models | One **concept image of a brass ship's lantern**, followed from prompt through sampling, editing, structural control and reference control. LoRA training uses its own example. |
 | 3D, video and audio | The **same lantern**, turned from that concept image into a textured 3D model across the 3D articles. Video and audio choose their own examples. |
-| Building with models | A **documentation assistant**: a feature that answers a team's questions from its internal documents (a few hundred pages), used across retrieval, agents, latency and cost, evaluation in production and security. On-device models and generation pipelines choose their own examples. |
+| Building with models | A **documentation assistant**: a feature that answers a team's questions from its internal documents (a few hundred pages), used across retrieval, agents, latency and cost, evaluation in production and security. Models inside another application and generation pipelines choose their own examples. |
 
 The foundations, language models and working-with-models parts have no thread.
 
@@ -41,7 +41,7 @@ The foundations, language models and working-with-models parts have no thread.
 | --- | --- | --- |
 | **The laptop** | 32 GB unified memory shared by CPU and GPU | Typical of a recent developer laptop |
 | **The workstation** | One GPU with 24 GB of memory | Typical of a high-end consumer GPU |
-| **A shared consumer GPU** | 8 GB, of which **3 GB** is free for the model | A model running inside another application, such as a game or a creative tool, that needs the rest; replies must **start within half a second** |
+| **A shared consumer GPU** | 8 GB, of which **3 GB** is free for the model | A model running inside another application, such as a game or a creative tool, that needs the rest; replies must **start within half a second**. Worked out in Models inside another application only. |
 | **A hosted API** | Not the reader's concern | Priced per token |
 
 State bandwidth figures from manufacturers' specifications when an article needs them,
@@ -55,10 +55,10 @@ with its date and source.
 
 | Name in the articles | Properties |
 | --- | --- |
-| **The 4B model** | Dense language model, about 4 billion parameters, open weights. The candidate for the shared consumer GPU. |
+| **The 4B model** | Dense language model, about 4 billion parameters, open weights. The candidate for the shared consumer GPU, worked out in Models inside another application. |
 | **The 30B mixture-of-experts model** | 30 billion total, 3 billion active parameters, open weights. The running part's thread. |
 | **The 400B mixture-of-experts model** | 400 billion total, 17 billion active parameters, available only through a hosted API. For comparison. |
-| **The 12B image model** | Open-weight latent diffusion transformer, about 12 billion parameters, with a language-model text encoder. Whether it fits on the workstation at full precision is worked out in Quantisation, not assumed. |
+| **The 12B image model** | Open-weight latent diffusion transformer, about 12 billion parameters, with a language-model text encoder. At 16 bits its denoiser alone is about 24 GB, before the text encoder. Whether it fits on the workstation, and what a lower-precision copy or moving the text encoder off the GPU changes, is worked out in Image and video model architectures, not assumed. |
 
 ## Words to use carefully
 

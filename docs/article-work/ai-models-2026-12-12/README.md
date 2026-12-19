@@ -92,10 +92,10 @@ Delivery order; each batch is useful on its own and builds only on earlier ones.
 | 1. How models work | The overview (a text and an image request end to end), then the foundations |
 | 2. How language models work | Tokens, attention, context, assistants, reasoning, failures, multimodal input |
 | 3. Working with models | Judging outputs, principles of working with models, coding agents, evaluations |
-| 4. Reading and running models | Architectures, the dated overview, running models, quantisation, model files |
+| 4. Reading and running models | Architectures, running models, hardware and the software that runs models, quantisation, model files |
 | 5. Images and adapting models | Image generation and control, adapters, LoRA training, fine-tuning, interpretability |
 | 6. 3D, video and audio | How each is generated; responsible use |
-| 7. Building with models | Systems, retrieval, agents, cost and latency, evaluation in production, security, pipelines |
+| 7. Building with models | Systems, retrieval, agents, cost and latency, models inside another application, evaluation in production, security, pipelines; then the dated overview, last, once every family it names has been taught |
 
 ## What the source checks changed
 
