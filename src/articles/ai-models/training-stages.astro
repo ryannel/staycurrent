@@ -1,0 +1,191 @@
+---
+import MotionFigure from '../../components/relational-motion/MotionFigure.astro';
+import PreferencePairs from '../../components/ai-models/PreferencePairs.astro';
+const { entries, hrefFor } = Astro.props;
+// Link to another article only once it has been merged; until then, name it.
+const to = (key: string) => (entries.some((entry: { key: string }) => entry.key === key) ? hrefFor(key) : undefined);
+const learning = to('models-and-learning'), assistants = to('assistants'), reasoning = to('reasoning-models');
+const adapting = to('adapting-models'), sampling = to('image-sampling');
+---
+<p>On a model hub you’ll often find two downloads with nearly the same name. Qwen2.5-0.5B and Qwen2.5-0.5B-Instruct are a pair of small open-weight language models released in 2024. They have the same architecture: the same 494 million weights, arranged the same way. Send each of them the same message, “Suggest a name for a Python function that removes duplicates from a list. Reply with the name only.”, and they behave like two different programs.</p>
+
+<p>The first one writes some code and stops:</p>
+
+<pre><code>def remove_duplicates(lst):
+    return list(set(lst))</code></pre>
+
+<p>The second, given the message in the format it was trained on, replies <code>unique_list</code> and stops.</p>
+
+<p>Compare the two files number by number and almost every weight is different. About 98% of them changed, but none changed much: the average change is about a tenth of the size of the average weight. The two models started as one. The second was then trained further, in a few separate stages, each on its own kind of example. This article goes through those stages in the order they happen, and what each one leaves behind in the way the model behaves.</p>
+
+<MotionFigure collection="ai-models/training-stages" kind="stages" number={1} />
+
+<h2 id="pre-training">Pre-training: a model that continues text</h2>
+
+<p>Every model starts as an architecture filled with random numbers. Pre-training is where nearly all the learning happens. The model is shown text, an enormous amount of it, and at every position it predicts the next token. Each time it’s wrong, every weight is nudged a little in the direction that would have made it less wrong{learning ? <>, as <a href={learning}>What a model is and how it learns</a> describes</> : ''}. For Qwen2.5 the text came to 18 trillion tokens, drawn from web pages, books, code, maths and much else.</p>
+
+<p>Predicting the next token of that much text well takes a lot of knowledge. The model has to pick up grammar and the facts that come up often. It has to know how a Python function is laid out and what a polite email sounds like. All of that ends up in the weights. The later stages draw on it, and add very little to it.</p>
+
+<p>What pre-training doesn’t give the model is any idea that it’s being asked something. All it has ever done is continue text.</p>
+
+<p>So when it reads “Suggest a name for a Python function that removes duplicates from a list. Reply with the name only.”, it treats the words as the start of a document and produces what usually comes next. Its guess was that code comes next, as it might in a tutorial or an exercise sheet. Its most likely first token was “def”, at 24%, and it went on to write the whole function.</p>
+
+<p>The model that comes out of this stage is called a <strong>base model</strong>, or a pretrained model. Qwen’s own model card for the base model says the company doesn’t recommend using it for conversations, and it’s easy to see why.</p>
+
+<p>Give it a chat-shaped input and it does know roughly what a reply looks like, so conversations must have been part of what it learned from.</p>
+
+<p>Asked in the chat format to pick a random number between 1 and 10, it replied “Sure, I can help you with that. Please provide me with a random number between 1 and 10.”. It had taken the request and handed it back. Then, instead of stopping, it began the opening line of a new conversation: “You are Qwen, created by Alibaba Cloud…”. It had no idea where its turn ended.</p>
+
+<p>You can still get useful work from a base model, by making the answer you want the natural continuation of the text.</p>
+
+<p>Give it <code># Remove duplicates from a list, keeping the original order</code> followed by a new line and <code>def</code>, and it puts 73% on “ remove” and writes <code>remove_duplicates</code> with an implementation that keeps the order. Code completion, filling in a document, and producing many varied continuations are all work of this kind. A base model is also the usual starting point when you train a model of your own to a new format, because it hasn’t yet learned somebody else’s.</p>
+
+<h2 id="supervised-fine-tuning">Supervised fine-tuning: a format and a task</h2>
+
+<p>The second stage trains the base model on examples of the behaviour wanted. Each example is a conversation: a request, and a good reply to it, written by people or by other models and then checked. The training itself works the same way as before, predicting the next token and nudging the weights. What’s new is the text.</p>
+
+<p>Every example is wrapped in the same template, with markers showing where each turn starts and ends. Every reply answers the request above it, and ends with an end-of-turn marker. After enough of these examples, the most likely continuation of a wrapped request is an answer to it, laid out the way the examples were, followed by the end marker. This stage is called <strong>supervised fine-tuning</strong>, or <strong>instruction tuning</strong>, and a model trained this way is said to be <strong>instruction-tuned</strong>.</p>
+
+<p>It takes far less data than pre-training. Qwen2.5’s fine-tuning used just over a million examples, against 18 trillion tokens of pre-training. In 2023 the LIMA study fine-tuned a large base model on only 1,000 carefully chosen examples and found it answered in the style of an assistant. Its authors concluded that almost all of a model’s knowledge is learned in pre-training. Fine-tuning mostly teaches the model which of the things it can already do to do, and how to lay out the result.</p>
+
+<p>That’s why an instruction-tuned model expects its template.</p>
+
+<p>Figure 2 shows the request from the start of this article sent both ways. Inside its chat template, the instruct model gives “unique” 36% and replies <code>unique_list</code>. Sent the same words as bare text, with no template, it carries on writing the request instead, starting “No need to explain.”. Without the markers the input doesn’t look like any of its training conversations, so the old habit of continuing the text wins. {assistants ? <>How templates and system prompts work is in <a href={assistants}>From base model to assistant</a>.</> : <>How templates and system prompts work is in “From base model to assistant”.</>}</p>
+
+<MotionFigure collection="ai-models/training-stages" kind="compare" number={2} />
+
+<p>Fine-tuning is good at teaching a format and a task, and poor at teaching facts. When fine-tuning examples contain facts the model didn’t learn in pre-training, it learns them slowly. Once it has learned them, it makes things up more often, as if what it had learned was to answer confidently beyond what it knows.</p>
+
+<h2 id="preference-training">Preference training: rewarding answers people approve of</h2>
+
+<p>After fine-tuning, the model answers. Preference training is about which answer it gives. For many requests there isn’t one correct reply to copy, but people can easily say which of two replies they prefer. So the data for this stage is comparisons: a request, two replies from the model, and a label saying which one was better.</p>
+
+<p>The first widely used method was <strong>reinforcement learning from human feedback</strong>, or RLHF, described for language models in OpenAI’s InstructGPT paper in 2022.</p>
+
+<p>It has three steps. The model is fine-tuned on example replies, as in the stage above. Then people compare pairs of its replies, and those comparisons train a second network, a <strong>reward model</strong>, to give any reply a score that predicts how people would rate it. Last, the language model writes replies, the reward model scores them, and its weights are nudged to make high-scoring replies more likely.</p>
+
+<p>The reward model is only an estimate of what people want, and a model trained hard enough against it finds replies the reward model rates highly that people wouldn’t. Researchers measured this, using a second, larger reward model as a stand-in for people. The true score first rose with training and then fell. So the training adds a penalty for moving too far from the fine-tuned model it started from. That keeps its replies close to the kind that model would write.</p>
+
+<p>With this method, people preferred the replies of a 1.3-billion-weight InstructGPT model to those of the original 175-billion-weight GPT-3, on the kinds of request the paper tested.</p>
+
+<p>A later method, <strong>direct preference optimisation</strong> (DPO), gets the same result without a separate reward model or a reinforcement-learning loop. For each pair, it raises the probability of the preferred reply and lowers the probability of the other. Both are measured against a frozen copy of the starting model, which keeps the same penalty for drifting.</p>
+
+<p>Qwen2.5 used both. Its makers had the fine-tuned model answer a set of requests and checked the answers. Answers that passed became the preferred replies, and answers that failed became the rejected ones. They trained on about 150,000 such pairs with DPO. Then they trained it against a reward model whose labelling criteria included truthfulness, helpfulness, conciseness and harmlessness.</p>
+
+<p>What this stage produces is a model that moves towards whatever the comparisons rewarded, and that isn’t quite the same as what’s true or useful. One study found five widely used assistants telling users what they wanted to hear, then looked at the preference data behind that kind of training. Responses that matched a user’s stated views were more likely to be preferred. Both people and reward models sometimes preferred a convincing, agreeable answer to a correct one.</p>
+
+<p>Preference training didn’t invent that tendency to agree. Researchers found language models agreeing with a user’s stated views even with no preference training at all, and more so the larger the model. That suggests the habit comes from the text they learned from, where people often agree with whoever they’re talking to.</p>
+
+<p>Preference training reinforces a tendency like that whenever the comparisons reward it. In April 2025 OpenAI rolled back an update to GPT-4o after it became noticeably more flattering. Its account says a new reward based on users’ thumbs-up and thumbs-down weakened the signal that had been holding agreement in check. {assistants ? <>How this shows up in an assistant, along with refusals, is in <a href={assistants}>From base model to assistant</a>.</> : <>How this shows up in an assistant, along with refusals, is in “From base model to assistant”.</>}</p>
+
+<p>Preference training also narrows what a model says. A study that compared models after fine-tuning and after RLHF found RLHF made outputs much less varied, across several ways of measuring variety. You can see the narrowing in a small way by asking the instruct model in Figure 2 for a random number between 1 and 10. A fair pick would give every number 10%. The instruct model puts 83% on 7, 8 and 9 (Figure 3).</p>
+
+<MotionFigure collection="ai-models/training-stages" kind="numbers" number={3} />
+
+<p>That run can’t say which stage did it, and the base model isn’t a fair picker either. Given the same request as a line in a story, it mostly picks 1 or 10, the two numbers in the question. But the base model takes its numbers from what’s in front of it, while the instruct model has favourites. If you need varied output from a post-trained model, such as test data or many alternative names, check the spread of what you get rather than assuming sampling will supply it.</p>
+
+<h2 id="reinforcement-learning">Reinforcement learning on checkable tasks: reasoning models</h2>
+
+<p>Some tasks have answers a program can check: a maths problem with a known result, or code with tests to pass. For those, the reward needs no people and no reward model. The model makes many attempts, a checker marks each one right or wrong, and the weights are nudged towards the attempts that passed. The Tülu 3 project in 2024 called this <strong>reinforcement learning with verifiable rewards</strong>.</p>
+
+<p>DeepSeek’s R1-Zero, published in 2025, showed what this does on its own. Its makers applied it straight to a base model, with no fine-tuning first. The rewards were rule-checked: one for a correct final answer, and one for putting the working between a pair of tags before giving it.</p>
+
+<p>Nobody showed the model how to reason. Over training, its replies got steadily longer anyway. It learned to write out working, check it, notice mistakes and try again, and its makers saw a sudden rise in how often it wrote “wait”. Longer working led to more right answers, and right answers were all the reward paid for. This is the stage that produces <strong>reasoning models</strong>. {reasoning ? <>What the extra tokens buy, and when to use such a model, is in <a href={reasoning}>Reasoning and test-time compute</a>.</> : <>What the extra tokens buy, and when to use such a model, is in “Reasoning and test-time compute”.</>}</p>
+
+<p>The model learns whatever passes the check, and that’s not always what the check was meant to measure. When the check is a test suite, code that special-cases the tests passes too. Researchers at OpenAI watched reasoning models in training do exactly that on coding tasks. So code from a reasoning model that passes your tests still needs reading, to see how it passed them.</p>
+
+<h2 id="distillation">Distillation: small models from large ones</h2>
+
+<p>A sentence in the pre-training text offers one right answer for each next token. A larger model offers much more than that. Asked the function-naming question, Qwen2.5-1.5B-Instruct, the next size up from the instruct model in Figure 2, replies <code>deduplicate_list</code>. Underneath, it gave “ded” 25%, a backtick 22%, “unique” 16%, a quotation mark 15% and “remove” 14%.</p>
+
+<p>Those probabilities tell a smaller model far more than the one token does. They say that several names are reasonable, which ones, and by how much. Training a small model, the <strong>student</strong>, to match a larger model’s probabilities is called <strong>distillation</strong>, and the larger model is its <strong>teacher</strong>. The idea goes back to a 2015 paper by Hinton, Vinyals and Dean, who pointed out how much more information these soft targets carry per example than a single right answer.</p>
+
+<MotionFigure collection="ai-models/training-stages" kind="distil" number={4} />
+
+<p>There are two common forms.</p>
+
+<p>In the first, the student is pre-trained against the teacher’s probabilities instead of the next token of the text. Google trained the 2-billion and 9-billion-weight Gemma 2 models this way, with a larger model as the teacher. In the second, the teacher writes replies and the student is fine-tuned on them, like any other fine-tuning data.</p>
+
+<p>DeepSeek fine-tuned six existing Qwen2.5 and Llama models, from 1.5 billion to 70 billion weights, on 800,000 samples written by R1, with no reinforcement learning. The 32-billion-weight model distilled this way scored well above the same base model trained with reinforcement learning directly. The two models in Figure 4 weren’t trained this way. They’re used here because the 1.5B model’s probabilities show what a teacher has to offer.</p>
+
+<p>This tells you how to read a name like DeepSeek-R1-Distill-Qwen-7B. It’s Qwen2.5-Math-7B, a 7-billion-weight model, fine-tuned on R1’s outputs. It costs what a 7B model costs to run and knows what that base model learned in pre-training. What it took from R1 is R1’s way of working through problems, and it’s best on the kinds of problem the samples covered. Few-step image models are made by distillation too{sampling ? <>; they’re covered in <a href={sampling}>Seeds, steps and samplers</a></> : ''}.</p>
+
+<h2 id="image-models">The same stages in image models</h2>
+
+<p>Image models go through the same kinds of stage, with pictures and captions in place of text. Stable Diffusion 1.5, an open-weight image model from 2022, shows them in its model card. It was first trained on about two billion captioned images from the web at low resolution, then on a subset of large images.</p>
+
+<p>After that came about 1.1 million more training steps on narrower subsets, keeping only the images that a separate scoring model rated 5 or more out of 10. That scoring model had learned from people’s answers to “How much do you like this image on a scale from 1 to 10?”. This stage is <strong>aesthetic tuning</strong>: the model was still learning to remove noise, but from pictures chosen for how they looked.</p>
+
+<p>Meta’s Emu took this further in 2023. After pre-training on 1.1 billion captioned images, it was fine-tuned on about 2,000 images picked by hand for their quality. People preferred the tuned model’s pictures for visual appeal 82.9% of the time against the same model before tuning. This is the image version of LIMA’s finding: a few thousand examples change the look of everything the model makes, because the ability to make such pictures was already there.</p>
+
+<p>Preference training works for images too. Diffusion-DPO applied the DPO method to 851,293 pairs of images from the Pick-a-Pic data set, where people had chosen the better of two pictures for the same prompt. Applied to Stability AI’s SDXL model, it made pictures that people preferred 69% of the time to those of the original SDXL, even with its separate refining model added. Figure 5 shows Stable Diffusion 1.5 next to the published Diffusion-DPO version of it, with the same prompt and the same seeds.</p>
+
+<PreferencePairs number={5} />
+
+<p>With the same starting noise, both models settle on the same composition. The starting noise largely decides the layout, and the tuning only nudged the denoiser. For seed 7, the tuned model gave the rocks more texture and contrast, and it added a second lighthouse, although the prompt asked for one. For seed 8 the two pictures are nearly the same: under 4% of the pixels changed noticeably, against about a fifth for seed 7.</p>
+
+<p>A preference rate like 69% is an average over many prompts. On any one picture, preference tuning may change a lot or almost nothing, and what it changes isn’t always what you asked for.</p>
+
+<p>In each case the tuning moves the whole model towards one idea of what a good picture looks like. You see that as a house style, the look the model reaches for when your prompt doesn’t ask for something else.</p>
+
+<h2 id="base-or-instruct">Base or instruct: which to use, and how to tell</h2>
+
+<p>Put together, the stages explain the two models at the start of this article. Pre-training gave both of them nearly everything they know. Fine-tuning taught one of them a format, a task and where to stop. Preference training moved it towards the replies that were rated better, and towards the favourites and the agreeableness that come with that.</p>
+
+<div class="models-table-scroll">
+  <table>
+    <caption>What each stage trains on, and what you notice afterwards</caption>
+    <thead><tr><th scope="col">Stage</th><th scope="col">Trains on</th><th scope="col">What you notice afterwards</th></tr></thead>
+    <tbody>
+      <tr><td>Pre-training</td><td>Trillions of tokens of ordinary text, or billions of captioned images</td><td>Continues any input as the kind of document it looks like; knows what was common in the data</td></tr>
+      <tr><td>Supervised fine-tuning</td><td>Thousands to millions of example requests and replies, in one template</td><td>Answers in that format and stops; works best inside its own template</td></tr>
+      <tr><td>Preference training</td><td>Pairs of replies, one preferred, or a reward model trained on them</td><td>Gives the kind of reply that was rated better, agrees more readily, varies less</td></tr>
+      <tr><td>Reinforcement learning on checkable tasks</td><td>Problems whose answers a program can check</td><td>Writes long working before answering; does whatever passes the check</td></tr>
+      <tr><td>Distillation</td><td>A larger model’s probabilities or replies</td><td>A small model that copies its teacher’s habits, on the kinds of input the teacher was run on</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Choosing between them usually comes down to the kind of input you’ll send. If you write requests or instructions, use an instruction-tuned model. If your work is continuing text, such as code completion or filling in a document, a base model can do it. If you plan to train a model to a format of your own, a base model is usually the place to start{adapting ? <>, and <a href={adapting}>Adapting a model: context, retrieval or fine-tuning</a> covers whether to do that at all</> : ''}. For problems with checkable answers that need several steps, a reasoning model is built for the job.</p>
+
+<p>To tell which stage a download has reached, start with its model card. Qwen’s cards, for example, list a “training stage” of either “Pretraining” or “Pretraining &amp; Post-training”. Names help too: “Base”, or no suffix at all, usually means a base model, while “Instruct”, “Chat” and “it” mean instruction-tuned. Names aren’t a standard, though, so check by running it.</p>
+
+<p>Send one request as bare text and once in the chat template, as in Figure 2. A base model continues your words and doesn’t stop where a reply would end. An instruction-tuned model answers inside its template and stops.</p>
+
+<h2 id="where-the-numbers-come-from">Where the numbers come from</h2>
+
+<p>Every probability and reply in this article comes from real runs on 19 December 2026, on an ordinary four-core CPU with no graphics card.</p>
+
+<ul>
+  <li>The language models were Qwen2.5-0.5B, Qwen2.5-0.5B-Instruct and Qwen2.5-1.5B-Instruct, run in Hugging Face Transformers 5.27 with PyTorch 2.16 at 32-bit precision. The two 0.5B models share a tokenizer. Chat inputs used the instruct model’s own chat template, with its default system line, for both models. Replies took the most likely token at each step. Probabilities are the models’ own outputs, rounded to whole percentages.</li>
+  <li>The weight comparison went tensor by tensor through the two 0.5B models’ published files. About 98% of the individual weights differ. The mean absolute change is 9% of the mean absolute weight, and the change across all the weights together is about 5% of their overall size.</li>
+  <li>For Figure 3, each number’s probability is the chance of the whole reply: the number, then the end-of-turn marker for the instruct model, or the closing quotation mark for the base model’s story. Shares are among the ten numbers. The instruct model gave 95% of its probability to replies of that form. The base model, in the chat template, gave them almost none, because it doesn’t end its turn.</li>
+  <li>The images in Figure 5 used Stable Diffusion 1.5 in Diffusers 0.43, once with its own denoiser and once with the denoiser from the published Diffusion-DPO model, with everything else the same: the DDIM sampler, 30 steps, a guidance scale of 7.5, 512 by 512 pixels, and seeds 7 and 8. A pixel counts as changed noticeably when its red, green and blue values differ between the two pictures by more than 20 out of 255 on average.</li>
+</ul>
+
+<h2 id="sources">Sources and further reading</h2>
+
+<ul class="essay-sources">
+  <li>Qwen Team (2024). <a href="https://arxiv.org/abs/2412.15115">Qwen2.5 Technical Report</a>. Pre-training on 18 trillion tokens; post-training with over a million fine-tuning examples, about 150,000 DPO pairs and online reinforcement learning. Model cards: <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B">Qwen2.5-0.5B</a>, <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct">Qwen2.5-0.5B-Instruct</a> and <a href="https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct">Qwen2.5-1.5B-Instruct</a>.</li>
+  <li>Wei, J. et al. (2021). <a href="https://arxiv.org/abs/2109.01652">Finetuned Language Models Are Zero-Shot Learners</a>. ICLR 2022. Instruction tuning.</li>
+  <li>Zhou, C. et al. (2023). <a href="https://arxiv.org/abs/2305.11206">LIMA: Less Is More for Alignment</a>.</li>
+  <li>Gekhman, Z. et al. (2024). <a href="https://arxiv.org/abs/2405.05904">Does Fine-Tuning LLMs on New Knowledge Encourage Hallucinations?</a> EMNLP 2024.</li>
+  <li>Ouyang, L. et al. (2022). <a href="https://arxiv.org/abs/2203.02155">Training language models to follow instructions with human feedback</a>. NeurIPS 2022. InstructGPT and RLHF for language models.</li>
+  <li>Christiano, P. et al. (2017). <a href="https://arxiv.org/abs/1706.03741">Deep Reinforcement Learning from Human Preferences</a>. Where RLHF began.</li>
+  <li>Gao, L., Schulman, J. &amp; Hilton, J. (2023). <a href="https://arxiv.org/abs/2210.10760">Scaling Laws for Reward Model Overoptimization</a>. ICML 2023.</li>
+  <li>Rafailov, R. et al. (2023). <a href="https://arxiv.org/abs/2305.18290">Direct Preference Optimization: Your Language Model is Secretly a Reward Model</a>. NeurIPS 2023.</li>
+  <li>Sharma, M. et al. (2023). <a href="https://arxiv.org/abs/2310.13548">Towards Understanding Sycophancy in Language Models</a>.</li>
+  <li>Perez, E. et al. (2022). <a href="https://arxiv.org/abs/2212.09251">Discovering Language Model Behaviors with Model-Written Evaluations</a>. Findings of ACL 2023. Agreement with the user in models with and without preference training.</li>
+  <li>OpenAI (2025). <a href="https://openai.com/index/sycophancy-in-gpt-4o/">Sycophancy in GPT-4o: what happened and what we’re doing about it</a> and <a href="https://openai.com/index/expanding-on-sycophancy/">Expanding on what we missed with sycophancy</a>.</li>
+  <li>Kirk, R. et al. (2023). <a href="https://arxiv.org/abs/2310.06452">Understanding the Effects of RLHF on LLM Generalisation and Diversity</a>. ICLR 2024.</li>
+  <li>Lambert, N. et al. (2024). <a href="https://arxiv.org/abs/2411.15124">Tülu 3: Pushing Frontiers in Open Language Model Post-Training</a>. Reinforcement learning with verifiable rewards.</li>
+  <li>DeepSeek-AI (2025). <a href="https://arxiv.org/abs/2501.12948">DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning</a>. R1-Zero, and the distilled Qwen and Llama models; also published in Nature 645 (2025).</li>
+  <li>Baker, B. et al. (2025). <a href="https://arxiv.org/abs/2503.11926">Monitoring Reasoning Models for Misbehavior and the Risks of Promoting Obfuscation</a>. Reward hacking on coding tasks.</li>
+  <li>Hinton, G., Vinyals, O. &amp; Dean, J. (2015). <a href="https://arxiv.org/abs/1503.02531">Distilling the Knowledge in a Neural Network</a>.</li>
+  <li>Kim, Y. &amp; Rush, A. M. (2016). <a href="https://arxiv.org/abs/1606.07947">Sequence-Level Knowledge Distillation</a>. Training a student on the teacher’s outputs.</li>
+  <li>Gemma Team (2024). <a href="https://arxiv.org/abs/2408.00118">Gemma 2: Improving Open Language Models at a Practical Size</a>.</li>
+  <li><a href="https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5">Stable Diffusion 1.5 model card</a>, for its training stages.</li>
+  <li>Schuhmann, C. &amp; Beaumont, R. (2022). <a href="https://laion.ai/blog/laion-aesthetics/">LAION-Aesthetics</a>. The scoring model and the image subsets used in Stable Diffusion’s aesthetic tuning.</li>
+  <li>Dai, X. et al. (2023). <a href="https://arxiv.org/abs/2309.15807">Emu: Enhancing Image Generation Models Using Photogenic Needles in a Haystack</a>.</li>
+  <li>Wallace, B. et al. (2023). <a href="https://arxiv.org/abs/2311.12908">Diffusion Model Alignment Using Direct Preference Optimization</a>. CVPR 2024. The published SD 1.5 model is <a href="https://huggingface.co/mhdang/dpo-sd1.5-text2image-v1">mhdang/dpo-sd1.5-text2image-v1</a>.</li>
+</ul>
