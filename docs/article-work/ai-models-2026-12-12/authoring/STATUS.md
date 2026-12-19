@@ -1,7 +1,7 @@
 # AI models: authoring status
 
 Written by `scripts/authoring/run.mjs` after every change; don't edit it by hand.
-Updated 2026-12-19T21:31:22.854Z. Spent so far: $19.12 of $400.
+Updated 2026-12-19T21:31:23.060Z. Spent so far: $19.12 of $400.
 Last run stopped 2026-12-19T20:40:12.151Z: nothing more can move without the owner.
 
 ## Waiting on the owner
@@ -14,12 +14,12 @@ Nothing.
 | --- | --- | --- | --- | --- |
 | Plan review | done | 2 |  | $3.45 |
 | AI models | done | 1 |  | $15.67 |
-| What a model is and how it learns | queued |  |  | $0.00 |
-| Embeddings and representations | queued |  |  | $0.00 |
-| Pre-training, fine-tuning and preference training | queued |  |  | $0.00 |
-| Generating one token at a time | queued |  |  | $0.00 |
-| Generating by removing noise | queued |  |  | $0.00 |
-| Conditioning: how inputs steer generation | queued |  |  | $0.00 |
+| What a model is and how it learns | writing | 1 |  | $0.00 |
+| Embeddings and representations | writing | 1 |  | $0.00 |
+| Pre-training, fine-tuning and preference training | writing | 1 |  | $0.00 |
+| Generating one token at a time | writing | 1 |  | $0.00 |
+| Generating by removing noise | writing | 1 |  | $0.00 |
+| Conditioning: how inputs steer generation | writing | 1 |  | $0.00 |
 | Batch 1: collection read | waiting |  |  | $0.00 |
 
 ## Findings not acted on
