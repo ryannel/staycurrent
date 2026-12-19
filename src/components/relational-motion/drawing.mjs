@@ -50,3 +50,9 @@ export function bar(x,y,width,share,label,value,colour='--color-text-secondary',
   const w=Math.max(2,width*share*grow);
   return text(x-12,y+7,label,19,'--color-text','end')+`<rect x="${x}" y="${y-9}" width="${width}" height="18" rx="3" fill="var(--color-surface-alt)"/>`+`<rect x="${x}" y="${y-9}" width="${w}" height="18" rx="3" fill="var(${colour})"/>`+(grow>.98?text(x+w+10,y+7,value,18,'--color-text','start'):'');
 }
+// An open arrowhead at a point, pointing along a direction (dx, dy).
+export function arrowHead([x,y],[dx,dy],colour='--color-rule-strong',size=8) {
+  const l=Math.hypot(dx,dy)||1,ux=dx/l,uy=dy/l,px=-uy,py=ux;
+  const a=[x-ux*size+px*size*.7,y-uy*size+py*size*.7],b=[x-ux*size-px*size*.7,y-uy*size-py*size*.7];
+  return `<path d="M${a[0]} ${a[1]}L${x} ${y}L${b[0]} ${b[1]}" fill="none" stroke="var(${colour})" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`;
+}
