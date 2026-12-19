@@ -14,3 +14,6 @@ Read these before you start:
   machines and models used in arithmetic: `{{reference}}`
 - The checked sources: `{{sources}}`. Start from the items the article owns, and check again
   anything an article presents as current.
+
+Don't push, and don't switch branches: the script merges finished work. Keep screenshots
+and other scratch files out of the repository, in a folder made with `mktemp -d`.

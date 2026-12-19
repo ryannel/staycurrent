@@ -36,6 +36,8 @@ function semaphore(n) {
 
 export function createExecutors(commission) {
   const { config, paths } = commission;
+  // The commit trailer can come from the environment, so session details stay out of the repo.
+  const trailer = process.env.AUTHORING_COMMIT_TRAILER ?? config.commitTrailer;
   const mainLock = lock();
   const builds = semaphore(config.maxBuilds);
   let mainBranch = null;
@@ -66,7 +68,7 @@ export function createExecutors(commission) {
     await sh('git', ['add', ...(paths[0] === '-A' ? ['-A'] : ['--', ...paths])], { cwd });
     const staged = await sh('git', ['diff', '--cached', '--quiet'], { cwd });
     if (staged.code === 0) return false;
-    await sh('git', ['commit', '-q', '-m', message + (config.commitTrailer ? `\n\n${config.commitTrailer}` : '')], { cwd });
+    await sh('git', ['commit', '-q', '-m', message + (trailer ? `\n\n${trailer}` : '')], { cwd });
     return true;
   }
 
@@ -78,7 +80,9 @@ export function createExecutors(commission) {
     if (!config.gateRules.length) return [];
     const r = await sh('node', ['scripts/check-site/run.mjs', '--json', `--rule=${config.gateRules.join(',')}`], { cwd });
     try {
-      return JSON.parse(r.stdout).issues.filter((i) => i.where.includes(previewPath));
+      // Only this article's page: a collection's opening page is a prefix of every other.
+      const page = (w) => w.split(/[\s#?]/)[0].replace(/\/?$/, '/');
+      return JSON.parse(r.stdout).issues.filter((i) => page(i.where) === page(previewPath));
     } catch {
       return [{ rule: 'site-check', where: previewPath, message: tail(r.stdout + r.stderr, 20) }];
     }
@@ -103,6 +107,8 @@ export function createExecutors(commission) {
     args.push('--allowedTools', ...a.allowedTools);
     const started = Date.now();
     const r = await sh(a.command, args, { cwd: spec.cwd, input: spec.prompt, timeoutMs: a.timeoutMinutes * 60e3 });
+    // A preview server the agent left running would hold the port for the next job.
+    if (spec.port) await sh('pkill', ['-f', `preview --port ${spec.port}`]);
 
     let out = null;
     try { out = JSON.parse(r.stdout); } catch { /* reported below */ }
@@ -173,5 +179,5 @@ export function createExecutors(commission) {
     throw new Error(`No executor for ${j.job}`);
   }
 
-  return { execute, commitAll, mainLock, branch };
+  return { execute, commitAll, mainLock, branch, trailer };
 }

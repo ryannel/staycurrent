@@ -69,7 +69,7 @@ export function buildJob(j, state, commission) {
     const list = keys.map((k) => `- \`${k}\`: ${plan.byKey[k].title}, at ${state.entities[k].report?.preview_path ?? `/review/${config.collectionSlug}/${k}/`}`).join('\n');
     return {
       prompt: render(template('collection-read'), { ...base, batch: String(e.batch), worktree: paths.root, port: String(portFor(e.key, 0, commission)), articleList: list }),
-      cwd: paths.root, reviewer: true, schemaContext: { articleKeys: keys },
+      cwd: paths.root, reviewer: true, port: portFor(e.key, 0, commission), schemaContext: { articleKeys: keys },
     };
   }
 
@@ -101,7 +101,7 @@ export function buildJob(j, state, commission) {
       return { prompt: render(template('fix-checks'), { ...vars, worktree: wt.path, branch: wt.branch, checkFailure: e.checkFailure ?? '' }), cwd: wt.path, worktree: wt };
     case 'review': {
       const p = perspective(j.job.slice(7), base);
-      return { prompt: render(template('review'), { ...vars, workName: isPlan ? 'plan' : 'draft', perspectiveName: p.name, perspective: p.text, whereToRead }), cwd: wt.path, reviewer: true };
+      return { prompt: render(template('review'), { ...vars, workName: isPlan ? 'plan' : 'draft', perspectiveName: p.name, perspective: p.text, whereToRead }), cwd: wt.path, reviewer: true, port: isPlan ? null : port };
     }
     case 'repair': {
       const lows = e.lows.map((id) => e.findings[id]);
@@ -117,10 +117,10 @@ export function buildJob(j, state, commission) {
     }
     case 'adjudicate': {
       const disputes = e.disputes.map((d) => `${formatFinding(e.findings[d.id])}\n  Writer's evidence: ${d.evidence}`).join('\n\n');
-      return { prompt: render(template('adjudicate'), { ...vars, whereToRead, disputes }), cwd: wt.path, reviewer: true };
+      return { prompt: render(template('adjudicate'), { ...vars, whereToRead, disputes }), cwd: wt.path, reviewer: true, port: isPlan ? null : port };
     }
     case 'confirm':
-      return { prompt: render(template('confirm'), { ...vars, whereToRead, openFindings: open.map(formatFinding).join('\n\n') }), cwd: wt.path, reviewer: true };
+      return { prompt: render(template('confirm'), { ...vars, whereToRead, openFindings: open.map(formatFinding).join('\n\n') }), cwd: wt.path, reviewer: true, port: isPlan ? null : port };
     default:
       throw new Error(`${j.job} is not an agent job`);
   }

@@ -52,7 +52,7 @@ async function save(state, message, record) {
       await sh('git', ['add', '--', paths.commissionDir], { cwd: paths.root });
       const staged = await sh('git', ['diff', '--cached', '--quiet', '--', paths.commissionDir], { cwd: paths.root });
       // Commit only the commission folder, whatever else happens to be staged.
-      if (staged.code !== 0) await sh('git', ['commit', '-q', '-m', `authoring: ${message}`.slice(0, 200) + (config.commitTrailer ? `\n\n${config.commitTrailer}` : ''), '--', paths.commissionDir], { cwd: paths.root });
+      if (staged.code !== 0) await sh('git', ['commit', '-q', '-m', `authoring: ${message}`.slice(0, 200) + (exec.trailer ? `\n\n${exec.trailer}` : ''), '--', paths.commissionDir], { cwd: paths.root });
     });
   }
 }
