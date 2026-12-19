@@ -174,14 +174,14 @@ function direction(t, small, v = 'many') {
 const pairs = [
   { img: 'bicycle photo', cap: '“a red bicycle”', colour: '--coral', from: [[110, 110], [240, 245]], to: [[110, 110], [250, 150]], sFrom: [[110, 110], [300, 220]], sTo: [[110, 110], [250, 160]] },
   { img: 'lantern photo', cap: '“a brass lantern”', colour: '--blue', from: [[480, 110], [640, 300]], to: [[480, 110], [630, 150]], sFrom: [[110, 290], [300, 405]], sTo: [[110, 290], [260, 340]] },
-  { img: 'soup photo', cap: '“a bowl of soup”', colour: '--gold', from: [[300, 300], [455, 205]], to: [[300, 300], [450, 340]], sFrom: [[110, 470], [300, 590]], sTo: [[110, 470], [260, 520]] },
+  { img: 'soup photo', cap: '“a bowl of soup”', colour: '--gold', from: [[300, 300], [580, 390]], to: [[300, 300], [450, 340]], sFrom: [[110, 470], [300, 590]], sTo: [[110, 470], [260, 520]] },
 ];
 function photo(x, y, label, colour) {
   const w = chipWidth(label, 17) + 6, h = 40;
   return `<rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="3" fill="var(--color-surface)" stroke="var(${colour})" stroke-width="1.8"/>` + text(x, y + 6, label, 17);
 }
 function contrastive(t, small) {
-  const W = small ? 440 : 760, H = small ? 680 : 440;
+  const W = small ? 440 : 760, H = small ? 680 : 480;
   const p = ease(phase(t, .15, .8));
   const lerp = (a, b) => [a[0] + (b[0] - a[0]) * p, a[1] + (b[1] - a[1]) * p];
   let s = '';
@@ -191,8 +191,10 @@ function contrastive(t, small) {
   pos.forEach(([a, b], i) => { s += photo(...a, pairs[i].img, pairs[i].colour) + chip(...b, pairs[i].cap, pairs[i].colour, { size: 17 }); });
   const before = 'Before training: captions are out of place';
   const after = 'After: each image sits near its own caption';
-  if (small) s += text(W / 2, H - 20, t < .82 ? before : after, 16, '--color-text-secondary');
-  else s += text(W / 2, H - 20, t < .82 ? before : after, 19, '--color-text-secondary');
+  const during = 'Training pulls each caption towards its own image';
+  const label = t < .15 ? before : t < .82 ? during : after;
+  if (small) s += text(W / 2, H - 20, label, 16, '--color-text-secondary');
+  else s += text(W / 2, H - 20, label, 19, '--color-text-secondary');
   s += small ? text(W / 2, 34, 'Square corners: images. Round: captions.', 16, '--color-text-secondary') : text(W / 2, 34, 'Square corners: images. Round ends: captions.', 18, '--color-text-secondary');
   return svg(s, small, H);
 }
