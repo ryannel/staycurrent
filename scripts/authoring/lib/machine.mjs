@@ -83,6 +83,26 @@ function addFinding(e, id, f, extra) {
   if (!list.includes(id)) list.push(id); // a retried review rewrites its own findings
 }
 
+// Agents sometimes report a finding's id without the entity prefix ("p1-plan-1" for
+// "@plan#p1-plan-1"). Match either form; an id that matches nothing is recorded, not dropped.
+export function resolveId(e, id) {
+  if (e.findings[id]) return id;
+  const full = `${e.key}#${id}`;
+  if (e.findings[full]) return full;
+  const tail = Object.keys(e.findings).filter((k) => k.endsWith(`#${id}`) || k.endsWith(id));
+  return tail.length === 1 ? tail[0] : null;
+}
+
+function byFinding(e, list, now, job) {
+  const map = new Map();
+  for (const item of list ?? []) {
+    const id = resolveId(e, item.id);
+    if (id) map.set(id, { ...item, id });
+    else e.history.push({ at: now, job, unmatchedId: item.id });
+  }
+  return map;
+}
+
 function afterClean(e, now) {
   if (e.kind === 'plan') enter(e, 'done', now, 'no open findings');
   else enter(e, 'merging', now, 'no open findings');
@@ -147,7 +167,7 @@ export function applyResult(entity, job, outcome, config, now) {
     }
 
     case 'repair': {
-      const results = new Map((d.results ?? []).map((r) => [r.id, r]));
+      const results = byFinding(e, d.results, now, job);
       e.disputes = [];
       for (const id of e.open) {
         const r = results.get(id);
@@ -161,7 +181,7 @@ export function applyResult(entity, job, outcome, config, now) {
     }
 
     case 'adjudicate': {
-      for (const r of d.rulings ?? []) {
+      for (const r of byFinding(e, d.rulings, now, job).values()) {
         if (!e.disputes.some((x) => x.id === r.id)) continue;
         if (r.ruling === 'overturned') {
           e.open = e.open.filter((id) => id !== r.id);
@@ -176,7 +196,7 @@ export function applyResult(entity, job, outcome, config, now) {
     }
 
     case 'confirm': {
-      const resolved = new Set((d.statuses ?? []).filter((s) => s.status === 'resolved').map((s) => s.id));
+      const resolved = new Set([...byFinding(e, d.statuses, now, job).values()].filter((s) => s.status === 'resolved').map((s) => s.id));
       for (const id of e.open) if (resolved.has(id)) e.findings[id].resolvedRound = e.round;
       e.open = e.open.filter((id) => !resolved.has(id));
       (d.new_findings ?? []).forEach((f, i) => addFinding(e, `${e.key}#${e.phase[0]}${e.round}-confirm-${i + 1}`, f, { perspective: 'confirm' }));

@@ -130,6 +130,6 @@ Where everything stands is in `authoring/STATUS.md`, which the script writes.
 | Stage | State |
 | --- | --- |
 | Plan | Drafted 12 December 2026; briefs revised against primary sources, then restructured for teaching without a running example, the same day |
-| Plan review | Ready to run with the authoring driver |
+| Plan review | Done 19 December 2026 by the authoring driver: 1 Critical, 10 Medium and 4 Low findings, repaired in two rounds and confirmed; nothing disputed ($3.45). One Low remains: the audio brief names designs beyond the checked sources, so its writer must check them. Records in `authoring/records/_plan/` |
 | Writing | Not commissioned |
 | Publication | Not authorised |

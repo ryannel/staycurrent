@@ -171,3 +171,18 @@ test('only the owner clears an escalation, and the decision is recorded', () => 
   assert.equal(accepted.stage, 'merging');
   assert.equal(accepted.rejected[0].by, 'owner');
 });
+
+test('finding ids are matched with or without the entity prefix', () => {
+  let e = reviewed(article({ stage: 'reviewing', round: 1 }), { 'review:reader': [f('Medium', 'a'), f('Medium', 'b')] });
+  const [a, b] = e.open;
+  const short = (id) => id.split('#')[1];
+  e = step(e, 'repair', ok({ results: [{ id: short(a), outcome: 'disputed', evidence: 'source' }, { id: b, outcome: 'fixed' }, { id: 'nonsense', outcome: 'fixed' }], summary: 's' }));
+  assert.equal(e.repairNotes[a].outcome, 'disputed');
+  assert.deepEqual(e.disputes.map((d) => d.id), [a]);
+  assert.equal(e.history.find((h) => h.unmatchedId)?.unmatchedId, 'nonsense');
+  e = step(e, 'checks', ok({ passed: true }));
+  e = step(e, 'adjudicate', ok({ rulings: [{ id: short(a), ruling: 'overturned', reason: 'r' }] }));
+  assert.deepEqual(e.open, [b]);
+  e = step(e, 'confirm', ok({ statuses: [{ id: short(b), status: 'resolved', evidence: 'x' }], new_findings: [] }));
+  assert.equal(e.stage, 'merging');
+});
