@@ -5,8 +5,8 @@ import { text, line, svg, phase, ease, chip, chipWidth, bar, makeScene, arrowHea
 import { actions } from '../foundations/core.mjs';
 
 const fmt = v => (v < 0 ? '−' : '') + Math.abs(v).toFixed(2);
-// Small deterministic shading for the cells of a table row, standing in for values.
-const shade = (r, c) => .15 + .7 * (((r * 37 + c * 61) % 17) / 16);
+// The cells stand for numbers without showing them, so they share one flat tint.
+const shade = () => .5;
 
 // 1. A token number picks one row of the embedding table.
 const rows = [
@@ -22,9 +22,11 @@ function lookup(t, small) {
   // The token and its number.
   s += chip(...L.tok, '“ name”', '--blue', { size: 19 }) + text(L.tok[0], L.tok[1] + 44, 'token', 17, '--color-text-secondary');
   const showId = phase(t, .06, .14);
+  const move = ease(phase(t, .16, .34)), flying = move > 0 && move < 1;
   if (small) s += line(`M${L.tok[0] + 62} ${L.tok[1]}H${L.id[0] - 46}`, '--color-rule-strong') + arrowHead([L.id[0] - 46, L.id[1]], [1, 0]);
   else s += line(`M${L.tok[0]} ${L.tok[1] + 56}V${L.id[1] - 26}`, '--color-rule-strong') + arrowHead([L.id[0], L.id[1] - 26], [0, 1]);
-  s += chip(...L.id, '829', '--blue', { size: 19, opacity: showId }) + text(L.id[0], L.id[1] + 44, 'its number', 17, '--color-text-secondary');
+  // While its copy travels to the table, the number's own chip steps aside so the digits never print twice.
+  s += chip(...L.id, '829', '--blue', { size: 19, opacity: flying ? .25 : showId }) + `<g opacity="${showId}">` + text(L.id[0], L.id[1] + 44, 'its number', 17, '--color-text-secondary') + '</g>';
   // The table rows.
   const hit = phase(t, .36, .44);
   rows.forEach(([id, tok], i) => {
@@ -37,11 +39,16 @@ function lookup(t, small) {
     if (!dots) s += text(L.cells + L.n * 21 + 6, y + 7, '…', 18, '--color-text-secondary', 'start');
   });
   // The number travels to its row.
-  const target = [L.label - (small ? 0 : 20), L.rowY(2)];
-  const move = ease(phase(t, .16, .34));
-  if (move > 0 && move < 1) {
-    const from = L.id, p = [from[0] + (target[0] + 30 - from[0]) * move, from[1] + (target[1] - from[1]) * move];
-    s += chip(...p, '829', '--blue', { size: 17, filled: true });
+  // The copy lands on the row's own number and fades into it.
+  const target = [L.label + 15, L.rowY(2) + 1];
+  if (flying) {
+    const from = L.id, p = [from[0] + (target[0] - from[0]) * move, from[1] + (target[1] - from[1]) * move];
+    s += chip(...p, '829', '--blue', { size: 17, filled: true, opacity: 1 - move ** 4 });
+  }
+  // Once the row is found, a faint path keeps the number tied to it.
+  if (hit > 0) {
+    // On the phone layout the number sits above the table title, and the row's label starting with 829 carries the link instead.
+    if (!small) s += `<g opacity="${hit}">` + line(`M${L.id[0] + 34} ${L.id[1]}C${L.label - 60} ${L.id[1]} ${L.label - 60} ${L.rowY(2)} ${L.label - 14} ${L.rowY(2)}`, '--color-rule-strong', 'stroke-dasharray="3 5"') + '</g>';
   }
   if (hit > 0) s += `<rect x="${L.label - 10}" y="${L.rowY(2) - 20}" width="${L.cells + L.n * 21 + 30 - L.label}" height="40" rx="8" fill="none" stroke="var(--teal)" stroke-width="1.6" opacity="${hit}"/>`;
   // The row comes out as a vector.
@@ -73,7 +80,7 @@ function neighbours(t, small, v = 'paris') {
     const grow = ease(phase(t, .08 + k * .06, .3 + k * .06));
     s += bar(x, y0 + k * gap, width, c, tok, c.toFixed(2), '--blue', grow);
   });
-  s += text(W / 2, H - 22, 'Cosine similarity of each row with the token’s row', small ? 16 : 18, '--color-text-secondary');
+  s += text(W / 2, H - 22, small ? 'How nearly each row points the same way (1 = same)' : 'How nearly each row points the same way as the token’s row (1 = same)', small ? 16 : 18, '--color-text-secondary');
   return svg(s, small, H);
 }
 
@@ -82,12 +89,14 @@ function angle(t, small) {
   const W = small ? 440 : 760, H = small ? 470 : 400;
   const O = small ? [220, 270] : [230, 290], R = small ? 160 : 200;
   const base = 15 * Math.PI / 180;
-  // b sweeps from the same direction as a to the opposite one, then settles at 60 degrees apart.
-  const sweep = phase(t, .08, .62), back = ease(phase(t, .7, .88));
+  // b sweeps from the same direction as a to the opposite one, settles at 60 degrees apart,
+  // then stretches and shrinks once while the cosine stays put.
+  const sweep = phase(t, .06, .54), back = ease(phase(t, .58, .7)), stretch = phase(t, .74, .92);
   const deg = sweep < 1 ? 180 * ease(sweep) : 180 - 120 * back;
   const th = base + deg * Math.PI / 180;
   const pt = (a, r) => [O[0] + r * Math.cos(a), O[1] - r * Math.sin(a)];
-  const A = pt(base, R), B = pt(th, R * .78);
+  const lb = R * .78 * (1 + .32 * Math.sin(Math.PI * 2 * stretch) * (stretch < .5 ? 1 : .6));
+  const A = pt(base, R), B = pt(th, lb);
   let s = '';
   // The angle between them.
   const ar = 54, a0 = pt(base, ar), a1 = pt(th, ar);
@@ -95,7 +104,8 @@ function angle(t, small) {
   s += line(`M${O.join(' ')}L${A.join(' ')}`, '--coral') + arrowHead(A, [A[0] - O[0], A[1] - O[1]], '--coral', 10);
   s += line(`M${O.join(' ')}L${B.join(' ')}`, '--blue') + arrowHead(B, [B[0] - O[0], B[1] - O[1]], '--blue', 10);
   s += text(A[0] + 12, A[1] - 12, 'a', 21, '--color-text', 'start');
-  const bl = pt(th, R * .78 + 26);
+  // b's label sits beside its arrow, on the side away from a, so the two never crowd at the start.
+  const bl = pt(th + .2, lb - 6);
   s += text(bl[0], bl[1] + 7, 'b', 21);
   s += `<circle cx="${O[0]}" cy="${O[1]}" r="3.5" fill="var(--color-text-secondary)"/>`;
   // The readout and a scale from -1 to 1.
@@ -110,29 +120,42 @@ function angle(t, small) {
   });
   const mx = sc.x0 + (cos + 1) / 2 * (sc.x1 - sc.x0);
   s += `<circle cx="${mx}" cy="${sc.y}" r="8" fill="var(--blue)"/>`;
-  if (t > .9) s += text(small ? W / 2 : sc.rx, small ? H - 18 : sc.y + 90, small ? 'Only the angle counts, not the length' : 'Only the angle counts,', 18, '--color-text-secondary') + (small ? '' : text(sc.rx, sc.y + 116, 'not the length', 18, '--color-text-secondary'));
+  if (t > .74) s += text(small ? W / 2 : sc.rx, small ? H - 18 : sc.y + 90, small ? 'Only the angle counts, not the length' : 'Only the angle counts,', 18, '--color-text-secondary') + (small ? '' : text(sc.rx, sc.y + 116, 'not the length', 18, '--color-text-secondary'));
   return svg(s, small, H);
 }
 
 // 4. One query against six page titles, in two embedding models.
 const titles = ['Recovering access to your account', 'Choosing a strong password', 'Changing your email address', 'Turning on two-step verification', 'Exporting your data', 'A recipe for tomato soup'];
 const scores = { minilm: [.564, .406, .306, .069, .107, .063], bge: [.69, .688, .561, .539, .482, .366] };
+// When the reader switches model, the bars move from the old scores to the new ones,
+// so both sets are seen together; a Replay of the same model grows them from zero.
+let shown = 'minilm', from = null, lastT = 0;
 function search(t, small, v = 'minilm') {
-  const sc = scores[v] ?? scores.minilm;
-  const W = small ? 440 : 760, H = small ? 560 : 400;
+  if (!scores[v]) v = 'minilm';
+  if (v !== shown) { from = shown; shown = v; } else if (t < lastT) from = null;
+  lastT = t;
+  const sc = scores[v], other = scores[v === 'minilm' ? 'bge' : 'minilm'], prev = from && scores[from];
+  const W = small ? 440 : 760, H = small ? 560 : 430;
   let s = chip(W / 2, small ? 34 : 36, 'How do I reset my password?', '--coral', { size: small ? 17 : 19 });
   sc.forEach((c, k) => {
     const grow = ease(phase(t, .1 + k * .07, .34 + k * .07));
+    const now = prev ? prev[k] + (c - prev[k]) * grow : c * grow;
+    // A thin mark keeps the other model's score in view.
+    const mark = (x0, w, y, h) => `<rect x="${x0 + w * other[k] - 1.5}" y="${y - 4}" width="3" height="${h + 8}" rx="1" fill="var(--color-text-secondary)"/>`;
     if (small) {
       const y = 100 + k * 70;
       s += text(30, y, titles[k], 17, '--color-text', 'start');
-      s += `<rect x="30" y="${y + 12}" width="300" height="16" rx="3" fill="var(--color-surface-alt)"/><rect x="30" y="${y + 12}" width="${Math.max(2, 300 * c * grow)}" height="16" rx="3" fill="var(--blue)"/>`;
-      if (grow > .98) s += text(30 + 300 * c + 10, y + 26, c.toFixed(2), 17, '--color-text', 'start');
+      s += `<rect x="30" y="${y + 12}" width="300" height="16" rx="3" fill="var(--color-surface-alt)"/><rect x="30" y="${y + 12}" width="${Math.max(2, 300 * now)}" height="16" rx="3" fill="var(--blue)"/>` + mark(30, 300, y + 12, 16);
+      if (grow > .98) s += text(30 + 300 * Math.max(c, other[k]) + 10, y + 26, c.toFixed(2), 17, '--color-text', 'start');
     } else {
-      s += bar(400, 100 + k * 44, 260, c, titles[k], c.toFixed(2), '--blue', grow);
+      const y = 100 + k * 44;
+      s += bar(400, y, 260, now, titles[k], '', '--blue', 1) + mark(400, 260, y - 9, 18);
+      if (grow > .98) s += text(400 + 260 * Math.max(c, other[k]) + 10, y + 7, c.toFixed(2), 18, '--color-text', 'start');
     }
   });
-  s += text(W / 2, H - 20, small ? 'A full bar is a cosine similarity of 1' : 'Cosine similarity of each title with the question; a full bar is 1', small ? 16 : 18, '--color-text-secondary');
+  const otherName = v === 'minilm' ? 'bge-small-en-v1.5' : 'all-MiniLM-L6-v2';
+  if (small) s += text(W / 2, H - 46, 'A full bar is a cosine similarity of 1', 16, '--color-text-secondary') + text(W / 2, H - 20, `Thin mark: score in ${otherName}`, 16, '--color-text-secondary');
+  else s += text(W / 2, H - 46, 'Cosine similarity of each title with the question; a full bar is 1', 18, '--color-text-secondary') + text(W / 2, H - 20, `Thin mark: the same title’s score in ${otherName}`, 18, '--color-text-secondary');
   return svg(s, small, H);
 }
 
@@ -157,45 +180,66 @@ function direction(t, small, v = 'many') {
   });
   const x1 = ax.x0 + 10 * ax.w, mid = ax.x0 + 5 * ax.w;
   s += line(`M${ax.x0 - 10} ${ax.y}H${x1 + 10}`, '--color-text-secondary');
-  s += line(`M${mid} ${ax.y - 150}V${ax.y + 150}`, '--color-rule-strong', 'stroke-dasharray="5 6"');
+  s += line(`M${mid} ${ax.y - 150}V${ax.y + 150}`, '--color-rule-strong', 'stroke-dasharray="5 6"') + text(mid, ax.y - 160, 'midpoint', 17, '--color-text-secondary');
   const sideY = small ? ax.y + 186 : ax.y + 180;
   s += text(ax.x0 - 10, sideY, '← negative side', 17, '--color-text-secondary', 'start') + text(x1 + 10, sideY, 'positive side →', 17, '--color-text-secondary', 'end');
   if (small) {
-    s += text(30, 40, 'Positive reviews, above the line', 18, '--blue', 'start') + text(30, 66, 'Negative reviews, below it', 18, '--coral', 'start');
-    if (t > .7) s += text(W / 2, H - 46, `Direction found from ${h.from}:`, 18) + text(W / 2, H - 20, `${h.acc} land on the correct side`, 18);
+    s += text(30, 40, 'Positive reviews (bars above)', 18, '--blue', 'start') + text(30, 66, 'Negative reviews (bars below)', 18, '--coral', 'start');
+    if (t > .7) s += text(W / 2, H - 46, `Direction found from ${h.from}:`, 18) + text(W / 2, H - 20, `${h.acc} on the correct side of the midpoint`, 18);
   } else {
-    s += text(ax.x0, 40, 'Positive reviews, above the line', 19, '--blue', 'start') + text(ax.x0, 66, 'Negative reviews, below it', 19, '--coral', 'start');
-    if (t > .7) ['Found from', `${h.from}:`, `${h.acc} of 872 unseen`, 'reviews land on', 'the correct side'].forEach((l, i) => { s += text(578, 160 + i * 28, l, 18, '--color-text', 'start'); });
+    s += text(ax.x0, 28, 'Positive reviews (bars above)', 19, '--blue', 'start') + text(ax.x0, 54, 'Negative reviews (bars below)', 19, '--coral', 'start');
+    if (t > .7) ['Found from', `${h.from}:`, `${h.acc} of 872 unseen`, 'reviews land on the', 'correct side of', 'the midpoint'].forEach((l, i) => { s += text(578, 160 + i * 28, l, 18, '--color-text', 'start'); });
   }
   return svg(s, small, H);
 }
 
-// 6. Contrastive training, as a diagram: matching pairs pulled together, the rest pushed apart.
+// 6. Contrastive training, as a diagram. Images and captions sit in separate regions of the
+// shared space (the modality gap). Training moves each caption to the place in its region
+// that matches its image's place in the image region, pulling matching pairs into line and
+// pushing the other captions away; the images move too.
 const pairs = [
-  { img: 'bicycle photo', cap: '“a red bicycle”', colour: '--coral', from: [[110, 110], [240, 245]], to: [[110, 110], [250, 150]], sFrom: [[110, 110], [300, 220]], sTo: [[110, 110], [250, 160]] },
-  { img: 'lantern photo', cap: '“a brass lantern”', colour: '--blue', from: [[480, 110], [640, 300]], to: [[480, 110], [630, 150]], sFrom: [[110, 290], [300, 405]], sTo: [[110, 290], [260, 340]] },
-  { img: 'soup photo', cap: '“a bowl of soup”', colour: '--gold', from: [[300, 300], [580, 390]], to: [[300, 300], [450, 340]], sFrom: [[110, 470], [300, 590]], sTo: [[110, 470], [260, 520]] },
+  { img: 'bicycle photo', cap: '“a red bicycle”', colour: '--coral' },
+  { img: 'lantern photo', cap: '“a brass lantern”', colour: '--blue' },
+  { img: 'soup photo', cap: '“a bowl of soup”', colour: '--gold' },
 ];
 function photo(x, y, label, colour) {
   const w = chipWidth(label, 17) + 6, h = 40;
   return `<rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="3" fill="var(--color-surface)" stroke="var(${colour})" stroke-width="1.8"/>` + text(x, y + 6, label, 17);
 }
 function contrastive(t, small) {
-  const W = small ? 440 : 760, H = small ? 680 : 480;
+  const W = small ? 440 : 760, H = small ? 680 : 550;
+  const G = small
+    ? { ix: 108, cx: 324, w: [188, 204], rows: [190, 330, 470], bunch: [250, 310, 370], low: [370, 430, 490], head: 120, regionTop: 140, regionBottom: 530 }
+    : { ix: 190, cx: 560, w: [300, 300], rows: [150, 260, 370], bunch: [205, 260, 315], low: [315, 370, 425], head: 90, regionTop: 108, regionBottom: 450 };
   const p = ease(phase(t, .15, .8));
-  const lerp = (a, b) => [a[0] + (b[0] - a[0]) * p, a[1] + (b[1] - a[1]) * p];
+  const mix = (a, b) => a + (b - a) * p;
+  // Before training the images are bunched and the captions sit low, so no caption is level
+  // with its own image (the bicycle caption is level with the soup photo). Order is kept, so no
+  // two captions cross on the way.
+  const img = pairs.map((_, i) => [G.ix, mix(G.bunch[i], G.rows[i])]);
+  const cap = pairs.map((_, i) => [G.cx, mix(G.low[i], G.rows[i])]);
   let s = '';
-  const pos = pairs.map(q => small ? [lerp(q.sFrom[0], q.sTo[0]), lerp(q.sFrom[1], q.sTo[1])] : [lerp(q.from[0], q.to[0]), lerp(q.from[1], q.to[1])]);
-  // While training runs: each image is pulled towards its own caption.
-  if (p > 0 && p < 1) pos.forEach(([a, b], i) => { s += line(`M${a.join(' ')}L${b.join(' ')}`, pairs[i].colour, 'stroke-dasharray="4 6" opacity=".7"'); });
-  pos.forEach(([a, b], i) => { s += photo(...a, pairs[i].img, pairs[i].colour) + chip(...b, pairs[i].cap, pairs[i].colour, { size: 17 }); });
-  const before = 'Before training: captions are out of place';
-  const after = 'After: each image sits near its own caption';
-  const during = 'Training pulls each caption towards its own image';
-  const label = t < .15 ? before : t < .82 ? during : after;
-  if (small) s += text(W / 2, H - 20, label, 16, '--color-text-secondary');
-  else s += text(W / 2, H - 20, label, 19, '--color-text-secondary');
-  s += small ? text(W / 2, 34, 'Square corners: images. Round: captions.', 16, '--color-text-secondary') : text(W / 2, 34, 'Square corners: images. Round ends: captions.', 18, '--color-text-secondary');
+  // The two regions of the shared space.
+  [[G.ix, 'Images', G.w[0]], [G.cx, 'Captions', G.w[1]]].forEach(([x, label, w]) => {
+    s += `<rect x="${x - w / 2}" y="${G.regionTop}" width="${w}" height="${G.regionBottom - G.regionTop}" rx="16" fill="none" stroke="var(--color-rule)" stroke-width="1.4"/>` + text(x, G.head, label, small ? 18 : 19, '--color-text-secondary');
+  });
+  // While training runs: matching pairs are pulled into line, the others pushed apart.
+  if (p > 0 && p < 1) {
+    const fade = Math.sin(Math.PI * p);
+    const edge = small ? [52, 82] : [64, 84];
+    pairs.forEach((q, i) => pairs.forEach((_, j) => {
+      const a = [img[i][0] + edge[0], img[i][1]], b = [cap[j][0] - edge[1], cap[j][1]];
+      if (i === j) s += line(`M${a.join(' ')}L${b.join(' ')}`, q.colour, 'stroke-dasharray="4 6"');
+      else s += `<g opacity="${(.55 * fade).toFixed(2)}">` + line(`M${a.join(' ')}L${b.join(' ')}`, '--color-text-secondary', 'stroke-dasharray="2 7"') + '</g>';
+    }));
+  }
+  pairs.forEach((q, i) => { s += photo(...img[i], q.img, q.colour) + chip(...cap[i], q.cap, q.colour, { size: 17 }); });
+  const label = t < .15 ? ['Before training: no caption sits', 'level with its own image']
+    : t < .82 ? ['Training pulls matching pairs into line', 'and pushes the other captions away']
+    : ['After: each caption sits where its own image sits,', 'but images and captions keep separate regions'];
+  const by = small ? H - 82 : H - 62;
+  label.forEach((l, k) => { s += text(W / 2, by + k * 28, l, small ? 17 : 19, '--color-text-secondary'); });
+  s += text(W / 2, small ? 34 : 34, small ? 'Square corners: images. Round: captions.' : 'Square corners: images. Round ends: captions.', small ? 16 : 18, '--color-text-secondary');
   return svg(s, small, H);
 }
 
@@ -217,7 +261,7 @@ export const scenes = {
     'Cosine similarity depends only on the angle between two vectors. The same calculation works for 2 numbers or 896.'),
   search: makeScene('Six titles scored against one question', 8000, search,
     'Question: “How do I reset my password?” Cosine similarity in all-MiniLM-L6-v2: Recovering access to your account 0.56, Choosing a strong password 0.41, Changing your email address 0.31, Turning on two-step verification 0.07, Exporting your data 0.11, A recipe for tomato soup 0.06.',
-    'One question against six page titles, embedded by two small open embedding models.',
+    'One question against six page titles, embedded by two small open embedding models. The titles stay in the same order for both models, so each row can be compared.',
     { ...actions([['minilm', 'all-MiniLM-L6-v2'], ['bge', 'bge-small-en-v1.5']]),
       altFor: v => v === 'bge'
         ? 'Question: “How do I reset my password?” Cosine similarity in bge-small-en-v1.5: Recovering access to your account 0.69, Choosing a strong password 0.69, Changing your email address 0.56, Turning on two-step verification 0.54, Exporting your data 0.48, A recipe for tomato soup 0.37.'
@@ -230,6 +274,6 @@ export const scenes = {
         ? 'The same 872 reviews, placed along a direction found from only 16 labelled reviews. Positive and negative reviews overlap almost completely: 55% land on the correct side, where guessing would get about 50%.'
         : undefined }),
   contrastive: makeScene('Training two encoders into one space', 9000, contrastive,
-    'A diagram. Three images (a bicycle photo, a lantern photo and a soup photo) and their three captions start out of place, with no caption beside its own image. Training pulls each image and its own caption together and pushes it away from the other captions, until each image sits next to its caption and the three pairs are far apart.',
-    'A diagram of contrastive training, not a measurement. Images and captions are embedded by separate encoders into one space.'),
+    'A diagram. The shared space has an image region and a caption region. Three images (a bicycle photo, a lantern photo and a soup photo) sit bunched in the image region, and their captions sit low in the caption region, so no caption is level with its own image. While training runs, a dashed line joins each image to its own caption and fainter lines join it to the two other captions: training pulls the matching pairs into line and pushes the others apart, moving both images and captions. At the end each caption sits in the caption region at the same height as its own image, and the images have spread apart. Images and captions still occupy separate regions.',
+    'A diagram of contrastive training, not a measurement. Images and captions are embedded by separate encoders into one shared space, where they keep separate regions.'),
 };
