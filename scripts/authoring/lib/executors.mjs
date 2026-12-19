@@ -1,7 +1,7 @@
 // The real executors: agents run as fresh `claude -p` sessions; checks, merges and
 // worktrees run locally. Each returns an outcome for the machine.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, readFileSync, openSync, closeSync, statSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { schemaFor, validate } from './schemas.mjs';
 import { buildJob, worktreeFor, AGENT_JOBS } from './jobs.mjs';
@@ -15,9 +15,46 @@ export function sh(cmd, args, { cwd, env, input, timeoutMs } = {}) {
     child.stderr.on('data', (d) => { stderr += d; });
     child.on('error', (err) => { stderr += String(err); });
     child.on('close', (code) => { if (timer) clearTimeout(timer); resolve({ code: timedOut ? 'timeout' : code, stdout, stderr }); });
+    // A command that exits without reading its input must not take the driver down with it.
+    child.stdin.on('error', () => {});
     child.stdin.end(input ?? '');
   });
 }
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const readIf = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
+
+// Runs an agent with its output in files, so that its result outlives the driver. If an
+// agent started by an earlier driver is still running, waits for it and takes its result.
+export async function agentProcess(base, cmd, args, { cwd, input, timeoutMs }) {
+  const files = { out: `${base}.out`, err: `${base}.err`, pid: `${base}.pid` };
+  if (existsSync(files.pid)) {
+    const pid = Number(readFileSync(files.pid, 'utf8'));
+    const deadline = statSync(files.pid).mtimeMs + timeoutMs;
+    let timedOut = false;
+    while (alive(pid)) {
+      if (Date.now() > deadline) { timedOut = true; try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ } }
+      await sleep(timedOut ? 10e3 : 30e3);
+    }
+    return { code: timedOut ? 'timeout' : 'adopted', stdout: readIf(files.out), stderr: readIf(files.err), adopted: true, files };
+  }
+  const out = openSync(files.out, 'w'), err = openSync(files.err, 'w');
+  const r = await new Promise((resolve) => {
+    const child = spawn(cmd, args, { cwd, env: process.env, stdio: ['pipe', out, err] });
+    writeFileSync(files.pid, String(child.pid));
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGTERM'); setTimeout(() => child.kill('SIGKILL'), 10000); }, timeoutMs);
+    child.on('error', (e) => writeFileSync(files.err, String(e), { flag: 'a' }));
+    child.on('close', (code) => { clearTimeout(timer); resolve(timedOut ? 'timeout' : code); });
+    child.stdin.on('error', () => {});
+    child.stdin.end(input ?? '');
+  });
+  closeSync(out); closeSync(err);
+  return { code: r, stdout: readIf(files.out), stderr: readIf(files.err), files };
+}
+
+export const clearAgentFiles = (files) => { for (const f of Object.values(files)) rmSync(f, { force: true }); };
 
 const tail = (text, lines = 150) => text.split('\n').slice(-lines).join('\n');
 
@@ -88,6 +125,15 @@ export function createExecutors(commission) {
     }
   }
 
+  // A writer whose earlier session ended without reporting (the driver stopped, or the
+  // session timed out) is told what that session left, so it continues the work.
+  async function earlierWork(wt) {
+    const commits = (await sh('git', ['rev-list', '--count', `${await branch()}..HEAD`], { cwd: wt.path })).stdout.trim();
+    const changed = (await sh('git', ['status', '--porcelain'], { cwd: wt.path })).stdout.trim().split('\n').filter(Boolean).length;
+    if (!Number(commits) && !changed) return '';
+    return `\n\n## Work from an earlier session\n\nAn earlier session on this task ended before it reported. It left ${commits} commit(s) on this branch and ${changed} uncommitted file(s) in the worktree. Read that work first, keep what is sound, finish the task as described above, and report as asked.\n`;
+  }
+
   async function runAgent(j, state) {
     const spec = buildJob(j, state, commission);
     if (spec.worktree) await ensureWorktree(spec.worktree);
@@ -106,7 +152,18 @@ export function createExecutors(commission) {
     if (spec.reviewer && a.reviewerDisallowedTools.length) args.push('--disallowedTools', ...a.reviewerDisallowedTools);
     args.push('--allowedTools', ...a.allowedTools);
     const started = Date.now();
-    const r = await sh(a.command, args, { cwd: spec.cwd, input: spec.prompt, timeoutMs: a.timeoutMinutes * 60e3 });
+    const pendingDir = join(paths.logsDir, 'pending');
+    mkdirSync(pendingDir, { recursive: true });
+    const base = join(pendingDir, `${j.key.replace('@', '_')}-${j.job.replace(':', '-')}-${j.phase}${j.round}`);
+    let prompt = spec.prompt;
+    if (j.job === 'write' && spec.worktree && !existsSync(`${base}.pid`)) prompt += await earlierWork(spec.worktree);
+    let r = await agentProcess(base, a.command, args, { cwd: spec.cwd, input: prompt, timeoutMs: a.timeoutMinutes * 60e3 });
+    if (r.adopted && !r.stdout.trim()) {
+      // The earlier agent ended with no result to take: start again from the work it left.
+      clearAgentFiles(r.files);
+      if (j.job === 'write' && spec.worktree) prompt = spec.prompt + await earlierWork(spec.worktree);
+      r = await agentProcess(base, a.command, args, { cwd: spec.cwd, input: prompt, timeoutMs: a.timeoutMinutes * 60e3 });
+    }
     // A preview server the agent left running would hold the port for the next job.
     if (spec.port) await sh('pkill', ['-f', `preview --port ${spec.port}`]);
 
@@ -116,10 +173,11 @@ export function createExecutors(commission) {
     const n = String(++runCount).padStart(4, '0');
     mkdirSync(paths.logsDir, { recursive: true });
     writeFileSync(join(paths.logsDir, `${n}-${j.key.replace('@', '_')}-${j.job.replace(':', '-')}.json`), JSON.stringify({
-      job: j, cwd: spec.cwd, seconds: Math.round((Date.now() - started) / 1000), exit: r.code, cost,
-      prompt: spec.prompt, result: out?.result, structured_output: out?.structured_output, stderr: tail(r.stderr, 80),
+      job: j, cwd: spec.cwd, seconds: Math.round((Date.now() - started) / 1000), exit: r.code, cost, adopted: !!r.adopted,
+      prompt, result: out?.result, structured_output: out?.structured_output, stderr: tail(r.stderr, 80),
     }, null, 2));
 
+    clearAgentFiles(r.files);
     if (r.code === 'timeout') return { ok: false, cost, error: `timed out after ${a.timeoutMinutes} minutes` };
     if (!out) return { ok: false, cost, error: `no JSON result (exit ${r.code}): ${tail(r.stderr || r.stdout, 20)}` };
     if (out.is_error || out.subtype !== 'success') return { ok: false, cost, error: `agent ended with ${out.subtype}: ${String(out.result ?? '').slice(0, 500)}` };
@@ -151,6 +209,10 @@ export function createExecutors(commission) {
     const wt = worktreeFor(j.key, commission);
     const into = await branch();
     return mainLock(async () => {
+      // A merge an earlier driver left half-done is abandoned and started again.
+      for (const cwd of [wt.path, paths.root]) {
+        if ((await sh('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd })).code === 0) await sh('git', ['merge', '--abort'], { cwd });
+      }
       const up = await sh('git', ['merge', '--no-edit', into], { cwd: wt.path });
       if (up.code !== 0) {
         await sh('git', ['merge', '--abort'], { cwd: wt.path });
