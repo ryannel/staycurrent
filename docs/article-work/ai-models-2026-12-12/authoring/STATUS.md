@@ -1,7 +1,7 @@
 # AI models: authoring status
 
 Written by `scripts/authoring/run.mjs` after every change; don't edit it by hand.
-Updated 2026-12-19T20:39:16.140Z. Spent so far: $2.97.
+Updated 2026-12-19T20:39:41.825Z. Spent so far: $3.22.
 
 ## Waiting on the owner
 
@@ -11,7 +11,7 @@ Nothing.
 
 | Work | Stage | Round | Open findings | Cost |
 | --- | --- | --- | --- | --- |
-| Plan review | repairing | 2 | 1 | $2.97 |
+| Plan review | confirming | 2 | 1 | $3.22 |
 
 ## Findings not acted on
 
