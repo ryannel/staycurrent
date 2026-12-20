@@ -3,6 +3,7 @@
 // Illustrative view of training on open paper:
 //   Prompt -> Network weights -> Output probabilities -> Backward error arc nudging weights.
 interface Props { number: number; figuresOnly?: boolean }
+import FigureTransport from '../figures/FigureTransport.astro';
 const { number, figuresOnly = false } = Astro.props;
 const hideAlt = process.env.STAYCURRENT_FIGURE_PREVIEW === '1' && figuresOnly;
 
@@ -122,10 +123,8 @@ for (let l = 0; l < COLS.length - 1; l++) {
       <button type="button" data-stage-btn="2" aria-pressed="false">Mid</button>
       <button type="button" data-stage-btn="3" aria-pressed="true">Trained</button>
     </span>
-    <span class="pf-actions">
-      <button type="button" data-toggle-play aria-pressed="false">Pause</button>
-    </span>
   </div>
+  <FigureTransport label="Training animation playback" />
 
   <figcaption><span>Figure {number}. </span>Illustrative sketch of training. Starting from random weights, the network spreads probability thinly across the vocabulary and makes large errors. Each update sends an error signal backward, nudging weights until useful pathways strengthen and sensible tokens lead.</figcaption>
   {!hideAlt && (
@@ -137,7 +136,8 @@ for (let l = 0; l < COLS.length - 1; l++) {
 </figure>
 
 <script>
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  import { createLoopPlayer } from '../figures/loop-player.mjs';
+
   const STAGES = [
     {
       label: 'Random weights', loss: 94, lossText: 'High',
@@ -175,7 +175,6 @@ for (let l = 0; l < COLS.length - 1; l++) {
     const backLbl = root.querySelector<SVGTextElement>('[data-back-lbl]')!;
     const mBack = root.querySelector<HTMLElement>('[data-m-back]')!;
     const stageBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-stage-btn]')];
-    const playBtn = root.querySelector<HTMLButtonElement>('[data-toggle-play]')!;
 
     const rows = [0, 1, 2, 3].map(i => ({
       row: root.querySelector<SVGGElement>(`[data-tr-row="${i}"]`)!,
@@ -190,37 +189,8 @@ for (let l = 0; l < COLS.length - 1; l++) {
       pct: root.querySelector<HTMLElement>(`[data-m-tr-pct="${i}"]`)!,
     }));
 
-    let timers: number[] = [];
-    let visible = false;
-    let userPaused = reduced;
-    const clear = () => {
-      timers.forEach(clearTimeout);
-      timers = [];
-      nodes.forEach(n => n.classList.remove('is-err'));
-      edges.forEach(e => e.classList.remove('is-err'));
-    };
-    const syncBtn = () => {
-      playBtn.textContent = userPaused ? 'Play' : 'Pause';
-      playBtn.setAttribute('aria-pressed', String(userPaused));
-    };
-
-    // Real backward layer-by-layer error wave: Layer 3 -> edges 2 -> Layer 2 -> edges 1 -> Layer 1 -> edges 0 -> Layer 0
-    const fireBackwardWave = () => {
-      if (reduced) return;
-      const steps = [3, 2, 1, 0];
-      steps.forEach((layer, stepIdx) => {
-        timers.push(window.setTimeout(() => {
-          nodes.forEach(n => n.classList.toggle('is-err', Number(n.dataset.nlayer) === layer));
-          edges.forEach(e => e.classList.toggle('is-err', Number(e.dataset.elayer) === layer));
-        }, stepIdx * 115));
-      });
-      timers.push(window.setTimeout(() => {
-        nodes.forEach(n => n.classList.remove('is-err'));
-        edges.forEach(e => e.classList.remove('is-err'));
-      }, steps.length * 115 + 140));
-    };
-
-    const render = (idx: number, wave: boolean) => {
+    // errLayer = -1 (none), or 3 -> 2 -> 1 -> 0 for right-to-left backward error sweep
+    const renderStage = (idx: number, errLayer: number) => {
       const st = STAGES[idx];
       stageTxt.textContent = st.label;
       mStageTxt.textContent = st.label;
@@ -232,8 +202,12 @@ for (let l = 0; l < COLS.length - 1; l++) {
         el.style.opacity = `${(0.18 + w * 0.8).toFixed(2)}`;
         el.classList.toggle('is-strong', idx >= 2 && w >= 0.7);
       };
-      edges.forEach(styleEdge);
+      edges.forEach((el, i) => {
+        styleEdge(el, i);
+        el.classList.toggle('is-err', errLayer >= 0 && Number(el.dataset.elayer) === errLayer);
+      });
       mEdges.forEach(styleEdge);
+      nodes.forEach(n => n.classList.toggle('is-err', errLayer >= 0 && Number(n.dataset.nlayer) === errLayer));
 
       st.preds.forEach(([tok, pctNum, pctText], i) => {
         const r = rows[i];
@@ -262,48 +236,46 @@ for (let l = 0; l < COLS.length - 1; l++) {
       mBack.textContent = frozen
         ? 'Training complete — weights frozen for inference'
         : '← Mismatch against target nudges weights backward';
-      if (wave) fireBackwardWave();
     };
 
-    const runCycle = () => {
-      clear();
-      if (reduced || userPaused || !visible) { render(3, false); return; }
-      render(0, false);
-      timers.push(window.setTimeout(() => { if (!userPaused && visible) render(1, true); }, 900));
-      timers.push(window.setTimeout(() => { if (!userPaused && visible) render(2, true); }, 1950));
-      timers.push(window.setTimeout(() => { if (!userPaused && visible) render(3, true); }, 3000));
-      timers.push(window.setTimeout(() => { if (!userPaused && visible) runCycle(); }, 5800));
+    // Deterministic timeline across t in [0, 1]:
+    // 0.00..0.24: Random weights
+    // 0.24..0.50: Early training (backward wave 3->2->1->0 across 0.24..0.38)
+    // 0.50..0.76: Mid training (backward wave 3->2->1->0 across 0.50..0.64)
+    // 0.76..1.00: Trained (final wave 3->2->1->0 across 0.76..0.88, then settled frozen)
+    const renderAt = (t: number) => {
+      if (t < 0.24) {
+        renderStage(0, -1);
+      } else if (t < 0.50) {
+        const u = (t - 0.24) / 0.14;
+        renderStage(1, u < 1 ? 3 - Math.floor(u * 4) : -1);
+      } else if (t < 0.76) {
+        const u = (t - 0.50) / 0.14;
+        renderStage(2, u < 1 ? 3 - Math.floor(u * 4) : -1);
+      } else {
+        const u = (t - 0.76) / 0.12;
+        renderStage(3, u < 1 ? 3 - Math.floor(u * 4) : -1);
+      }
     };
 
-    stageBtns.forEach(btn => btn.addEventListener('click', () => {
-      userPaused = true;
-      syncBtn();
-      clear();
-      const target = Number(btn.dataset.stageBtn);
-      render(target, target > 0);
-    }));
-    playBtn.addEventListener('click', () => {
-      userPaused = !userPaused;
-      syncBtn();
-      if (userPaused) { clear(); render(3, false); }
-      else { visible = true; runCycle(); }
+    const player = createLoopPlayer({
+      root,
+      playBtn: root.querySelector<HTMLButtonElement>('[data-transport-play]')!,
+      resetBtn: root.querySelector<HTMLButtonElement>('[data-transport-reset]')!,
+      barFill: root.querySelector<HTMLElement>('[data-transport-fill]')!,
+      barTrack: root.querySelector<HTMLElement>('[data-transport-track]')!,
+      durationMs: 4000,
+      holdMs: 2400,
+      render: renderAt,
+      onReset: () => renderStage(3, -1),
     });
 
-    render(3, false);
-    syncBtn();
-    if (!reduced) {
-      const obs = new IntersectionObserver(entries => {
-        visible = entries[0].isIntersecting;
-        if (visible && !userPaused) runCycle();
-        else { clear(); render(3, false); }
-      }, { threshold: 0.3 });
-      obs.observe(root);
-      document.addEventListener('visibilitychange', () => {
-        if (document.hidden) { clear(); render(3, false); }
-        else if (visible && !userPaused) runCycle();
-      });
-      document.addEventListener('astro:before-swap', () => { clear(); obs.disconnect(); }, { once: true });
-    }
+    const stageSeek = [0.05, 0.42, 0.68, 0.95];
+    stageBtns.forEach(btn => btn.addEventListener('click', () => {
+      player.pause();
+      const target = Number(btn.dataset.stageBtn);
+      player.seekTo(stageSeek[target]);
+    }));
   }
 </script>
 

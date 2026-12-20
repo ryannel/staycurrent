@@ -21,9 +21,11 @@ silently waiting for the reader to scroll. They pause offscreen or in hidden tab
 
 `drawing.mjs` supplies the caching drawing vocabulary; tailored SVG geometry is
 welcome. `makeScene` renders a draw(t, small, variant) function in both layouts.
-For process scenes, loop calmly while visible with a brief settled hold and a Pause toggle,
-pausing offscreen; for inspectable comparisons, start still on an informative frame. Keep
-outcomes on screen. Preserve useful input comparisons;
+Start paused by default on the clear resting frame (no scroll autoplay). For process
+scenes, provide Play / Pause, a thin progress bar, and Reset so playback starts cleanly
+from the beginning, loops while visible, and pauses offscreen; for inspectable comparisons,
+start still on an informative frame. Keep outcomes on screen. Preserve useful input
+comparisons;
 omit step descriptions and step controls when the drawing makes them redundant.
 All scene timings illustrate causality, never measured database timings.
 

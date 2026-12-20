@@ -4,6 +4,7 @@
 //   Input sequence -> Model -> Next-token probabilities -> Picked token arcs BACK onto the input.
 // Real Qwen2.5-0.5B-Instruct probabilities across two branches (unique_list vs remove_duplicates).
 interface Props { number: number; figuresOnly?: boolean }
+import FigureTransport from '../figures/FigureTransport.astro';
 const { number, figuresOnly = false } = Astro.props;
 const hideAlt = process.env.STAYCURRENT_FIGURE_PREVIEW === '1' && figuresOnly;
 ---
@@ -154,10 +155,8 @@ const hideAlt = process.env.STAYCURRENT_FIGURE_PREVIEW === '1' && figuresOnly;
       <button type="button" data-branch="unique" aria-pressed="true">“unique” (36%)</button>
       <button type="button" data-branch="remove" aria-pressed="false">“remove” (22%)</button>
     </span>
-    <span class="pf-actions">
-      <button type="button" data-toggle-play aria-pressed="false">Pause</button>
-    </span>
   </div>
+  <FigureTransport label="Autoregressive loop playback" />
 
   <figcaption><span>Figure {number}. </span>Three passes of Qwen2.5-0.5B-Instruct on the same prompt. Each pass emits one token, appends it to the input, and feeds the longer sequence back in until <code>[end]</code> wins. Switch the Pass 1 choice below to see how an early pick locks in the rest of the reply.</figcaption>
   {!hideAlt && (
@@ -169,7 +168,8 @@ const hideAlt = process.env.STAYCURRENT_FIGURE_PREVIEW === '1' && figuresOnly;
 </figure>
 
 <script>
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  import { createLoopPlayer } from '../figures/loop-player.mjs';
+
   type Row = [string, number, string];
   type Pass = { inputCount: number; appended: string[]; rows: Row[]; pickIdx: number; picked: string; stop: boolean };
 
@@ -235,7 +235,6 @@ const hideAlt = process.env.STAYCURRENT_FIGURE_PREVIEW === '1' && figuresOnly;
     const mLoop = root.querySelector<HTMLElement>('[data-m-loop]')!;
     const mTrace = root.querySelector<HTMLElement>('[data-m-trace]')!;
     const branchBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-branch]')];
-    const playBtn = root.querySelector<HTMLButtonElement>('[data-toggle-play]')!;
 
     const barRows = [0, 1, 2, 3].map(i => ({
       row: root.querySelector<SVGGElement>(`[data-row="${i}"]`)!,
@@ -251,21 +250,7 @@ const hideAlt = process.env.STAYCURRENT_FIGURE_PREVIEW === '1' && figuresOnly;
     }));
 
     let branch: 'unique' | 'remove' = 'unique';
-    let timers: number[] = [];
-    let raf = 0;
-    let visible = false;
-    let userPaused = reduced;
-
-    const clear = () => {
-      timers.forEach(clearTimeout);
-      timers = [];
-      cancelAnimationFrame(raf);
-      fly.setAttribute('opacity', '0');
-    };
-    const syncBtn = () => {
-      playBtn.textContent = userPaused ? 'Play' : 'Pause';
-      playBtn.setAttribute('aria-pressed', String(userPaused));
-    };
+    let lastT = 1;
 
     const paintNetwork = (passIdx: number, upToLayer: number) => {
       const pat = PASS_PATTERNS[passIdx % PASS_PATTERNS.length];
@@ -288,7 +273,7 @@ const hideAlt = process.env.STAYCURRENT_FIGURE_PREVIEW === '1' && figuresOnly;
       });
     };
 
-    const showPass = (idx: number, animateWave: boolean) => {
+    const showPass = (idx: number, layerProgress: number, flyFrac: number | null) => {
       const data = BRANCHES[branch];
       const p = data.passes[idx];
       inLabel.textContent = `INPUT TO PASS ${idx + 1} · ${p.inputCount} TOKENS`;
@@ -329,85 +314,65 @@ const hideAlt = process.env.STAYCURRENT_FIGURE_PREVIEW === '1' && figuresOnly;
       stopMark.classList.toggle('is-visible', isStop);
       mLoop.textContent = isStop ? '■ [end] picked — loop stops' : '↺ Append picked token & feed back into next pass';
 
-      if (animateWave && !reduced) {
-        paintNetwork(idx, 0);
-        timers.push(window.setTimeout(() => paintNetwork(idx, 1), 130));
-        timers.push(window.setTimeout(() => paintNetwork(idx, 2), 270));
-        timers.push(window.setTimeout(() => paintNetwork(idx, 3), 420));
+      paintNetwork(idx, layerProgress);
+
+      if (flyFrac !== null && !isStop) {
+        const len = loopArc.getTotalLength();
+        const eased = flyFrac * flyFrac * (3 - 2 * flyFrac);
+        const pt = loopArc.getPointAtLength(eased * len);
+        flyTxt.textContent = p.picked;
+        fly.setAttribute('transform', `translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)})`);
+        fly.setAttribute('opacity', flyFrac < 0.08 ? String(flyFrac / 0.08) : flyFrac > 0.92 ? String((1 - flyFrac) / 0.08) : '1');
       } else {
-        paintNetwork(idx, 3);
+        fly.setAttribute('opacity', '0');
       }
     };
 
-    const flyToken = (label: string, onDone: () => void) => {
-      if (reduced || userPaused || !visible) { onDone(); return; }
-      flyTxt.textContent = label;
-      const len = loopArc.getTotalLength();
-      const t0 = performance.now();
-      const dur = 640;
-      const tick = (now: number) => {
-        if (userPaused || !visible) { fly.setAttribute('opacity', '0'); return; }
-        const u = Math.min(1, (now - t0) / dur);
-        const eased = u * u * (3 - 2 * u);
-        const pt = loopArc.getPointAtLength(eased * len);
-        fly.setAttribute('transform', `translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)})`);
-        fly.setAttribute('opacity', u < 0.08 ? String(u / 0.08) : u > 0.92 ? String((1 - u) / 0.08) : '1');
-        if (u < 1) raf = requestAnimationFrame(tick);
-        else { fly.setAttribute('opacity', '0'); onDone(); }
-      };
-      raf = requestAnimationFrame(tick);
+    // Deterministic timeline across t in [0, 1]:
+    // 0.00..0.24: Pass 1 wave (0..0.14) + read (0.14..0.24)
+    // 0.24..0.38: Fly token 1 along feedback arc
+    // 0.38..0.62: Pass 2 wave (0.38..0.52) + read (0.52..0.62)
+    // 0.62..0.76: Fly token 2 along feedback arc
+    // 0.76..1.00: Pass 3 wave (0.76..0.90) + settled [end] (0.90..1.00)
+    const renderAt = (t: number) => {
+      lastT = t;
+      if (t < 0.24) {
+        const layer = Math.min(3, Math.floor((t / 0.14) * 4));
+        showPass(0, layer, null);
+      } else if (t < 0.38) {
+        showPass(0, 3, (t - 0.24) / 0.14);
+      } else if (t < 0.62) {
+        const layer = Math.min(3, Math.floor(((t - 0.38) / 0.14) * 4));
+        showPass(1, layer, null);
+      } else if (t < 0.76) {
+        showPass(1, 3, (t - 0.62) / 0.14);
+      } else {
+        const layer = Math.min(3, Math.floor(((t - 0.76) / 0.14) * 4));
+        showPass(2, layer, null);
+      }
     };
 
-    const runCycle = () => {
-      clear();
-      if (reduced || userPaused || !visible) { showPass(2, false); return; }
-      const ps = BRANCHES[branch].passes;
-      showPass(0, true);
-      timers.push(window.setTimeout(() => {
-        if (userPaused || !visible) return;
-        flyToken(ps[0].picked, () => {
-          showPass(1, true);
-          timers.push(window.setTimeout(() => {
-            if (userPaused || !visible) return;
-            flyToken(ps[1].picked, () => {
-              showPass(2, true);
-              timers.push(window.setTimeout(() => {
-                if (!userPaused && visible) runCycle();
-              }, 2600));
-            });
-          }, 1150));
-        });
-      }, 1200));
-    };
+    const player = createLoopPlayer({
+      root,
+      playBtn: root.querySelector<HTMLButtonElement>('[data-transport-play]')!,
+      resetBtn: root.querySelector<HTMLButtonElement>('[data-transport-reset]')!,
+      barFill: root.querySelector<HTMLElement>('[data-transport-fill]')!,
+      barTrack: root.querySelector<HTMLElement>('[data-transport-track]')!,
+      durationMs: 4600,
+      holdMs: 2200,
+      render: renderAt,
+      onReset: () => showPass(2, 3, null),
+    });
 
     branchBtns.forEach(btn => btn.addEventListener('click', () => {
       branch = btn.dataset.branch as 'unique' | 'remove';
       branchBtns.forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
-      if (userPaused || reduced) showPass(2, false);
-      else runCycle();
+      if (player.isPlaying()) {
+        player.seekTo(0);
+      } else {
+        showPass(2, 3, null);
+      }
     }));
-    playBtn.addEventListener('click', () => {
-      userPaused = !userPaused;
-      syncBtn();
-      if (userPaused) { clear(); showPass(2, false); }
-      else { visible = true; runCycle(); }
-    });
-
-    showPass(2, false);
-    syncBtn();
-    if (!reduced) {
-      const obs = new IntersectionObserver(entries => {
-        visible = entries[0].isIntersecting;
-        if (visible && !userPaused) runCycle();
-        else { clear(); showPass(2, false); }
-      }, { threshold: 0.3 });
-      obs.observe(root);
-      document.addEventListener('visibilitychange', () => {
-        if (document.hidden) { clear(); showPass(2, false); }
-        else if (visible && !userPaused) runCycle();
-      });
-      document.addEventListener('astro:before-swap', () => { clear(); obs.disconnect(); }, { once: true });
-    }
   }
 </script>
 

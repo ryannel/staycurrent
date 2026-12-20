@@ -4,6 +4,7 @@
 // Right: parallel denoising canvas + 3 milestone mini-canvases (step 0 -> 15 -> 30)
 // so the settled frame visibly contrasts sequential appending against whole-frame clearing.
 interface Props { number: number; figuresOnly?: boolean }
+import FigureTransport from '../figures/FigureTransport.astro';
 const { number, figuresOnly = false } = Astro.props;
 const hideAlt = process.env.STAYCURRENT_FIGURE_PREVIEW === '1' && figuresOnly;
 
@@ -82,13 +83,8 @@ const LINE2 = [
     </div>
   </div>
 
-  <!-- Unified quiet bottom control strip -->
-  <div class="pf-controls">
-    <span class="pf-note">Illustrative side-by-side sketch (not wall-clock timing).</span>
-    <span class="pf-actions">
-      <button type="button" data-toggle-play aria-pressed="false">Pause</button>
-    </span>
-  </div>
+  <p class="pf-note">Illustrative side-by-side sketch (not wall-clock timing).</p>
+  <FigureTransport label="Generation loop comparison playback" />
 
   <figcaption><span>Figure {number}. </span>Illustrative comparison of the two loops. Autoregressive models append one numbered token per pass and lock it in before predicting the next; denoising models update the entire canvas in parallel, settling layout early and detail late.</figcaption>
   {!hideAlt && (
@@ -100,7 +96,8 @@ const LINE2 = [
 </figure>
 
 <script>
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  import { createLoopPlayer } from '../figures/loop-player.mjs';
+
   const GRID_W = 24, GRID_H = 16;
   const TARGET: number[] = [];
   for (let y = 0; y < GRID_H; y++) {
@@ -130,7 +127,6 @@ const LINE2 = [
     const dfBar = root.querySelector<HTMLElement>('[data-df-bar]')!;
     const canvas = root.querySelector<HTMLCanvasElement>('[data-df-canvas]')!;
     const minis = [...root.querySelectorAll<HTMLCanvasElement>('[data-mini-step]')];
-    const playBtn = root.querySelector<HTMLButtonElement>('[data-toggle-play]')!;
 
     const palette = () => {
       const cs = getComputedStyle(root);
@@ -172,18 +168,7 @@ const LINE2 = [
       ctx.globalAlpha = 1;
     };
 
-    let raf = 0;
-    let holdTimer = 0;
-    let visible = false;
-    let userPaused = reduced;
     let lastStep = 30;
-
-    const clear = () => { cancelAnimationFrame(raf); clearTimeout(holdTimer); };
-    const syncBtn = () => {
-      playBtn.textContent = userPaused ? 'Play' : 'Pause';
-      playBtn.setAttribute('aria-pressed', String(userPaused));
-    };
-
     const repaintAll = () => {
       paintScene(canvas, lastStep);
       minis.forEach(m => paintScene(m, Number(m.dataset.miniStep)));
@@ -202,59 +187,32 @@ const LINE2 = [
       paintScene(canvas, dfStep);
     };
 
-    const runCycle = () => {
-      clear();
-      if (reduced || userPaused || !visible) { showState(tokEls.length, 30); return; }
-      const start = performance.now();
-      const dur = 3400;
-      const tick = (now: number) => {
-        if (userPaused || !visible) { showState(tokEls.length, 30); return; }
-        const u = Math.min(1, (now - start) / dur);
-        const tokCount = Math.min(tokEls.length, Math.floor(u * tokEls.length + 0.001));
-        const dfStep = Math.round(u * 30);
-        showState(tokCount, dfStep);
-        if (u < 1) raf = requestAnimationFrame(tick);
-        else {
-          showState(tokEls.length, 30);
-          holdTimer = window.setTimeout(() => {
-            if (!userPaused && visible) runCycle();
-          }, 2600);
-        }
-      };
-      showState(0, 0);
-      raf = requestAnimationFrame(tick);
-    };
-
-    playBtn.addEventListener('click', () => {
-      userPaused = !userPaused;
-      syncBtn();
-      if (userPaused) { clear(); showState(tokEls.length, 30); }
-      else { visible = true; runCycle(); }
-    });
     repaintAll();
-    showState(tokEls.length, 30);
-    syncBtn();
+
+    createLoopPlayer({
+      root,
+      playBtn: root.querySelector<HTMLButtonElement>('[data-transport-play]')!,
+      resetBtn: root.querySelector<HTMLButtonElement>('[data-transport-reset]')!,
+      barFill: root.querySelector<HTMLElement>('[data-transport-fill]')!,
+      barTrack: root.querySelector<HTMLElement>('[data-transport-track]')!,
+      durationMs: 3600,
+      holdMs: 2200,
+      render: (t: number) => {
+        const tokCount = t >= 1 ? tokEls.length : Math.min(tokEls.length, Math.floor(t * tokEls.length + 0.001));
+        const dfStep = Math.round(t * 30);
+        showState(tokCount, dfStep);
+      },
+      onReset: () => showState(tokEls.length, 30),
+    });
 
     const themeObs = new MutationObserver(repaintAll);
     themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     const scheme = matchMedia('(prefers-color-scheme: dark)');
     scheme.addEventListener('change', repaintAll);
-
-    if (!reduced) {
-      const obs = new IntersectionObserver(entries => {
-        visible = entries[0].isIntersecting;
-        if (visible && !userPaused) runCycle();
-        else { clear(); showState(tokEls.length, 30); }
-      }, { threshold: 0.3 });
-      obs.observe(root);
-      document.addEventListener('visibilitychange', () => {
-        if (document.hidden) { clear(); showState(tokEls.length, 30); }
-        else if (visible && !userPaused) runCycle();
-      });
-      document.addEventListener('astro:before-swap', () => { clear(); obs.disconnect(); themeObs.disconnect(); scheme.removeEventListener('change', repaintAll); }, { once: true });
-    } else {
-      document.addEventListener('astro:before-swap', () => { themeObs.disconnect(); scheme.removeEventListener('change', repaintAll); }, { once: true });
-    }
+    document.addEventListener('astro:before-swap', () => {
+      themeObs.disconnect();
+      scheme.removeEventListener('change', repaintAll);
+    }, { once: true });
   }
 </script>
 
@@ -295,12 +253,8 @@ const LINE2 = [
   .race-bar-df { background: var(--coral); }
   .race-note { margin: 0; font: 400 .8rem/1.45 var(--font-sans); color: var(--color-text-secondary); }
 
-  .pf-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .75rem; margin-top: .6rem; padding-top: .45rem; border-top: 1px solid var(--color-rule); }
-  .pf-note { font: 400 .78rem/1.4 var(--font-sans); color: var(--color-text-secondary); }
-  .pf-actions { margin-left: auto; display: flex; gap: .5rem; }
-  .pf-controls button { min-height: 44px; padding: .35rem .5rem; border: 0; background: transparent; font: .82rem var(--font-sans); color: var(--color-text-secondary); text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
-  .pf-controls button:hover { color: var(--color-accent); }
-  .pf-controls button:focus-visible, .pf-alt summary:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: 3px; }
+  .pf-note { margin: .55rem 0 0; font: 400 .78rem/1.4 var(--font-sans); color: var(--color-text-secondary); }
+  .pf-alt summary:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: 3px; }
 
   .race-fig figcaption { max-width: 640px; margin: .5rem 0 0; font: .83rem/1.6 var(--font-sans); color: var(--color-text-secondary); }
   .pf-alt { margin: .5rem 0 0; font: .78rem/1.6 var(--font-sans); color: var(--color-text-secondary); }

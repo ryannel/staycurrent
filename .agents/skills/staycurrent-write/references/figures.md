@@ -12,11 +12,15 @@ Design an article's visuals as one self-contained sequence:
 - **The sequence teaches the article's main ideas.** Give every major concept its own
   visual beat so watching only the figures builds working intuition, while keeping the
   article prose itself completely self-contained (read-aloud / audio ready).
-- **Animate the real mechanism and match the playback mode.** Process animations loop
-  calmly with a ~2–3 second hold on the settled frame and a Pause/Play toggle (pausing
-  offscreen); inspectable tools start still on an informative frame and wait for the reader.
-  Never use scroll-triggered one-shot autoplay or decorative motion that misrepresents how
-  the mechanism works.
+- **Animate the real mechanism with paused-by-default playback.** Start every figure paused
+  on its clearest resting frame so readers never meet an animation halfway through or get
+  distracted while reading prose. For process animations, reuse
+  `src/components/figures/FigureTransport.astro` and
+  `src/components/figures/loop-player.mjs` to provide a bottom video-style transport bar
+  (**Play / Pause**, a thin progress bar, and **Reset**) that loops cleanly once played and
+  pauses offscreen. For inspectable tools (sliders, toggles), start still on an informative
+  frame and update immediately on interaction. Never use scroll autoplay or decorative
+  motion that misrepresents how the mechanism works.
 - **Draw on paper rather than building UI cards.** Prefer SVG or Canvas spatial drawings —
   using `MotionFigure.astro` (see `src/components/relational-motion/README.md`) or
   dedicated SVG/Canvas components like
