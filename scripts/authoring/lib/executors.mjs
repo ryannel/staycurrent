@@ -1,7 +1,7 @@
 // The real executors: agents run as fresh `claude -p` sessions; checks, merges and
 // worktrees run locally. Each returns an outcome for the machine.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync, readFileSync, openSync, closeSync, statSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, openSync, closeSync, statSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { schemaFor, validate } from './schemas.mjs';
 import { buildJob, worktreeFor, AGENT_JOBS } from './jobs.mjs';
@@ -79,7 +79,8 @@ export function createExecutors(commission) {
   const builds = semaphore(config.maxBuilds);
   let mainBranch = null;
   const branch = async () => (mainBranch ??= (await sh('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: paths.root })).stdout.trim());
-  let runCount = 0;
+  // Logs are numbered on from the last run's, so a restarted driver doesn't reuse a name.
+  let runCount = existsSync(paths.logsDir) ? Math.max(0, ...readdirSync(paths.logsDir).map((f) => parseInt(f, 10)).filter(Number.isFinite)) : 0;
 
   async function ensureWorktree(wt) {
     if (!existsSync(wt.path)) {
