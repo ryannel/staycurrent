@@ -123,11 +123,27 @@ export function createLoopPlayer({
   if (overlayBtn) overlayBtn.addEventListener('click', play);
 
   if (barTrack) {
-    barTrack.addEventListener('click', ev => {
+    let scrubbing = false;
+    const seekEvent = ev => {
       const rect = barTrack.getBoundingClientRect();
       if (rect.width <= 0) return;
       seekTo((ev.clientX - rect.left) / rect.width);
+    };
+    barTrack.addEventListener('pointerdown', ev => {
+      scrubbing = true;
+      barTrack.setPointerCapture?.(ev.pointerId);
+      seekEvent(ev);
     });
+    barTrack.addEventListener('pointermove', ev => {
+      if (scrubbing) seekEvent(ev);
+    });
+    const endScrub = ev => {
+      if (!scrubbing) return;
+      scrubbing = false;
+      barTrack.releasePointerCapture?.(ev.pointerId);
+    };
+    barTrack.addEventListener('pointerup', endScrub);
+    barTrack.addEventListener('pointercancel', endScrub);
   }
 
   // Pause automatically when scrolled out of view or when the tab is hidden.
