@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, openSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, openSync, existsSync, mkdirSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
-import { sh, agentProcess, clearAgentFiles } from '../lib/executors.mjs';
+import { sh, agentProcess, clearAgentFiles, leftoverProcesses } from '../lib/executors.mjs';
 
 test('a command that exits without reading its input does not throw', async () => {
   const runs = await Promise.all(Array.from({ length: 20 }, () => sh('true', [], { input: 'x'.repeat(1 << 20) })));
@@ -29,4 +29,18 @@ test('an agent left running by an earlier driver is waited for and its result ta
   const r = await agentProcess(base, 'false', [], { timeoutMs: 60e3 });
   assert.equal(r.adopted, true);
   assert.deepEqual(JSON.parse(r.stdout), { from: 'earlier' });
+});
+
+test('leftover processes are those working in, or started from, the worktree', () => {
+  const proc = mkdtempSync(join(tmpdir(), 'proc-'));
+  const fake = (pid, cwd, cmd) => {
+    mkdirSync(join(proc, String(pid)));
+    symlinkSync(cwd, join(proc, String(pid), 'cwd'));
+    writeFileSync(join(proc, String(pid), 'cmdline'), cmd.split(' ').join('\0'));
+  };
+  fake(101, '/w/ai-index', 'node astro.js preview --port 4399');
+  fake(102, '/tmp', 'node /w/ai-index/node_modules/.bin/astro.js preview');
+  fake(103, '/w/ai-index-two', 'node astro.js preview');
+  fake(104, '/repo', 'node scripts/authoring/run.mjs run');
+  assert.deepEqual(leftoverProcesses('/w/ai-index', proc).sort(), [101, 102]);
 });

@@ -1,7 +1,7 @@
 // The real executors: agents run as fresh `claude -p` sessions; checks, merges and
 // worktrees run locally. Each returns an outcome for the machine.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, openSync, closeSync, statSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, readlinkSync, openSync, closeSync, statSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { schemaFor, validate } from './schemas.mjs';
 import { buildJob, worktreeFor, AGENT_JOBS } from './jobs.mjs';
@@ -55,6 +55,21 @@ export async function agentProcess(base, cmd, args, { cwd, input, timeoutMs }) {
 }
 
 export const clearAgentFiles = (files) => { for (const f of Object.values(files)) rmSync(f, { force: true }); };
+
+// Processes still tied to a worktree (by working folder or command line) once its only
+// agent has finished: preview servers and helpers the agent left running.
+export function leftoverProcesses(dir, procRoot = '/proc') {
+  const found = [];
+  for (const name of readdirSync(procRoot)) {
+    const pid = Number(name);
+    if (!Number.isInteger(pid) || pid === process.pid) continue;
+    let cwd = '', cmd = '';
+    try { cwd = readlinkSync(join(procRoot, name, 'cwd')); } catch { /* gone or not ours */ }
+    try { cmd = readFileSync(join(procRoot, name, 'cmdline'), 'utf8').replaceAll('\0', ' '); } catch { /* gone */ }
+    if (cwd === dir || cwd.startsWith(`${dir}/`) || cmd.includes(`${dir}/`)) found.push(pid);
+  }
+  return found;
+}
 
 const tail = (text, lines = 150) => text.split('\n').slice(-lines).join('\n');
 
@@ -165,8 +180,13 @@ export function createExecutors(commission) {
       if (j.job === 'write' && spec.worktree) prompt = spec.prompt + await earlierWork(spec.worktree);
       r = await agentProcess(base, a.command, args, { cwd: spec.cwd, input: prompt, timeoutMs: a.timeoutMinutes * 60e3 });
     }
-    // A preview server the agent left running would hold the port for the next job.
+    // A preview server the agent left running would hold the port for the next job. A
+    // worktree's writer or repairer works alone there, so anything still tied to the
+    // worktree after it is a leftover.
     if (spec.port) await sh('pkill', ['-f', `preview --port ${spec.port}`]);
+    if (spec.worktree && !spec.reviewer) {
+      for (const pid of leftoverProcesses(spec.worktree.path)) { try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ } }
+    }
 
     let out = null;
     try { out = JSON.parse(r.stdout); } catch { /* reported below */ }

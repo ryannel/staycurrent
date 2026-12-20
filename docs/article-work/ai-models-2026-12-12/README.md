@@ -122,8 +122,15 @@ Four research agents checked the draft against primary sources
 ## Authoring
 
 The authoring driver (`scripts/authoring/`) runs this commission with the settings in
-`authoring.json`. Its scope is the plan review only, until the owner commissions a batch.
+`authoring.json`. Its scope is the plan review and the batches the owner has commissioned.
 Where everything stands is in `authoring/STATUS.md`, which the script writes.
+
+Batch 1 ran on a cloud machine with 4 CPU cores, 16 GB of memory and no GPU. Writers ran
+real models to get their numbers (Qwen2.5-0.5B-Instruct and Stable Diffusion 1.5 on the
+CPU), and with four agents at once the kernel killed their experiments for memory at least
+eleven times; they retried, but slowly. `environmentNote` now tells agents the machine's
+limits. The image, video and 3D batches will run heavier models: run them with fewer agents
+or on a machine with a GPU.
 
 ## Status
 
@@ -131,5 +138,6 @@ Where everything stands is in `authoring/STATUS.md`, which the script writes.
 | --- | --- |
 | Plan | Drafted 12 December 2026; briefs revised against primary sources, then restructured for teaching without a running example, the same day |
 | Plan review | Done 19 December 2026 by the authoring driver: 1 Critical, 10 Medium and 4 Low findings, repaired in two rounds and confirmed; nothing disputed ($3.45). One Low remains: the audio brief names designs beyond the checked sources, so its writer must check them. Records in `authoring/records/_plan/` |
-| Writing | Not commissioned |
+| Batch 1 | Done 20 December 2026 by the authoring driver: seven articles, about 29,000 words. Reviews raised 100 Critical and Medium findings (8 Critical) and 166 Low; every Critical and Medium was fixed and confirmed, one article in two rounds, and none was disputed. The collection read found three Medium problems (a contradiction about when an image's layout is settled, and basics taught more than once), all repaired and confirmed. $107 recorded for the articles, plus three writer sessions whose cost was lost when the driver crashed. Drafts at `/review/ai-models/` with `AI_MODELS_DRAFT_PREVIEW=1` |
+| Batches 2–7 | Not commissioned |
 | Publication | Not authorised |
