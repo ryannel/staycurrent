@@ -1,8 +1,8 @@
 # AI models: authoring status
 
 Written by `scripts/authoring/run.mjs` after every change; don't edit it by hand.
-Updated 2026-12-20T02:59:13.916Z. Spent so far: $112.45 of $400.
-Last run stopped 2026-12-19T20:40:12.151Z: nothing more can move without the owner.
+Updated 2026-12-20T02:59:15.912Z. Spent so far: $112.45 of $400.
+Last run stopped 2026-12-20T02:59:15.912Z: nothing more can move without the owner.
 
 ## Waiting on the owner
 
