@@ -130,6 +130,12 @@ const scores = { minilm: [.564, .406, .306, .069, .107, .063], bge: [.69, .688, 
 // When the reader switches model, the bars move from the old scores to the new ones,
 // so both sets are seen together; a Replay of the same model grows them from zero.
 let shown = 'minilm', from = null, lastT = 0;
+// Put the score at the end of its own bar; step past the other model's mark only if they would touch.
+const labelX = (x0, w, c, o) => {
+  const end = x0 + w * c + 10, m = x0 + w * o;
+  return m >= end - 6 && m <= end + 50 ? m + 10 : end;
+};
+
 function search(t, small, v = 'minilm') {
   if (!scores[v]) v = 'minilm';
   if (v !== shown) { from = shown; shown = v; } else if (t < lastT) from = null;
@@ -146,11 +152,11 @@ function search(t, small, v = 'minilm') {
       const y = 100 + k * 70;
       s += text(30, y, titles[k], 17, '--color-text', 'start');
       s += `<rect x="30" y="${y + 12}" width="300" height="16" rx="3" fill="var(--color-surface-alt)"/><rect x="30" y="${y + 12}" width="${Math.max(2, 300 * now)}" height="16" rx="3" fill="var(--blue)"/>` + mark(30, 300, y + 12, 16);
-      if (grow > .98) s += text(30 + 300 * Math.max(c, other[k]) + 10, y + 26, c.toFixed(2), 17, '--color-text', 'start');
+      if (grow > .98) s += text(labelX(30, 300, c, other[k]), y + 26, c.toFixed(2), 17, '--color-text', 'start');
     } else {
       const y = 100 + k * 44;
       s += bar(400, y, 260, now, titles[k], '', '--blue', 1) + mark(400, 260, y - 9, 18);
-      if (grow > .98) s += text(400 + 260 * Math.max(c, other[k]) + 10, y + 7, c.toFixed(2), 18, '--color-text', 'start');
+      if (grow > .98) s += text(labelX(400, 260, c, other[k]), y + 7, c.toFixed(2), 18, '--color-text', 'start');
     }
   });
   const otherName = v === 'minilm' ? 'bge-small-en-v1.5' : 'all-MiniLM-L6-v2';
