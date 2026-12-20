@@ -1,8 +1,10 @@
 import { articleTypes, type ArticleType } from './article-types';
 
-// The AI models collection is in draft. Its pages are built only on the review
-// route, when AI_MODELS_DRAFT_PREVIEW=1, until the owner authorises publication.
-export const aiModelsHome = '/review/ai-models/';
+// Published articles are built at /learn/ai-models/. Every article, including
+// drafts, is also built on the review route when AI_MODELS_DRAFT_PREVIEW=1, so a
+// batch can be read in place before the owner authorises its publication.
+export const aiModelsHome = '/learn/ai-models/';
+export const aiModelsReviewHome = '/review/ai-models/';
 
 // The collection's parts, in reading order, from the plan
 // (docs/coverage/ai-models-2026-12-12.yaml). Each article names its part in its
@@ -37,13 +39,13 @@ export function aiModelsFileKey(path: string): string {
   return path.split('/').at(-1)!.replace(/(?:\.meta\.json|\.astro)$/, '');
 }
 
-export function aiModelsHref(key: string): string {
-  return key === 'index' ? aiModelsHome : `${aiModelsHome}${key}/`;
+export function aiModelsHref(key: string, home: string = aiModelsHome): string {
+  return key === 'index' ? home : `${home}${key}/`;
 }
 
 // Only completed file pairs (an .astro article and its .meta.json) become
 // reading destinations, so the collection lists an article once it is merged.
-export function aiModelsEntries(keys: string[], metadata: Record<string, unknown>): AiModelsEntry[] {
+export function aiModelsEntries(keys: string[], metadata: Record<string, unknown>, home: string = aiModelsHome): AiModelsEntry[] {
   const parts = aiModelsParts.map(part => part.key as string);
   return keys.filter(key => metadata[key]).map(key => {
     const meta = metadata[key] as AiModelsMetadata;
@@ -57,7 +59,7 @@ export function aiModelsEntries(keys: string[], metadata: Record<string, unknown
       || !['draft', 'reviewed', 'published'].includes(meta.status)) {
       throw new Error(`Invalid AI models article metadata: ${key}`);
     }
-    return { ...meta, key, href: aiModelsHref(key) };
+    return { ...meta, key, href: aiModelsHref(key, home) };
   }).sort((a, b) => (a.key === 'index' ? -1 : b.key === 'index' ? 1 : a.order - b.order || a.key.localeCompare(b.key)));
 }
 

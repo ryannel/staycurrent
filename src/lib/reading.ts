@@ -2,9 +2,12 @@ import { relationalCollection, relationalArticleHref, relationalIntroduction } f
 import { objectArticles, objectHome } from './object-storage-collection';
 import { drawingCollection, drawingHref } from './drawing-collection';
 import { applicationCachingEntries, applicationCachingFileKey, applicationCachingHome } from './application-caching';
+import { aiModelsEntries, aiModelsFileKey, aiModelsHome } from './ai-models';
 
 const cachingMetadata = Object.fromEntries(Object.entries(import.meta.glob('../articles/application-caching/*.meta.json', { eager: true, import: 'default' })).map(([file, meta]) => [applicationCachingFileKey(file), meta]));
 const cachingReading = applicationCachingEntries(Object.keys(cachingMetadata), cachingMetadata).filter(entry => entry.status === 'published');
+const aiModelsMetadata = Object.fromEntries(Object.entries(import.meta.glob('../articles/ai-models/*.meta.json', { eager: true, import: 'default' })).map(([file, meta]) => [aiModelsFileKey(file), meta]));
+const aiModelsReading = aiModelsEntries(Object.keys(aiModelsMetadata), aiModelsMetadata).filter(entry => entry.status === 'published');
 
 export const databaseGuide = '/learn/databases/choosing/';
 export const relationalHome = '/learn/databases/relational/';
@@ -31,12 +34,20 @@ export const reading: ReadingEntry[] = [
   { href: `${objectHome}sandbox/`, title: 'Object-storage sandbox', description: 'Guided local models for requests, uploads, versions and application protocols.', group: 'Practice', keywords: 'S3 objects bucket playground' },
   { href: `${objectHome}practice/`, title: 'Try the requests against S3', description: 'A real-service worksheet for conditional writes and version recovery.', group: 'Practice', keywords: 'Amazon AWS CLI' },
   ...drawingCollection.map(article => ({ href: drawingHref(article.slug), title: article.slug ? article.title : 'Drawing systems and processes: an introduction', description: article.description, group: 'Drawing systems and processes', keywords: 'diagrams whiteboard C4 UML BPMN' })),
+  ...aiModelsReading.map(entry => ({ href: entry.href, title: entry.key === 'index' ? 'AI models: an overview' : entry.title, description: entry.description, group: 'AI models', keywords: 'AI machine learning LLM language model diffusion image generation prompt' })),
   { href: '/assessments/postgres-vectors/', title: 'Can Postgres handle vector search for my application?', description: 'A dated assessment of pgvector, retrieval quality and operating costs.', group: 'Assessments', keywords: 'PostgreSQL embeddings' },
 ];
 
 export function breadcrumbs(path: string, title: string) {
   const trail = [{ href: '/', title: 'Home' }];
   if (path === '/') return [];
+  if (path.startsWith(aiModelsHome)) {
+    trail.push({ href: aiModelsHome, title: 'AI models' });
+    if (path === aiModelsHome) return trail;
+    const entry = aiModelsReading.find(item => item.href === path);
+    const parent = aiModelsReading.find(item => item.key === entry?.parent && item.key !== 'index');
+    if (parent) trail.push({ href: parent.href, title: parent.title });
+  }
   if (path.startsWith(drawingHome)) {
     trail.push({ href: drawingHome, title: 'Drawing systems and processes' });
     if (path === drawingHome) return trail;

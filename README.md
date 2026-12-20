@@ -17,6 +17,7 @@ Built with static Astro, full-text Pagefind search (no backend required), and in
 | `/learn/databases/column-stores/` | Illustrated column-store essay with four experiments |
 | `/learn/databases/application-caching/` | Application caching collection with Redis practice downloads |
 | `/learn/databases/object-storage/` | Object storage (Amazon S3) collection, 14-lesson local sandbox, and CLI worksheet |
+| `/learn/ai-models/` | AI models collection: how models work, from first principles (first of seven parts) |
 | `/how-this-is-made/` | Production process, multi-agent review pipeline, and AI disclosure |
 
 ## Local Development

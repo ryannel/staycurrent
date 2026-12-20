@@ -10,6 +10,9 @@ Full-text search uses Pagefind through `astro-pagefind`. Each `pnpm build` index
 
 ## Publication Commissions
 
+### 20 December 2026 — AI Models, batch 1
+Publishes the first seven articles of the AI models collection (How models work) from `src/articles/ai-models/` at `/learn/ai-models/`. Articles whose `.meta.json` status is `published` join the routes, reading directory, search, breadcrumbs, header, footer and homepage; later batches stay drafts. See the [publication record](article-work/ai-models-2026-12-12/publication.md).
+
 ### 29 October 2026 — Application Caching
 Publishes the nine-article application caching collection from `src/articles/application-caching/`. Routes, reading directory, search, collection navigation, and downloads use `/learn/databases/application-caching/`. Redis is the worked implementation, while the collection teaches caching decisions that apply to other stores. See the [publication record](article-work/application-caching-2026-10-28/publication.md).
 
@@ -33,6 +36,7 @@ Removed the old field directories, Explore overview, About, Updates, and RSS. Mo
 
 ## Internal Review Previews & Production Notes
 
+- **AI models draft preview:** `AI_MODELS_DRAFT_PREVIEW=1 pnpm dev` → `/review/ai-models/` (every article, drafts included)
 - **Relational draft preview:** `RELATIONAL_DRAFT_PREVIEW=1 pnpm dev --host 127.0.0.1 --port 4323` → `/review/relational/`
 - **Figures-only review (Handling cache misses):** `STAYCURRENT_FIGURE_PREVIEW=1 pnpm dev` → `/review/figures/cache-misses/`
 - **Pre-rewrite reference articles:** `STAYCURRENT_REFERENCE_PREVIEW=1 pnpm dev` → `/review/examples/sequences/`, `/review/examples/indexes/`, `/review/examples/storage/` (`src/reference-articles/`, read by `scripts/read-writing-reference.py`)

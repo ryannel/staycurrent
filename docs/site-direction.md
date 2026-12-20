@@ -104,16 +104,26 @@ breadcrumbs, the header and the footer. The homepage presents it beside Database
 and storage as a practice that applies in every field, rather than as another
 engineering field.
 
+## AI models publication, 20 December 2026
+
+The user authorised publication of the AI models collection's first batch, How
+models work: an overview and six articles at `/learn/ai-models/`. The collection
+is planned in seven batches (`docs/coverage/ai-models-2026-12-12.yaml`); only
+articles marked `published` are built publicly, and later batches stay drafts on
+`/review/ai-models/` until authorised. The collection joins the reading directory,
+search, breadcrumbs, the header and the footer. The homepage presents it as a field
+whose first part is published, and it replaces the planned field "AI application
+engineering", whose ground its later batches cover.
+
 ## Where readers enter
 
 `/` is the site-wide overview. It introduces the purpose of the publication,
-links to the database reading and the drawing-systems collection, and shows the other planned fields:
-APIs and service communication, messaging and event-driven systems, observability,
-and AI application engineering. Planned fields are plain descriptions, not empty
+links to the database reading, the drawing-systems collection and the AI models collection, and shows the other planned fields:
+APIs and service communication, messaging and event-driven systems, and observability. Planned fields are plain descriptions, not empty
 article destinations. There is no invented news or updates section to fill.
 
 The shared navigation offers the overview, All articles, Playgrounds, Databases and
-storage, Drawing systems and Search. Search opens over the current page, with Cmd/Ctrl+K access,
+storage, Drawing systems, AI models and Search. Search opens over the current page, with Cmd/Ctrl+K access,
 keyboard navigation, recent searches and filters for articles, guides and playgrounds.
 `/search/` provides the same full-text search with shareable URLs, excerpts and
 links into matching sections. Its static index

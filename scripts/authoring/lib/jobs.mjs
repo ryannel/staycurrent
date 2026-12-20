@@ -93,9 +93,10 @@ export function buildJob(j, state, commission) {
   switch (kind) {
     case 'write': {
       const first = !e.parent && plan.order[0] === j.key;
+      const draftStatus = ' Give the article\'s metadata the status `draft`: only the owner\'s authorisation publishes it.';
       const infrastructure = first
         ? 'You are writing the collection\'s first article, so set up the collection\'s draft route and its list of articles. Make later articles discoverable from their own files (for example with `import.meta.glob`), so that no later article has to edit a shared list. The other articles are not written yet: link to them only through that list, so this page builds without broken links now and lists each article once it is merged.'
-        : 'The collection\'s draft route already exists. Add only your article\'s own files; if you must change a shared file, say why in your report.';
+        : 'The collection\'s draft route already exists. Add only your article\'s own files; if you must change a shared file, say why in your report.' + draftStatus;
       return { prompt: render(template('write'), { ...vars, worktree: wt.path, branch: wt.branch, infrastructure }), cwd: wt.path, worktree: wt };
     }
     case 'fix-checks':
