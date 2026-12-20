@@ -5,12 +5,18 @@ controls from drawings, and stay honest and accessible.
 
 Design an article's visuals as one self-contained sequence:
 
-- **Every figure stands alone cold.** Look at each figure's settled frame with no prose and
-  no clicks: a reader new to the topic should immediately see what goes in, what happens,
-  and what comes out, and know at a glance what is interactive and what is just drawing.
+- **Every figure stands alone cold.** Look at each figure's settled or initial frame with
+  no prose and no clicks: a reader new to the topic should immediately see what goes in,
+  what happens, and what comes out, and know at a glance what is interactive and what is
+  static drawing.
 - **The sequence teaches the article's main ideas.** Give every major concept its own
   visual beat so watching only the figures builds working intuition, while keeping the
   article prose itself completely self-contained (read-aloud / audio ready).
+- **Animate the real mechanism and match the playback mode.** Process animations loop
+  calmly with a ~2–3 second hold on the settled frame and a Pause/Play toggle (pausing
+  offscreen); inspectable tools start still on an informative frame and wait for the reader.
+  Never use scroll-triggered one-shot autoplay or decorative motion that misrepresents how
+  the mechanism works.
 - **Draw on paper rather than building UI cards.** Prefer SVG or Canvas spatial drawings —
   using `MotionFigure.astro` (see `src/components/relational-motion/README.md`) or
   dedicated SVG/Canvas components like

@@ -8,19 +8,22 @@ Work in two passes so the prose does not fill in gaps for you:
 
 1. **Cold visual read first.** Open the figures-only preview (`/review/figures/<article>/`
    under `STAYCURRENT_FIGURE_PREVIEW=1`) if one exists, or inspect only the `<figure>`
-   elements before reading the article prose. For each figure's settled frame — without
+   elements before reading the article prose. For each figure's resting frame — without
    clicking anything — write one sentence stating what it actually teaches you from the
-   drawing alone. Flag any figure where earlier steps vanished, labels or counts look like
-   values, the mechanism is not visible in the layout, or you cannot immediately tell what
-   is clickable and what is not.
+   drawing alone. Flag any figure where earlier steps vanished, two compared panels rest on
+   identical images, labels or counts look like values, the mechanism is not visible in the
+   layout, or you cannot immediately tell what is clickable and what is not.
 2. **Informed check against the article and [figure style](../../../../docs/figure-style.md).**
    Now read the article and operate every control by mouse and keyboard. Check:
    - **Coverage (teaching articles):** does watching only the figures convey the article's
      main mechanisms? Flag major concepts left without a visual beat (ignore short bridging
      sections and collection landing pages).
-   - **Craft and affordance:** are figures spatial drawings on the page's paper with clear
-     control separation, or cluttered UI cards and sluggish filler? Grade boring filler or
-     ambiguous interactivity as **Medium**.
+   - **Mechanism fidelity and playback:** does every animation depict the real mechanism
+     accurately rather than decorative filler (such as a dot sliding over a static icon or
+     a slow bar-chart reveal)? Do process animations loop calmly with a settled hold and
+     Pause/Play (pausing offscreen), and do inspectable tools start still until operated,
+     with no scroll-triggered one-shot autoplay? Grade decorative filler, misleading motion,
+     ambiguous controls, or one-shot scroll autoplay as **Medium**.
    - **Honesty and agreement:** do all numbers match the prose, are illustrative sketches
      labelled clearly, are bar scales honest (`0–100%` or labelled), and are measured runs
      free of fabricated progress meters?

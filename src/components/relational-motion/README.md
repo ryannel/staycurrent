@@ -2,7 +2,7 @@
 
 The approved application-caching drawings are the visual reference. Use quiet,
 open space, fine paths, familiar role icons, coloured records/requests, and small
-arrival bounces. A drawing should explain itself as it plays once and settles.
+arrival bounces. A drawing should explain itself clearly in motion and on its settled frame.
 Do not turn a paragraph tour into a generic procession of boxes or balls.
 
 `MotionFigure.astro` accepts `collection` (e.g. `foundations/introduction`),
@@ -21,8 +21,9 @@ silently waiting for the reader to scroll. They pause offscreen or in hidden tab
 
 `drawing.mjs` supplies the caching drawing vocabulary; tailored SVG geometry is
 welcome. `makeScene` renders a draw(t, small, variant) function in both layouts.
-Play once and settle by default; gentle ambient loops are fine only when depicting a
-continuous process. Keep outcomes on screen. Preserve useful input comparisons;
+For process scenes, loop calmly while visible with a brief settled hold and a Pause toggle,
+pausing offscreen; for inspectable comparisons, start still on an informative frame. Keep
+outcomes on screen. Preserve useful input comparisons;
 omit step descriptions and step controls when the drawing makes them redundant.
 All scene timings illustrate causality, never measured database timings.
 

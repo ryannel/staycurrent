@@ -13,12 +13,12 @@ const COLS = [
   [[316, 62], [316, 126], [316, 190]],
   [[404, 92], [404, 160]],
 ];
-const EDGES: { x1: number; y1: number; x2: number; y2: number; i: number }[] = [];
+const EDGES: { x1: number; y1: number; x2: number; y2: number; i: number; layer: number }[] = [];
 let ei = 0;
 for (let l = 0; l < COLS.length - 1; l++) {
   for (const [x1, y1] of COLS[l]) {
     for (const [x2, y2] of COLS[l + 1]) {
-      EDGES.push({ x1, y1, x2, y2, i: ei++ });
+      EDGES.push({ x1, y1, x2, y2, i: ei++, layer: l });
     }
   }
 }
@@ -33,18 +33,16 @@ for (let l = 0; l < COLS.length - 1; l++) {
       <path d="M 76 126 L 116 126" class="tr-flow" />
       <polygon points="112,121 112,131 120,126" class="tr-flow-head" />
 
-      <!-- Network edges (24 edges, styled dynamically by weight attribute) -->
+      <!-- Network edges (24 edges, tagged by layer for real backward wave propagation) -->
       <g data-edges>
         {EDGES.map(e => (
-          <line x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2} class="tr-edge" data-edge={e.i} />
+          <line x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2} class="tr-edge" data-edge={e.i} data-elayer={e.layer} />
         ))}
       </g>
-      <!-- Network nodes -->
+      <!-- Network nodes (tagged by layer 0..3) -->
       <g class="tr-nodes">
-        {COLS.flat().map(([cx, cy]) => <circle cx={cx} cy={cy} r="6.5" />)}
+        {COLS.map((pts, l) => pts.map(([cx, cy]) => <circle cx={cx} cy={cy} r="6.5" data-nlayer={l} />))}
       </g>
-      <!-- Backward error pulse sweeping right-to-left -->
-      <circle cx="404" cy="126" r="16" class="tr-backpulse" data-backpulse />
 
       <!-- Arrow from network to predictions -->
       <path d="M 418 126 L 468 126" class="tr-flow" />
@@ -125,7 +123,7 @@ for (let l = 0; l < COLS.length - 1; l++) {
       <button type="button" data-stage-btn="3" aria-pressed="true">Trained</button>
     </span>
     <span class="pf-actions">
-      <button type="button" data-replay>Replay</button>
+      <button type="button" data-toggle-play aria-pressed="false">Pause</button>
     </span>
   </div>
 
@@ -168,7 +166,7 @@ for (let l = 0; l < COLS.length - 1; l++) {
     const mStageTxt = root.querySelector<HTMLElement>('[data-m-stage-txt]')!;
     const edges = [...root.querySelectorAll<SVGLineElement>('[data-edge]')];
     const mEdges = [...root.querySelectorAll<SVGLineElement>('[data-m-edge]')];
-    const backpulse = root.querySelector<SVGCircleElement>('[data-backpulse]')!;
+    const nodes = [...root.querySelectorAll<SVGCircleElement>('[data-nlayer]')];
     const lossFill = root.querySelector<SVGRectElement>('[data-loss-fill]')!;
     const lossTxt = root.querySelector<SVGTextElement>('[data-loss-txt]')!;
     const mLossFill = root.querySelector<HTMLElement>('[data-m-loss-fill]')!;
@@ -177,7 +175,7 @@ for (let l = 0; l < COLS.length - 1; l++) {
     const backLbl = root.querySelector<SVGTextElement>('[data-back-lbl]')!;
     const mBack = root.querySelector<HTMLElement>('[data-m-back]')!;
     const stageBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-stage-btn]')];
-    const replayBtn = root.querySelector<HTMLButtonElement>('[data-replay]')!;
+    const playBtn = root.querySelector<HTMLButtonElement>('[data-toggle-play]')!;
 
     const rows = [0, 1, 2, 3].map(i => ({
       row: root.querySelector<SVGGElement>(`[data-tr-row="${i}"]`)!,
@@ -193,17 +191,36 @@ for (let l = 0; l < COLS.length - 1; l++) {
     }));
 
     let timers: number[] = [];
-    let played = false;
-    const clear = () => { timers.forEach(clearTimeout); timers = []; };
-
-    const firePulse = () => {
-      if (reduced) return;
-      backpulse.classList.remove('is-firing');
-      void backpulse.getBoundingClientRect();
-      backpulse.classList.add('is-firing');
+    let visible = false;
+    let userPaused = reduced;
+    const clear = () => {
+      timers.forEach(clearTimeout);
+      timers = [];
+      nodes.forEach(n => n.classList.remove('is-err'));
+      edges.forEach(e => e.classList.remove('is-err'));
+    };
+    const syncBtn = () => {
+      playBtn.textContent = userPaused ? 'Play' : 'Pause';
+      playBtn.setAttribute('aria-pressed', String(userPaused));
     };
 
-    const render = (idx: number, pulse: boolean) => {
+    // Real backward layer-by-layer error wave: Layer 3 -> edges 2 -> Layer 2 -> edges 1 -> Layer 1 -> edges 0 -> Layer 0
+    const fireBackwardWave = () => {
+      if (reduced) return;
+      const steps = [3, 2, 1, 0];
+      steps.forEach((layer, stepIdx) => {
+        timers.push(window.setTimeout(() => {
+          nodes.forEach(n => n.classList.toggle('is-err', Number(n.dataset.nlayer) === layer));
+          edges.forEach(e => e.classList.toggle('is-err', Number(e.dataset.elayer) === layer));
+        }, stepIdx * 115));
+      });
+      timers.push(window.setTimeout(() => {
+        nodes.forEach(n => n.classList.remove('is-err'));
+        edges.forEach(e => e.classList.remove('is-err'));
+      }, steps.length * 115 + 140));
+    };
+
+    const render = (idx: number, wave: boolean) => {
       const st = STAGES[idx];
       stageTxt.textContent = st.label;
       mStageTxt.textContent = st.label;
@@ -245,35 +262,46 @@ for (let l = 0; l < COLS.length - 1; l++) {
       mBack.textContent = frozen
         ? 'Training complete — weights frozen for inference'
         : '← Mismatch against target nudges weights backward';
-      if (pulse) firePulse();
+      if (wave) fireBackwardWave();
     };
 
-    const play = () => {
+    const runCycle = () => {
       clear();
-      if (reduced) { render(3, false); return; }
+      if (reduced || userPaused || !visible) { render(3, false); return; }
       render(0, false);
-      timers.push(window.setTimeout(() => render(1, true), 650));
-      timers.push(window.setTimeout(() => render(2, true), 1450));
-      timers.push(window.setTimeout(() => render(3, true), 2250));
+      timers.push(window.setTimeout(() => { if (!userPaused && visible) render(1, true); }, 900));
+      timers.push(window.setTimeout(() => { if (!userPaused && visible) render(2, true); }, 1950));
+      timers.push(window.setTimeout(() => { if (!userPaused && visible) render(3, true); }, 3000));
+      timers.push(window.setTimeout(() => { if (!userPaused && visible) runCycle(); }, 5800));
     };
 
     stageBtns.forEach(btn => btn.addEventListener('click', () => {
+      userPaused = true;
+      syncBtn();
       clear();
       const target = Number(btn.dataset.stageBtn);
       render(target, target > 0);
     }));
-    replayBtn.addEventListener('click', play);
+    playBtn.addEventListener('click', () => {
+      userPaused = !userPaused;
+      syncBtn();
+      if (userPaused) { clear(); render(3, false); }
+      else { visible = true; runCycle(); }
+    });
 
     render(3, false);
+    syncBtn();
     if (!reduced) {
       const obs = new IntersectionObserver(entries => {
-        if (entries[0].isIntersecting && !played) {
-          played = true;
-          play();
-          obs.disconnect();
-        }
-      }, { threshold: 0.35 });
+        visible = entries[0].isIntersecting;
+        if (visible && !userPaused) runCycle();
+        else { clear(); render(3, false); }
+      }, { threshold: 0.3 });
       obs.observe(root);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) { clear(); render(3, false); }
+        else if (visible && !userPaused) runCycle();
+      });
       document.addEventListener('astro:before-swap', () => { clear(); obs.disconnect(); }, { once: true });
     }
   }
@@ -310,16 +338,11 @@ for (let l = 0; l < COLS.length - 1; l++) {
   .tr-flow { fill: none; stroke: var(--color-rule-strong); stroke-width: 1.7; }
   .tr-flow-head { fill: var(--color-rule-strong); }
 
-  .tr-edge { stroke: var(--color-text-secondary); transition: stroke-width .38s ease, opacity .38s ease, stroke .38s ease; }
+  .tr-edge { stroke: var(--color-text-secondary); transition: stroke-width .35s ease, opacity .35s ease, stroke .22s ease; }
   .tr-edge.is-strong { stroke: var(--teal); }
-  .tr-nodes circle { fill: var(--color-surface); stroke: var(--color-text-secondary); stroke-width: 1.6; }
-
-  .tr-backpulse { fill: none; stroke: var(--coral); stroke-width: 2.5; opacity: 0; }
-  .tr-backpulse.is-firing { animation: tr-back .6s ease-out; }
-  @keyframes tr-back {
-    0% { transform: translateX(0); opacity: .95; }
-    100% { transform: translateX(-272px); opacity: 0; }
-  }
+  .tr-edge.is-err { stroke: var(--coral); }
+  .tr-nodes circle { fill: var(--color-surface); stroke: var(--color-text-secondary); stroke-width: 1.6; transition: fill .2s ease, stroke .2s ease; }
+  .tr-nodes circle.is-err { fill: color-mix(in srgb, var(--coral) 32%, var(--color-surface)); stroke: var(--coral); stroke-width: 2.2; }
 
   .tr-tok { font: 500 13px var(--font-mono); fill: var(--color-text-secondary); }
   .tr-track { fill: var(--color-surface-alt); stroke: var(--color-rule); stroke-width: 1; }
@@ -370,7 +393,6 @@ for (let l = 0; l < COLS.length - 1; l++) {
     .pf-portrait { display: block; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .tr-edge, .tr-fill, .tr-err-fill { transition: none; }
-    .tr-backpulse.is-firing { animation: none; }
+    .tr-edge, .tr-nodes circle, .tr-fill, .tr-err-fill { transition: none; }
   }
 </style>

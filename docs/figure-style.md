@@ -13,7 +13,12 @@ for how figures sit on the page and separate drawings from controls.
 - Draw directly on the page's surface rather than wrapping figures in dark dashboard cards
   or stacked boxes. Prefer spatial SVG or Canvas diagrams where parts connect along paths
   and move from cause to effect.
-- Never erase the input or earlier stage when an animation settles. The settled frame must
+- Animate the actual mechanism, never a decorative flourish. Motion inside a drawing must
+  reflect how the system really works — for example, parallel layer-by-layer weighted
+  activation through a network (changing pattern when the input changes) rather than a
+  single dot sliding across a wireframe, or requests and records moving along real paths
+  between caches and databases.
+- Never erase the input or earlier stage when a sequence finishes. The settled frame must
   make sense cold on its own: keep input, transformation, and outcome visible together (for
   example, aligned rows or a visible loop arrow with the accumulated result) so a reader
   who never watched the motion still understands what happened.
@@ -23,18 +28,26 @@ for how figures sit on the page and separate drawings from controls.
 - Do not use logos or product art. Represent generic roles (apps, models, caches,
   databases) cleanly so figures outlast specific tools.
 
-## Controls separate from the drawing
+## Playback and controls
 
 - Keep interactive controls outside the drawing in one quiet, consistent strip (such as
-  underlined text links for Pause, Replay, and mode choices, or a labelled range slider).
+  underlined text links for Pause, Play, and mode choices, or a labelled range slider).
   Diagram elements must never share button chrome (pill borders, button fills) with real
   controls, so a reader never has to guess what is clickable.
-- Only add interactivity beyond Pause and Replay when changing one thing produces an
-  immediate, instructive contrast (such as scrubbing across denoising steps or toggling a
-  prompt clause to watch probabilities shift). Do not add tabs that hide earlier stages, or
-  controls that stop being clickable on later steps.
-- Keep motion brisk and clear. Gentle ambient loops suit continuous processes; otherwise
-  play once and settle cleanly. Never pad a simple comparison into a slow bar-chart reveal.
+- Never autoplay a one-shot animation on scroll and freeze it dead — readers miss it while
+  reading the paragraph above and then have to hunt for Replay. Use two clean patterns
+  instead:
+  - **Process animations** (multi-step or repeating mechanisms): run in a calm loop while
+    in view, holding cleanly on the settled frame for ~2–3 seconds before cycling again,
+    pausing automatically when scrolled offscreen, with a clear **Pause / Play** toggle in
+    the bottom strip.
+  - **Inspectable tools** (scrubbers, sliders, input comparisons, toggles): start still on
+    their most informative frame (never a degenerate endpoint where two compared panels
+    look identical) and update immediately when the reader scrubs, toggles, or presses
+    **Play**.
+- Only add controls beyond Pause and Play when changing one input produces an immediate,
+  instructive contrast. Do not add tabs that hide earlier stages, controls that silently
+  stop being clickable on later steps, or slow bar-chart filler.
 
 ## Quantitative honesty
 
@@ -60,7 +73,8 @@ for how figures sit on the page and separate drawings from controls.
   that reads CSS tokens via `getComputedStyle` must watch `data-theme` on
   `document.documentElement` and `prefers-color-scheme` and repaint when the theme changes.
 - Dynamic DOM elements created from `<script>` inside an Astro component do not receive
-  Astro's scoped style attributes; style them via `:global(...)` or draw them in SVG/Canvas.
+  Astro's scoped style attributes; style them via `:global(...)` or render them directly in
+  Astro/SVG/Canvas.
 - Use `--font-sans` for labels and `--font-mono` for tokens, IDs, and code. Design for both
   desktop and 375 px mobile without shrinking a dense desktop diagram to fit a phone. Wide
   (800 px) desktop figures inside `.models-article` must override `max-width: none`
@@ -68,6 +82,6 @@ for how figures sit on the page and separate drawings from controls.
   not push them off-centre.
 - Give each figure one caption (`Figure N. …`) and never put HTML headings (`h1`–`h6`)
   inside `<figure>`.
-- Support `prefers-reduced-motion: reduce` (render the clear settled state with instant
-  transitions), keep controls keyboard-accessible, hide inactive panels with `hidden`, and
-  include a concise `<details>` text alternative.
+- Support `prefers-reduced-motion: reduce` (stay still on the clearest settled or showcase
+  frame with instant transitions), keep controls keyboard-accessible, hide inactive panels
+  with `hidden`, and include a concise `<details>` text alternative.
