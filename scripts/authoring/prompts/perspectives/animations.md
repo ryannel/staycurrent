@@ -21,11 +21,12 @@ Work in two passes so the prose does not fill in gaps for you:
    - **Mechanism fidelity and playback:** does every animation depict the real mechanism
      accurately rather than decorative filler (such as a dot sliding over a static icon or
      a slow bar-chart reveal)? Does every figure start paused on its clearest resting frame
-     (no scroll autoplay)? Do process animations provide a bottom progress bar with Play /
-     Pause / Reset that starts from the beginning when played, loops smoothly while in
-     view, freezes cleanly on Pause, and restores the resting frame on Reset? Grade
-     decorative filler, misleading motion, ambiguous controls, or scroll autoplay as
-     **Medium**.
+     (no scroll autoplay)? Do process animations clearly signal they are playable (gently
+     faded preview with centred Play overlay at rest) and provide a bottom progress bar
+     with Play / Pause / Reset that starts from the beginning when played, loops smoothly
+     while in view, freezes cleanly at full clarity on Pause, and restores the resting
+     frame on Reset? Grade decorative filler, misleading motion, ambiguous controls, or
+     scroll autoplay as **Medium**.
    - **Honesty and agreement:** do all numbers match the prose, are illustrative sketches
      labelled clearly, are bar scales honest (`0–100%` or labelled), and are measured runs
      free of fabricated progress meters?

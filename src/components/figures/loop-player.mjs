@@ -1,23 +1,28 @@
 // Reusable video-style loop player for Stay Current process animations.
 // Behaviour:
-// - Starts paused by default on the figure's clear resting/settled frame (zero scroll flicker).
-// - Pressing Play starts from t = 0 (or resumes from the paused position) and loops
-//   indefinitely with a settled hold at the end of each cycle while visible.
-// - Pressing Pause freezes at the exact current position so the reader can inspect mid-frames.
-// - Pressing Reset stops playback, clears progress to 0, and restores the resting frame.
+// - Starts paused by default (data-playback="idle") on the figure's clear resting frame,
+//   showing a video-style play overlay when wrapped in FigureStage.astro.
+// - Pressing Play (or the stage overlay) sets data-playback="playing", starts from t = 0
+//   (or resumes from the paused position), and loops indefinitely with a settled hold at
+//   the end of each cycle while visible.
+// - Pressing Pause sets data-playback="paused", freezing at the exact current position
+//   at full 100% clarity (no dimming overlay) so the reader can inspect mid-frames.
+// - Pressing Reset returns to data-playback="idle", clears progress to 0%, and restores
+//   the clean resting frame.
 // - Automatically pauses when scrolled offscreen or when the tab is hidden.
 
 /**
  * @param {object} opts
- * @param {HTMLElement} opts.root             Figure root observed for viewport visibility
- * @param {HTMLButtonElement} opts.playBtn    Play / Pause toggle button
- * @param {HTMLButtonElement} opts.resetBtn   Reset button
- * @param {HTMLElement} opts.barFill          Inner fill element of the progress bar (width 0%..100%)
+ * @param {HTMLElement} opts.root              Figure root observed for viewport visibility
+ * @param {HTMLButtonElement} opts.playBtn     Play / Pause toggle button
+ * @param {HTMLButtonElement} opts.resetBtn    Reset button
+ * @param {HTMLElement} opts.barFill           Inner fill element of the progress bar (width 0%..100%)
  * @param {HTMLElement | null} [opts.barTrack] Optional outer progress track for click-to-seek
- * @param {number} opts.durationMs            Active animation duration in ms (t goes 0 -> 1)
- * @param {number} [opts.holdMs=2200]         Hold duration in ms at t = 1 before looping back to 0
- * @param {(t: number) => void} opts.render   Draws the figure at normalised progress t in [0, 1]
- * @param {() => void} [opts.onReset]         Optional hook called on Reset (e.g. restore default resting state)
+ * @param {HTMLButtonElement | null} [opts.overlayBtn] Optional centred Play overlay button (FigureStage)
+ * @param {number} opts.durationMs             Active animation duration in ms (t goes 0 -> 1)
+ * @param {number} [opts.holdMs=2200]          Hold duration in ms at t = 1 before looping back to 0
+ * @param {(t: number) => void} opts.render    Draws the figure at normalised progress t in [0, 1]
+ * @param {() => void} [opts.onReset]          Optional hook called on Reset (e.g. restore default resting state)
  */
 export function createLoopPlayer({
   root,
@@ -25,6 +30,7 @@ export function createLoopPlayer({
   resetBtn,
   barFill,
   barTrack = null,
+  overlayBtn = root.querySelector('[data-transport-overlay]'),
   durationMs,
   holdMs = 2200,
   render,
@@ -43,9 +49,13 @@ export function createLoopPlayer({
     if (barTrack) barTrack.setAttribute('aria-valuenow', String(Math.round(clamped)));
   };
 
-  const syncButtons = () => {
-    playBtn.textContent = playing ? 'Pause' : 'Play';
+  const syncState = () => {
+    root.dataset.playback = playing ? 'playing' : atRest ? 'idle' : 'paused';
+    const label = playBtn.querySelector('[data-play-label]');
+    if (label) label.textContent = playing ? 'Pause' : 'Play';
+    else playBtn.textContent = playing ? 'Pause' : 'Play';
     playBtn.setAttribute('aria-pressed', String(playing));
+    if (overlayBtn) overlayBtn.tabIndex = atRest && !playing ? 0 : -1;
   };
 
   const stopRaf = () => {
@@ -77,7 +87,7 @@ export function createLoopPlayer({
     }
     playing = true;
     lastStamp = 0;
-    syncButtons();
+    syncState();
     raf = requestAnimationFrame(tick);
   };
 
@@ -85,7 +95,7 @@ export function createLoopPlayer({
     if (!playing) return;
     playing = false;
     stopRaf();
-    syncButtons();
+    syncState();
   };
 
   const reset = () => {
@@ -94,7 +104,7 @@ export function createLoopPlayer({
     elapsed = 0;
     atRest = true;
     setBar(0);
-    syncButtons();
+    syncState();
     if (onReset) onReset();
     else render(1);
   };
@@ -105,10 +115,12 @@ export function createLoopPlayer({
     elapsed = f * durationMs;
     render(f);
     setBar(f * 100);
+    syncState();
   };
 
   playBtn.addEventListener('click', () => (playing ? pause() : play()));
   resetBtn.addEventListener('click', reset);
+  if (overlayBtn) overlayBtn.addEventListener('click', play);
 
   if (barTrack) {
     barTrack.addEventListener('click', ev => {
@@ -136,7 +148,7 @@ export function createLoopPlayer({
   };
   document.addEventListener('astro:before-swap', destroy, { once: true });
 
-  // Initial state: paused by default on the clear resting/settled frame, progress at 0%.
+  // Initial state: paused by default on the clear resting frame with Play overlay visible.
   reset();
 
   return {

@@ -38,15 +38,17 @@ for how figures sit on the page and separate drawings from controls.
   figure starts **paused by default** on its clearest resting frame (showing the full
   cause-and-effect story, never a degenerate endpoint where compared panels look
   identical):
-  - **Process animations** (multi-step or repeating mechanisms): use a compact bottom
-    video-style transport bar — **Play / Pause**, a thin **progress bar** showing position
-    in the cycle (clickable to seek), and **Reset** — powered by
+  - **Process animations** (multi-step or repeating mechanisms): wrap the drawing in
+    `src/components/figures/FigureStage.astro` and pair it with
     `src/components/figures/FigureTransport.astro` and
-    `src/components/figures/loop-player.mjs`. Once the reader presses **Play**, the
-    animation starts cleanly from the beginning and loops indefinitely (with a brief
-    settled hold at the end of each cycle) until paused, reset, or scrolled offscreen.
-    **Pause** freezes on the exact current frame; **Reset** stops playback, clears the bar,
-    and restores the clean resting frame.
+    `src/components/figures/loop-player.mjs`. In the initial resting state
+    (`data-playback="idle"`), the drawing dims gently with a centred video-style **Play**
+    button over it so readers immediately recognise it is playable. Once played, the
+    overlay clears, the animation starts cleanly from the beginning, and it loops
+    indefinitely (with a brief settled hold at the end of each cycle) until paused, reset,
+    or scrolled offscreen. **Pause** freezes on the exact current frame at full 100%
+    clarity (no dimming overlay); **Reset** stops playback, clears the progress bar, and
+    restores the resting frame and Play overlay.
   - **Inspectable tools** (scrubbers, sliders, input comparisons, toggles): start still on
     their most informative frame and update immediately when the reader scrubs, toggles, or
     presses **Play**.
