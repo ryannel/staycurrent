@@ -182,13 +182,13 @@ function commit(t, small) {
 // ---------------------------------------------------------------------------
 // Figure: the same loop over code, sound and image tokens (an illustration of
 // order; the code tokens are the real Qwen2.5 tokenisation).
-const codeTokens = ['def', ' is', '_even', '(n', '):↵', '   ', ' return', ' n', ' %', ' 2', ' ==', ' 0'];
+const codeTokens = ['def', ' is', '_even', '(n', '):↵', '   ', ' return', ' n', ' %', ' ', '2', ' ==', ' ', '0'];
 function media(t, small) {
-  const W = small ? 440 : 760, H = small ? 730 : 650;
+  const W = small ? 440 : 760, H = small ? 730 : 700;
   const run = phase(t, .05, .9), n = 12;
-  const done = Math.floor(run * n + 1e-6);
+  const done = Math.floor(run * n + 1e-6), codeDone = Math.floor(run * codeTokens.length + 1e-6);
   let s = '';
-  const lanes = small ? [50, 230, 470] : [50, 170, 400];
+  const lanes = small ? [50, 230, 470] : [50, 220, 450];
   // Code: tokens appended left to right, wrapping like text.
   s += text(small ? W / 2 : 30, lanes[0], 'Code: text tokens', 20, '--color-text', small ? 'middle' : 'start');
   let x = small ? 24 : 30, y = lanes[0] + 50;
@@ -197,7 +197,7 @@ function media(t, small) {
     const label = tok.replace(/ /g, '·');
     const w = chipWidth(label, 17);
     if (x + w > maxX) { x = small ? 24 : 30; y += 50; }
-    if (i < done) s += fade(chip(x + w / 2, y, label, '--blue', { size: 17, filled: i === done - 1 && run < 1 }), ease(phase(run * n, i, i + .6)));
+    if (i < codeDone) s += fade(chip(x + w / 2, y, label, '--blue', { size: 17, filled: i === codeDone - 1 && run < 1 }), ease(phase(run * codeTokens.length, i, i + .6)));
     else s += `<rect x="${x}" y="${y - 15}" width="${w}" height="31" rx="15" fill="none" stroke="var(--color-rule-strong)" stroke-dasharray="3 5"/>`;
     x += w + 8;
   });
@@ -309,6 +309,6 @@ export const scenes = {
     'The small model, at 16-bit precision with greedy choice, writes the same five tokens alone and in a batch of four copies of the request: In the quiet town of. For the sixth token, run alone, Wh and Beacon both score 9.6875, and Wh is taken; the story continues “Whistler, nestled between towering mountains and vast forests”. In the batch, Beacon scores 9.75 and Wh 9.6875, so Beacon is taken and the story continues “Beaconwood, nestled between rolling hills and whispering woods”. Each version repeated exactly when run again the same way.',
     'Scores are the model’s own, before softmax. Each version came out the same every time it was run the same way.'),
   media: makeScene('The same loop for code, sound and images', 12000, media,
-    'Three lanes fill in order, one pass at a time. Code is ordinary text tokens: def, is, _even, (n, the closing bracket with a colon and line break, three spaces, return with a space before it, n, %, 2, ==, 0. Sound is codec tokens, a small column of numbers for each short slice of audio. An image is a grid of image tokens filled row by row from the top left. In every lane each new token is picked from probabilities that depend on all the tokens before it.',
+    'Three lanes fill in order, one pass at a time. Code is ordinary text tokens: def, is, _even, (n, the closing bracket with a colon and line break, three spaces, return with a space before it, n, %, a space, 2, ==, a space, 0. Sound is codec tokens, a small column of numbers for each short slice of audio. An image is a grid of image tokens filled row by row from the top left. In every lane each new token is picked from probabilities that depend on all the tokens before it.',
     'An illustration of order. The code tokens are a real tokeniser’s, with · for a space and ↵ for a line break; the sound and image tokens stand for numbers from a codec or an image tokeniser.'),
 };
