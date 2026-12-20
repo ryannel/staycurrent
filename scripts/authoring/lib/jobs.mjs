@@ -62,6 +62,7 @@ export function buildJob(j, state, commission) {
     reference: config.reference, sources: config.sources,
     collectionSlug: config.collectionSlug, previewFlag: config.previewFlag,
   };
+  base.environment = config.environmentNote ? `\n${config.environmentNote.trim()}\n` : '';
   base.context = render(template('_context'), base);
 
   if (kind === 'collection-read') {

@@ -1,0 +1,178 @@
+---
+import MotionFigure from '../../components/relational-motion/MotionFigure.astro';
+const { entries, hrefFor } = Astro.props;
+// Link to another article in the collection only once it exists.
+const ref = (key: string, title: string) => entries.some((entry: { key: string }) => entry.key === key) ? `<a href="${hrefFor(key)}">${title}</a>` : `“${title}”`;
+---
+<p>Ask a small language model to “Pick a colour for a button that confirms a payment. Reply with one word.” Ask it five times and you might get Blue, Green, Red, Green and Blue. Change one setting and ask five more times, and the reply is Green every time.</p>
+
+<p>The model was the same for all ten runs, and it did exactly the same calculation each time. That calculation never produced a colour. It produced a list of probabilities, and the colour was picked from that list by a separate piece of software. The variety, and the settings that control it, live in that second step.</p>
+
+<h2 id="the-loop">The loop: probabilities, a pick, and the text so far</h2>
+
+<p>The model in these runs is Qwen2.5-0.5B-Instruct, a small open-weight model. Your message, wrapped in the chat template the model was trained with, comes to 45 tokens. A <strong>token</strong> is a word or a piece of one, and each has a number in the model’s vocabulary.</p>
+
+<p>The model reads all 45 tokens and outputs 151,936 numbers, one for every entry in its vocabulary. Each number is a score, called a <strong>logit</strong>, for how well that token would fit next. A fixed formula called <strong>softmax</strong> turns the scores into probabilities that add up to one. It works on differences: a token that scores one point higher than another gets about 2.7 times its probability.</p>
+
+<p>Green scores 20.37, Blue 20.16 and Red 20.15. Those are close, so their probabilities are close too: Green 32%, Blue 26% and Red 26%. Yellow gets 9%. The remaining 8% is spread across more than 150,000 other tokens, most of them with a tiny chance each.</p>
+
+<p>Now something has to choose. The simplest rule is to take the most likely token every time, which is called <strong>greedy</strong> choice. Greedy choice gives Green on every run. The other common rule is to <strong>sample</strong>. Lay the probabilities end to end along a ruler from 0 to 1, draw a random number in that range, and take the token whose stretch the number lands in. Green then comes up about a third of the time, and Red about a quarter.</p>
+
+<MotionFigure collection="ai-models/sequences" kind="pick" number={1} />
+
+<p>Whichever token is picked goes on the end of the input, and the model runs again over all 46 tokens. After “Green”, it gives over 99% to a special token that means the reply is over, so the software stops and you see “Green”. A longer reply is the same thing repeated: one pass of the model per token, each pass reading everything before it, including what the model has already written. That is why long replies are slow, as <Fragment set:html={ref('running-models', 'What decides speed, memory and cost')} /> explains.</p>
+
+<p>This is called <strong>autoregressive</strong> generation, and it splits the work between two parts that are easy to confuse. The <strong>model</strong> is the learned function that turns tokens into probabilities. The <strong>sampler</strong>, sometimes called the decoder, is ordinary code that turns probabilities into a choice. Every setting in this article belongs to the sampler. None of them changes the model’s weights or what the model computes; they change only what happens to its output. (How the model computes the probabilities is in <Fragment set:html={ref('attention', 'Attention and the transformer')} />.)</p>
+
+<h2 id="temperature">Temperature: sharpening or flattening the odds</h2>
+
+<p><strong>Temperature</strong> divides every score by a number before softmax turns them into probabilities. Dividing by less than one stretches the gaps between scores, so the likely tokens get likelier and the unlikely ones fade. Dividing by more than one shrinks the gaps, so the odds even out and the long tail of unlikely tokens gets a bigger share.</p>
+
+<p>At temperature 0.5 the colour request gives Green 42%, Blue 27%, Red 27% and Yellow 3%. At 1.5 it gives Green 21%, Blue 18%, Red 18% and Yellow 9%. Everything beyond those four now holds 35% between them, up from 8%. As the temperature approaches zero, the most likely token’s share approaches 100%, so most software treats temperature 0 as greedy choice.</p>
+
+<p>Running the colour request 200 times at temperature 0.5 gave five different replies, all colours. At temperature 1 it gave 14, still all colours, now including Silver, Gold and Grey. At 1.5 it gave 104 different replies, among them “Blueprint”, “TransparentColor” and strings that start “Blue” or “Red” and run on into a jumble of Chinese, Russian and code.</p>
+
+<h2 id="top-k-top-p-min-p">Top-k, top-p and min-p: cutting off the tail</h2>
+
+<p>The other common settings remove the unlikely tokens altogether, then share their probability out among the tokens that remain. They differ in how they decide where to cut.</p>
+
+<ul>
+  <li><strong>Top-k</strong> keeps a fixed number of the most likely tokens, such as the top 3, whatever their probabilities.</li>
+  <li><strong>Top-p</strong>, also called nucleus sampling, keeps the smallest set of top tokens whose probabilities add up to at least p, such as 0.9.</li>
+  <li><strong>Min-p</strong> keeps every token whose probability is at least a fraction of the top token’s, such as a tenth of it.</li>
+</ul>
+
+<p>At temperature 1, top-p 0.9 and min-p 0.1 both keep Green, Blue, Red and Yellow, and every junk reply is gone. Top-k 3 keeps only Green, Blue and Red, so Yellow goes too, although Yellow was a perfectly sensible answer. Top-k doesn’t look at the shape of the probabilities at all. On a step where ten tokens would all be fine, it cuts at three anyway.</p>
+
+<MotionFigure collection="ai-models/sequences" kind="settings" number={2} />
+
+<p>The cut-offs behave differently once temperature is raised, and Figure 2 shows why. At temperature 1.5, the tail is so flat that top-p 0.9 has to keep 119 tokens to reach 90%. Min-p 0.1 keeps six, because it measures every token against the top one rather than adding up the tail.</p>
+
+<p>The order in which software applies the settings matters as well. Hugging Face Transformers divides by the temperature first and cuts afterwards, which is how the numbers above were made. At the time of writing, llama.cpp cuts first by default and applies temperature last. With temperature 1.5 and top-p 0.9 the colour request then keeps only four tokens. The same two numbers can mean different things in two programs, so read your software’s documentation for its order.</p>
+
+<p>Most software offers more adjustments to the same scores, such as penalties that lower the score of tokens the reply has already used, to discourage repetition. They all work the same way: they change the probabilities, or which tokens are allowed, before the pick.</p>
+
+<h2 id="choosing-settings">Choosing sampling settings, and checking them</h2>
+
+<p>If greedy choice gives the single most likely token every time, it’s tempting to use it everywhere. For short answers with one right reply, such as a classification, a field pulled from a document or the end of a line of code, it is often the best choice. For long, open-ended text it tends to go wrong. Holtzman and colleagues found that always taking the likeliest text produces bland output that easily falls into loops, because each repetition makes the next one more likely.</p>
+
+<p>Sampling also helps when you will check the results. The authors of the Codex paper sampled many solutions to each programming problem and ran the tests on all of them. For one of their smaller models, a low temperature, 0.2, did best with one attempt per problem. With 100 attempts, 0.8 did best, because the attempts were more varied and only one had to pass.</p>
+
+<p>So the right settings depend on the task, the model and how many outputs you’ll use, and a value that suits one model can be wrong for the next. Model makers often publish recommended settings for open-weight models. Qwen3’s model card, for example, gives different values for its thinking and non-thinking modes, and warns against greedy choice in thinking mode because it can repeat endlessly.</p>
+
+<p>Start from those values and then test on your own inputs. Pick a few candidate settings, run each on the same set of real requests several times, and read the outputs. Count how often the output fails your check, whether that’s invalid JSON, a failing test or a reply in the wrong language, and how much the outputs vary. Keep the setting that fails least while still giving you the variety you need. <Fragment set:html={ref('judging-output', 'Judging a model by its outputs')} /> covers how to make comparisons like this fair.</p>
+
+<h2 id="stop-conditions">Stop conditions: how the loop ends</h2>
+
+<p>The loop has no natural end. Something has to stop it, and there are three common ways.</p>
+
+<p>The usual one is the model itself. During training it learned to produce a special end token when a reply is complete, and the sampler stops when that token is picked. That is what happened after “Green”.</p>
+
+<p>The sampler stops only on the tokens it has been told are end tokens, and which ones those are depends on the chat template the model was trained with. Qwen2.5’s chat models end a reply with <code>&lt;|im_end|&gt;</code>, which is a different token from the <code>&lt;|endoftext|&gt;</code> that ends a plain document. If a model you run yourself carries on past its answer, or starts writing the user’s next turn, check the chat template and end-token settings in your software before blaming the model.</p>
+
+<p>The second is a limit on the number of tokens, which you set as something like <code>max_tokens</code>. When the limit is reached, the loop stops wherever it is. The small model was asked for the first line of a story about a lighthouse keeper, with a limit of 40 tokens. It wrote a sentence and a half, ending “the dim glow of the old lanterns that flick”. The next token would have finished the word, but there wasn’t room for it.</p>
+
+<p>The third is a <strong>stop sequence</strong>: a string you give the software, which stops the loop as soon as it appears in the output. A code-completion tool might stop at a blank line followed by <code>def</code>, so it fills in one function rather than inventing the next.</p>
+
+<p>APIs report which of these ended a reply, in a field with a name like <code>finish_reason</code> or <code>stop_reason</code>. Check it. A reply cut off by the token limit can look complete when it isn’t, and a cut-off JSON object or function won’t parse or run.</p>
+
+<h2 id="commitment">Every token commits the rest of the reply</h2>
+
+<p>The loop only ever adds tokens. Nothing in it goes back and changes one, and every later pass reads what has already been written as part of its input. Whatever the reply says first, the rest of it is written to follow on from that.</p>
+
+<p>That has a consequence for the order in which you ask for things. Here is a slightly larger model, Qwen2.5-1.5B-Instruct, asked “Is 391 a prime number? Start your reply with Yes or No, then explain.” The answer is no, because 391 is 17 × 23. The model gives “No” 64% for its first token and “Yes” 35%.</p>
+
+<MotionFigure collection="ai-models/sequences" kind="commit" number={3} />
+
+<p>With “No” picked first, the model goes on to say that 391 can be factored as 17 × 23. With “Yes” picked first, from the same model and the same question, it explains that it checked every number from 2 up to about 19.76 and found no divisor. That is false, and 17 is in the range it says it checked. Sampling at temperature 1 would start with “Yes” about one time in three, and the explanation above is the likeliest way the reply goes on after it.</p>
+
+<p>The explanation is written after the answer, so it can’t have produced the answer. The model is continuing a text that already says “Yes”, and a text that says “Yes” goes on to justify it. Zhang and colleagues saw the same pattern in GPT-4 and ChatGPT. Given yes-or-no questions, the models nearly always answered first and then backed up their wrong answers. Asked about those claims separately, the models could usually tell they were wrong.</p>
+
+<p>So ask for the working before the verdict: a verdict written first steers everything written after it. <Fragment set:html={ref('reasoning-models', 'Reasoning and test-time compute')} /> covers that habit, the evidence for it, and whether the working a model shows is really how it reached its answer.</p>
+
+<h2 id="same-input-different-output">Why the same request gives different replies</h2>
+
+<p>The first reason is the one this article started with. If the sampler draws random numbers, different draws give different replies. Most software lets you fix the <strong>seed</strong> of its random number generator, so the same seed gives the same draws. On the same machine with the same software, running one request at a time, you then get the same reply again.</p>
+
+<p>The second reason surprises people. Set temperature 0 on a hosted service, so there is no random draw at all, and you can still get different replies to the same request. Researchers at Thinking Machines sent one prompt 1,000 times at temperature 0 to Qwen3-235B, a large open-weight model. They got 80 different completions. All of them agreed for the first 102 tokens. At the 103rd, 992 runs said “Queens, New York” and 8 said “New York City”.</p>
+
+<p>The cause is in the arithmetic. Computers hold fractional numbers to limited precision, so adding the same numbers in a different order can give a slightly different total.</p>
+
+<p>A hosted service runs many users’ requests together in batches, and the batch size depends on how busy it is. The software picks how to do the arithmetic by the batch size, and each way adds the numbers in a different order. So your request’s scores depend, in the last few digits, on how many other people were using the service at that moment. The servers behind one name can also differ in hardware or software version, which changes the arithmetic too.</p>
+
+<p>You can see this on one machine. The small model from earlier was run at 16-bit precision, which is common for served models, with greedy choice. It was asked for the first line of a story about a lighthouse keeper, once on its own and once in a batch of four copies of the same request. Both runs began “In the quiet town of”.</p>
+
+<p>For the sixth token, the run on its own gave “Wh” and “Beacon” exactly the same score, 9.6875, and took “Wh”. In the batch, “Beacon” scored 9.75, and won. One story is set in Whistler, among towering mountains. The other is set in Beaconwood, among rolling hills. Each came out the same every time it was run the same way.</p>
+
+<MotionFigure collection="ai-models/sequences" kind="batch" number={4} />
+
+<p>A difference in the last few digits changes nothing until two tokens are nearly tied. A long reply has hundreds of tokens, so the chance that one of them is a near tie adds up, and after it every pass reads a different input. Thinking Machines also showed the fix: arithmetic written to give the same result whatever the batch size. With it, all 1,000 completions were identical. It ran more slowly in their tests, so a service has to choose to pay for it.</p>
+
+<p>Some APIs offer a <code>seed</code> parameter, but promise only a best effort. OpenAI’s reference says “Determinism is not guaranteed”, and suggests watching a <code>system_fingerprint</code> field that changes when the servers behind the model change.</p>
+
+<p>So design for replies that vary. If you need the same output again, store the output rather than expecting to regenerate it. In tests, check properties of a reply, such as whether it parses, contains the required fields or passes the tests, rather than comparing it with a saved copy word for word. And before trusting a single run, send the same request several times and look at how much the replies differ.</p>
+
+<h2 id="no-sampling-settings">Hosted models that fix the sampling settings</h2>
+
+<p>On many hosted models you can no longer set temperature at all. This has spread with reasoning models, which write a long chain of reasoning before their answer.</p>
+
+<p>Such a model is tuned by sampling many chains and rewarding the ones that reach right answers, so it is likely to work best at the settings it was tuned with, and providers increasingly fix them. That is an inference; providers don’t give the training as their reason. Google says only that “Gemini 3’s reasoning capabilities are optimized for the default settings”, and warns that a lower temperature “may lead to unexpected behavior, such as looping or degraded performance”.</p>
+
+<p>The change doesn’t stop at reasoning models. In December 2026, Anthropic’s current API version rejects <code>temperature</code>, <code>top_p</code> and <code>top_k</code> on every model, reasoning or not, and gives no reason. OpenAI’s reasoning models accept temperature only with reasoning switched off. Google’s Gemini 4 models, the successors to the Gemini 3 models it gave that guidance for, ignore or reject all three. Check the documentation for the model you use, and design as though temperature isn’t there.</p>
+
+<p>That leaves you with the other controls. The input still conditions everything the model writes, as <Fragment set:html={ref('conditioning', 'Conditioning: how inputs steer generation')} /> explains. Many APIs let you set how much reasoning a model does. And where you need one reliable answer, you can ask several times and check or compare the replies.</p>
+
+<h2 id="code-sound-images">The same loop for code, sound and images</h2>
+
+<p>To a language model, code is more text. A two-line Python function, <code>def is_even(n):</code> with <code>return n % 2 == 0</code> indented below it, is 14 tokens for the model in this article. The model writes it one token at a time with the same sampler. Stop sequences and token limits matter more in code than in prose, because an unfinished function fails outright.</p>
+
+<p>Sound can go through the same loop once it is turned into tokens. A neural audio <strong>codec</strong> compresses each short slice of sound into a few numbers from fixed lists, so a second of audio becomes a sequence of tokens. A model trained on such sequences writes them one slice at a time, often several tokens per slice, each slice depending on all the ones before it.</p>
+
+<p>Audio models of this kind use the same sampling settings. MusicGen, a music model, samples from the 250 most likely tokens at temperature 1. The speech model VALL-E samples too, because its authors found that searching for the likeliest sequence could trap it in an endless loop.</p>
+
+<p>Some image models work the same way. An image tokeniser turns a picture into a grid of tokens, and the model writes the grid row by row from the top left. LlamaGen, an image model built this way, samples from its whole vocabulary of image tokens at temperature 1, with no cut-off.</p>
+
+<p>LlamaGen also strengthens the prompt with <strong>guidance</strong>, as diffusion image models do: at every token it computes the scores with and without the prompt and pushes them further in the prompt’s direction before the pick. Guidance is one of the main settings for such models, and <Fragment set:html={ref('text-to-image-conditioning', 'How text steers an image')} /> covers it.</p>
+
+<p>Most image models instead generate by removing noise, which works on the whole picture at once and is explained in <Fragment set:html={ref('generating-by-denoising', 'Generating by removing noise')} />.</p>
+
+<MotionFigure collection="ai-models/sequences" kind="media" number={5} />
+
+<p>In all of these models, each token is drawn from probabilities that depend on the tokens before it. The sampler’s settings decide how adventurous the draw is. And an early token commits the rest: in an image written row by row, the top rows are settled before any row below them.</p>
+
+<h2 id="where-the-numbers-come-from">Where the numbers come from</h2>
+
+<p>Every probability, reply and count in this article comes from real runs on 19 December 2026, except the Thinking Machines figures and the settings quoted from papers, which are their authors’. The runs used an ordinary four-core CPU with no graphics card.</p>
+
+<ul>
+  <li>The colour, story and code examples used Qwen2.5-0.5B-Instruct, and the 391 example used Qwen2.5-1.5B-Instruct, both in Hugging Face Transformers 5.27 with PyTorch 2.16, at 32-bit precision, with each model’s own chat template.</li>
+  <li>The probabilities in Figures 1 and 2 are computed from the model’s scores for the first token of the colour reply. The 200-run counts sampled the whole reply, up to 8 tokens, from the full vocabulary with no cut-off, in batches of ten with PyTorch’s seed set to 0 before each temperature; other seeds give slightly different counts.</li>
+  <li>The five random numbers in Figure 1 are the first five from Python’s random number generator with seed 7, each mapped onto the probabilities as described.</li>
+  <li>The four-token result for llama.cpp’s order is worked out from the same scores, by applying top-p 0.9 first and temperature 1.5 second; it was not run in llama.cpp.</li>
+  <li>The 391 replies took the most likely token after the forced first word: one continuation for each answer, not a sample of many.</li>
+  <li>The batch comparison in Figure 4 ran the 0.5B model in bfloat16, greedily, alone and as a batch of four identical requests. At 32-bit precision, alone and in a batch of eight, the story was the same both ways, though the scores still differed between batch sizes by up to 0.00003.</li>
+  <li>The order of sampling steps in Hugging Face Transformers and llama.cpp is as of their versions on 19 December 2026.</li>
+  <li>Figure 5 is an illustration of order. Its code tokens are the real tokenisation from Qwen2.5; the sound and image tokens are drawn, not generated.</li>
+  <li>The hosted services’ settings are from their documentation as of 19 December 2026, and they change often.</li>
+</ul>
+
+<h2 id="sources">Sources and further reading</h2>
+
+<ul class="essay-sources">
+  <li>Qwen Team (2024). <a href="https://arxiv.org/abs/2412.15115">Qwen2.5 Technical Report</a>; the models used here are <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct">Qwen2.5-0.5B-Instruct</a> and <a href="https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct">Qwen2.5-1.5B-Instruct</a> (Apache 2.0).</li>
+  <li>Holtzman, A. et al. (2020). <a href="https://arxiv.org/abs/1904.09751">The Curious Case of Neural Text Degeneration</a>. ICLR 2020. Introduces top-p (nucleus) sampling and shows how always taking the likeliest text degenerates into repetition.</li>
+  <li>Fan, A., Lewis, M. &amp; Dauphin, Y. (2018). <a href="https://aclanthology.org/P18-1082/">Hierarchical Neural Story Generation</a>. ACL 2018. Top-k sampling.</li>
+  <li>Nguyen, M. et al. (2025). <a href="https://arxiv.org/abs/2407.01082">Turning Up the Heat: Min-p Sampling for Creative and Coherent LLM Outputs</a>. ICLR 2025.</li>
+  <li>Chen, M. et al. (2021). <a href="https://arxiv.org/abs/2107.03374">Evaluating Large Language Models Trained on Code</a>. Section 3.3: the best temperature for one attempt and for 100.</li>
+  <li>Qwen Team. <a href="https://huggingface.co/Qwen/Qwen3-8B">Qwen3-8B model card</a>, “Best Practices”: recommended sampling settings by mode, and the warning against greedy choice in thinking mode.</li>
+  <li>Hugging Face Transformers, <a href="https://github.com/huggingface/transformers/blob/main/src/transformers/generation/utils.py"><code>generation/utils.py</code></a>, and llama.cpp, <a href="https://github.com/ggml-org/llama.cpp/blob/master/tools/cli/README.md">command-line README</a> (<code>--samplers</code>): the order in which each applies its sampling settings.</li>
+  <li>Zhang, M. et al. (2023). <a href="https://arxiv.org/abs/2305.13534">How Language Model Hallucinations Can Snowball</a>.</li>
+  <li>He, H. and Thinking Machines Lab (2025). <a href="https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/">Defeating Nondeterminism in LLM Inference</a>. Connectionism, 10 September 2025.</li>
+  <li>OpenAI. <a href="https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create.md">Chat Completions API reference</a> (<code>seed</code>, <code>system_fingerprint</code>) and the <a href="https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra.md">GPT-6</a> and <a href="https://developers.openai.com/api/docs/guides/latest-model/gpt-5.4.md">GPT-5.4</a> guides, checked 19 December 2026.</li>
+  <li>Anthropic. <a href="https://platform.claude.com/docs/en/build-with-claude/thinking">Extended thinking: sampling parameters</a> and the <a href="https://platform.claude.com/docs/en/api/migration-2026-10-21">2026-10-21 API migration guide</a>, checked 19 December 2026.</li>
+  <li>Google. <a href="https://aistudio.google.com/docs/whats-new-gemini-3.5">What’s new in Gemini 3.5</a>, <a href="https://aistudio.google.com/docs/whats-new-gemini-3.6">What’s new in Gemini 3.6</a>, <a href="https://aistudio.google.com/docs/whats-new-gemini-4-carbon">What’s new in Gemini 4 Carbon</a> and <a href="https://docs.cloud.google.com/vertex-ai/generative-ai/docs/start/get-started-with-gemini-3">Get started with Gemini 3</a> (Vertex AI), checked 19 December 2026.</li>
+  <li>Copet, J. et al. (2023). <a href="https://arxiv.org/abs/2306.05284">Simple and Controllable Music Generation</a> (MusicGen). NeurIPS 2023.</li>
+  <li>Wang, C. et al. (2023). <a href="https://arxiv.org/abs/2301.02111">Neural Codec Language Models are Zero-Shot Text to Speech Synthesizers</a> (VALL-E).</li>
+  <li>Borsos, Z. et al. (2022). <a href="https://arxiv.org/abs/2209.03143">AudioLM: a Language Modeling Approach to Audio Generation</a>.</li>
+  <li>Sun, P. et al. (2024). <a href="https://arxiv.org/abs/2406.06525">Autoregressive Model Beats Diffusion: Llama for Scalable Image Generation</a> (LlamaGen).</li>
+</ul>

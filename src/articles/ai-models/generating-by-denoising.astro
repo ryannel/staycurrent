@@ -1,0 +1,261 @@
+---
+import MotionFigure from '../../components/relational-motion/MotionFigure.astro';
+import ImageRow from '../../components/ai-models/ImageRow.astro';
+import { counts } from '../../components/relational-motion/ai-models/denoising.mjs';
+const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
+const { entries, hrefFor } = Astro.props;
+// Link to another article only once it has been merged into the collection.
+const has = (key: string) => entries.some((entry: { key: string }) => entry.key === key);
+const titleOf = (key: string) => entries.find((entry: { key: string }) => entry.key === key)?.title;
+const names: Record<string, string> = {
+  'models-and-learning': 'What a model is and how it learns',
+  conditioning: 'Conditioning: how inputs steer generation',
+  'generating-sequences': 'Generating one token at a time',
+  'training-stages': 'Pre-training, fine-tuning and preference training',
+  'diffusion-architectures': 'Image and video model architectures',
+  'image-sampling': 'Seeds, steps and samplers',
+  'text-to-image-conditioning': 'How text steers an image',
+  'image-editing': 'Editing with a model',
+  'judging-output': 'Judging a model by its outputs',
+};
+const name = (key: string) => titleOf(key) ?? names[key];
+---
+<p>Give an image model the prompt “a bowl of oranges on a wooden table, photograph”, and it starts from a grid of random numbers. Thirty steps later the grid is a photograph of oranges. At every one of those steps the same network ran on the grid and made it a little less random. That network was never shown how to paint oranges. It was trained to do one narrow thing: look at a noisy picture and say what the noise is.</p>
+
+<p>This article explains how that one skill becomes a way to generate pictures, and most video, 3D and some sound as well. It uses a toy model small enough to draw, then checks each idea against a real image model.</p>
+
+<h2 id="training">How diffusion models are trained: add noise, then ask for it back</h2>
+
+<p>To a model, a picture is a long list of numbers, three for each pixel. You can think of the list as a point in a space with one direction for each number. A 512 by 512 colour picture is a point in a space with 786,432 directions. Every photograph of oranges is somewhere in that space, and so is every picture of static. Photographs sit in a tiny, oddly shaped part of it, and almost every point is static.</p>
+
+<p>Nobody can draw 786,432 directions, so the toy model in this article works with points that have two numbers. Its training data is six tight clusters of points arranged in a circle. That’s about as simple as a stand-in for “all photographs” can get, and everything below works the same way on images.</p>
+
+<p>Training starts with an example from the data and a draw of random noise of the same size. The two are mixed, at a level chosen at random each time, from almost all example to all noise. Figure 1 shows the oranges at five levels. The mixing here is done on pixels so that you can see it; image models usually do it on a compressed version of the picture{has('diffusion-architectures') ? <>, as <a href={hrefFor('diffusion-architectures')}>{name('diffusion-architectures')}</a> explains</> : ''}.</p>
+
+<ImageRow number={1} folder="denoising" columns={5}
+  caption="A training example mixed with random noise at five levels. Small things, such as the grain of the wood and the dimples in the peel, disappear first; the large shapes last."
+  items={[
+    { name: 'noised-0', label: 'No noise', text: 'A photograph of oranges: a basket of them at the top right, a bowl cut off at the left edge, two loose oranges and a half orange on a plate, on a dark wooden table.' },
+    { name: 'noised-25', label: '25% noise', text: 'The same picture, grainy. Everything is still recognisable, but the wood grain is hard to see.' },
+    { name: 'noised-50', label: '50% noise', text: 'Very grainy. The basket, the bowl and the oranges are clear as shapes; the texture of the peel and the wood has gone.' },
+    { name: 'noised-75', label: '75% noise', text: 'Mostly static. Faint outlines of the basket, the bowl and the round oranges can just be made out.' },
+    { name: 'noised-100', label: 'All noise', text: 'Static: coloured random speckle, with nothing of the picture left.' },
+  ]} />
+
+<p>The network is given the noisy mixture and the level of noise, plus the prompt if there is one. It’s asked for one of two things. The 2020 paper that made diffusion models practical trained them to output the noise that had been mixed in. <strong>Flow</strong> models are instead trained to output the direction along the straight line from the noise to the clean example, sometimes called the <strong>velocity</strong>. Released image models began moving to this in 2024, with Stable Diffusion 3 and FLUX.1.</p>
+
+<p>Some diffusion models, Stable Diffusion 2 among them, output a different quantity that is also called v. Despite the shared name, it isn’t the flow models’ direction, and a model only works with the sampler settings meant for what it outputs. The section on flow matching below comes back to flow models.</p>
+
+<p>Either answer gives the other. If you know where the noisy point is, how much noise is in it and what the noise was, you can subtract the noise and find the clean example. Training knows the right answer, because it made the mixture itself. The loss is the squared difference between the network’s answer and the true one. From there it is ordinary training over a very large number of examples{has('models-and-learning') ? <>, the kind <a href={hrefFor('models-and-learning')}>{name('models-and-learning')}</a> describes</> : ''}.</p>
+
+<MotionFigure collection="ai-models/denoising" kind="training" number={2} />
+
+<p>Look at one noisy point and ask which clean example it came from. At low noise, only examples close by could have produced it. At high noise, nearly any example could have, mixed with the right noise. The network can’t know which one was used. So the answer that lowers the loss most is the average of every clean example that could have produced this point, with the likelier ones counting for more.</p>
+
+<p>Take the two extremes. Given pure noise, the network’s best estimate of the clean example is close to the average of the whole training set. In the toy, that’s the middle of the circle, where there is no data at all. Given a slightly noisy point, the estimate is sharp.</p>
+
+<h2 id="generating">Generating: start from noise and follow the model</h2>
+
+<p>To generate, you run the process backwards. Draw a point of pure noise. Ask the network which way leads to clean data, and move a short distance that way. Now the point is slightly less noisy, so ask again from there, and repeat until the noise level reaches zero.</p>
+
+<p>Each request is one complete run of the network, and the piece of software that turns its answers into moves is called the <strong>sampler</strong>. Some samplers also add a little fresh noise at each step, and the article <em>{name('image-sampling')}</em> covers how they differ. The toy uses the simplest kind, which moves in a straight line along the direction the network gives.</p>
+
+<MotionFigure collection="ai-models/denoising" kind="generate" number={3} />
+
+<p>In Figure 3, every run first moves a little towards the middle, then turns back outwards towards a cluster, so the paths are shaped like hooks. After 50 steps, {counts.flow[50]} of 300 runs have ended inside a cluster, spread over all six. Nothing told any run which cluster to go to. That was decided by where its noise happened to start, which is why a different random seed gives a different picture.</p>
+
+<p>The image model in this article is Stable Diffusion 1.5, an open-weight model from 2022, trained to predict the noise. It does the same thing as the toy with a grid of 16,384 numbers, a compressed stand-in for the picture, and here it ran for 30 steps. From the noise prediction at each step you can work out the model’s current estimate of the finished picture, as Figure 4 shows.</p>
+
+<ImageRow number={4} folder="denoising" columns={5}
+  caption="The image model’s estimate of the finished picture, worked out from its output at five points in a 30-step run."
+  items={[
+    { name: 'pred1', label: 'After step 1', text: 'A blur of red and orange blotches on purple. No objects.' },
+    { name: 'pred3', label: 'After step 3', text: 'Blurred orange balls in a band across the middle and at the top right, on a brown ground.' },
+    { name: 'pred5', label: 'After step 5', text: 'A soft round container at the top right with oranges in it, the curve of a bowl at the left edge, and two oranges in the middle. Everything is blurred.' },
+    { name: 'pred8', label: 'After step 8', text: 'The layout of the finished picture: a basket at the top right, a bowl at the left, two oranges in the middle, wooden boards. Edges are still soft.' },
+    { name: 'final', label: 'After step 30', text: 'The finished photograph, with the weave of the basket, wood grain, the dimpled peel and a half orange on a plate.' },
+  ]} />
+
+<h2 id="composition-and-detail">Why early steps settle composition and late steps settle detail</h2>
+
+<p>At step 1 the estimate is red and orange blotches on purple. That is the average picture the network expects for this prompt from pure noise, and like the average of the toy’s clusters, it isn’t a picture anyone would take. By step 5 there is a basket at the top right and a bowl at the left. By step 8 the layout is the finished one. The other 22 steps sharpen the weave, the grain and the peel.</p>
+
+<p>The toy shows the same order. In Figure 5, the green rings are the model’s estimate of where each run will end. They all start in the middle. By step 20 each has picked a side of the circle, and by step 30 a cluster. The last 20 steps only move each estimate within its cluster.</p>
+
+<MotionFigure collection="ai-models/denoising" kind="estimate" number={5} />
+
+<p>The reason is in Figure 1. Noise hides small things before large ones. At 50% noise the grain of the wood is gone, and the bowls are still easy to see. So when a run is at high noise, the large shapes are the only thing in the picture that the network can begin to decide. Fine detail can only be settled once the noise is low enough for detail to show through it.</p>
+
+<p>The authors of the 2020 paper that started the modern line of these models saw the same thing in theirs: “large scale image features appear first and details appear last.”</p>
+
+<p>You can test this directly. Stop the run after some step, keep the model’s estimate of the picture, and replace the noise in the grid with a fresh draw of the same strength. Then let it finish. Figure 6 does this after steps 3, 8, 15 and 22 of the 30.</p>
+
+<ImageRow number={6} folder="denoising" columns={5}
+  caption="The same run, given fresh noise after different steps and then finished. Each picture keeps whatever the run had settled by then."
+  items={[
+    { name: 'final', label: 'Original', text: 'The original picture: a basket of oranges at the top right, a bowl of them at the left edge, a loose orange and a half orange on a plate in the middle, on a wooden table seen from above.' },
+    { name: 'reroll3', label: 'Fresh noise after step 3', text: 'A different picture altogether: seen from the side, a dark wooden pedestal bowl piled with oranges stands on a shelf against a plain wall, with loose oranges and a cut half in front.' },
+    { name: 'reroll8', label: 'After step 8', text: 'The same layout as the original, seen from above: a bowl at the top right, a bowl at the left edge, two pieces of fruit in the middle. But the top bowl is now wooden, a white cloth lies across the table, and both pieces in the middle are cut oranges.' },
+    { name: 'reroll15', label: 'After step 15', text: 'The same scene, with every object in the same place. The woven basket at the top right has become a smooth pottery bowl, and the half orange on its plate has become a cut orange on a small wooden board.' },
+    { name: 'reroll22', label: 'After step 22', text: 'Almost the original picture. Only small things differ: the weave of the basket, the grain of the boards and the shine on the fruit.' },
+  ]} />
+
+<p>Fresh noise after step 3 gives a different photograph: a side view of a pedestal bowl against a wall. After step 8 the layout survives, with a bowl at the top right, one at the left and two things in the middle, but what those things are has changed. The basket is now a wooden bowl, a cloth has appeared, and both pieces in the middle are cut oranges.</p>
+
+<p>After step 15 every object is the same object in the same place, and only materials change, so the woven basket comes out as smooth pottery. After step 22 you have to look closely to see any difference at all.</p>
+
+<p>This order is worth knowing when you use an image model. Anything that acts only on the last steps can’t move objects. Anything that changes the first few steps changes the layout. Methods that start from an existing picture rely on this. They add some noise to the picture and run only the remaining steps, so how much noise they add decides how much of the original survives{has('image-editing') ? <> (<a href={hrefFor('image-editing')}>{name('image-editing')}</a> covers them)</> : ''}.</p>
+
+<h2 id="steps">Why the number of steps matters</h2>
+
+<p>The network gives a direction for the point where the step starts, and the sampler follows it in a straight line. If the path curves, a long step leaves it. Many short steps follow the curve closely. A few long ones cut its corners and end somewhere else.</p>
+
+<p>Figure 7 runs the same 300 points from the same noise with fewer steps. With 5 steps, {counts.flow[5]} of 300 runs end inside a cluster, against {counts.flow[50]} with 50. With 2 steps, {counts.flow[2]} do. With a single step, none do, and every run lands near the middle of the circle.</p>
+
+<MotionFigure collection="ai-models/denoising" kind="steps" number={7} />
+
+<p>The single step shows the averaging from earlier. From pure noise, the network’s best guess at the clean example is the average of the data, and a single step goes straight there. The image model does the same, as Figure 8 shows.</p>
+
+<p>These runs space their steps so that every run, however short, starts at full noise. The software’s default for this model, used in Figure 4, starts a little lower, and the gap grows as runs get shorter. With the default, a 2-step run starts halfway down and comes out as coloured speckle, a flaw Shanchuan Lin and colleagues describe. The spacing alone changes the picture. So the 30-step picture in Figure 8 isn’t the one in Figure 4, though the prompt, seed and model are the same.</p>
+
+<ImageRow number={8} folder="denoising" columns={5}
+  caption="The same prompt and seed, run for different numbers of steps, with the steps spaced so that every run starts from the same pure noise. Figure 4’s run spaced its steps differently, so its finished picture differs from the 30-step one here."
+  items={[
+    { name: 'trail1', label: '1 step', text: 'A blur of red and orange blotches on purple, the same smear as the model’s first estimate in Figure 4.' },
+    { name: 'trail2', label: '2 steps', text: 'A blurred, reddish scene: the curve of a large glass bowl with a few red fruits in it. Nothing is sharp.' },
+    { name: 'trail5', label: '5 steps', text: 'Three bowls of oranges seen from above on a wooden table. Clearly oranges, but soft, with little texture.' },
+    { name: 'trail10', label: '10 steps', text: 'A sharp photograph: two woven baskets of oranges, a peeled orange and a loose one on a wooden table.' },
+    { name: 'trail30', label: '30 steps', text: 'A sharp photograph, but a different one: a single wooden bowl of oranges, with three loose oranges around it.' },
+  ]} />
+
+<p>One step gives the blurred average. Two give a scene that is still mostly blur. Five give recognisable bowls of oranges, soft and short of texture. By ten the picture looks finished, with two woven baskets, but thirty steps from the same start give a single wooden bowl. Each long step cut a corner, as the toy’s runs did, and the run ended at a different picture rather than a rougher copy of the same one.</p>
+
+<p>With the simple samplers used here, each step costs one run of the network, or two with guidance, which comes later in this article.</p>
+
+<p>The gain from each extra step shrinks as the count grows. Over a larger batch of 2,000 runs of the toy, to steady the percentages, 5 steps put 83% of the runs in a cluster. 10 steps put 93% there, and 50 steps put 96%. Where an image stops improving depends on the model and the sampler{has('image-sampling') ? <>, which <a href={hrefFor('image-sampling')}>{name('image-sampling')}</a> covers along with how to find the point by testing</> : <>, which <em>{name('image-sampling')}</em> covers along with how to find the point by testing</>}.</p>
+
+<h2 id="flow-matching">Flow matching: training for straighter paths</h2>
+
+<p>If paths were straight, one step would be enough. That is the idea behind <strong>flow matching</strong> and <strong>rectified flow</strong>, two closely related training methods published in 2022.</p>
+
+<p>Older diffusion models mix the example and the noise along a curve, by a schedule that shrinks the example while it adds noise. Flow matching mixes them along a straight line instead, as the toy does in Figure 2, and trains the network to output the direction along that line. Each training pair, on its own, is joined by a perfectly straight path.</p>
+
+<p>The paths you generate along are not straight, though. Many training lines pass through any one noisy point, heading for different examples, and the network can only learn the average of their directions. Near pure noise, that average points towards the middle of the data. So the toy’s runs in Figure 3 set off towards the middle and then turn outwards, although the toy was trained with flow matching.</p>
+
+<p>The rectified flow paper explains this with crossings. The straight training lines cross one another all the time. But at any point the trained model gives only one direction, so two generated paths can never pass through the same point heading different ways. Where training lines crossed, the generated paths have to bend apart instead.</p>
+
+<p>So straight training lines don’t make the paths straight, and they matter less than the name suggests. Imagine both kinds of model trained perfectly. A noise-predicting model run with the DDIM sampler and a flow model run with the simple sampler used here would then do the same thing. Ruiqi Gao and colleagues at Google DeepMind showed in 2024 that the two samplers are one calculation written two ways, apart from how the noise levels are spaced.</p>
+
+<p>The real differences come from what a network finds easy to learn. Near pure noise, there is almost no picture left in the mix. To get an estimate of the finished picture from a noise prediction, you divide by that tiny amount, so small errors in the prediction become large ones. A flow model’s output doesn’t have that weakness.</p>
+
+<p>When the team behind Stable Diffusion 3 compared training methods for images, rectified flow generally lost less quality than the others as the step count fell from 50 to 5. Plain rectified flow wasn’t the winner, though: it ranked behind an older noise-predicting setup at both 5 and 50 steps. Their best setting combined rectified flow with spending more of the training on middle noise levels.</p>
+
+<p>Paths straight enough for a single step take more work. The rectified flow paper’s answer is called <strong>reflow</strong>. Run the first model many times, note where each run started and where it ended, and train a second model on those pairs. Now the training lines join each noise point to the result the first model already gives it, so they rarely cross, and the second model learns nearly straight paths. Figure 9 does this with the toy.</p>
+
+<MotionFigure collection="ai-models/denoising" kind="straight" number={9} />
+
+<p>With one step, the straightened model put {counts.reflow[1]} of 300 runs into a cluster, where the first model put none. It did slightly worse at 50 steps, {counts.reflow[50]} against {counts.flow[50]}, because it learned from the first model’s results, errors included.</p>
+
+<p>The rectified flow paper found the same with small pictures, 32 pixels square. The first flow model’s one-step pictures were unusable. The straightened model’s were good, and after one further round of distillation they were the best then reported for a one-step diffusion or flow model.</p>
+
+<p>Reflow works like <strong>distillation</strong>, which trains a new model on what an existing model produces{has('training-stages') ? <> (<a href={hrefFor('training-stages')}>{name('training-stages')}</a> covers distillation in general)</> : ''}. Its authors keep the two apart, though. Distillation tries to copy what the first model does, while reflow makes a different model with straighter paths, which can then be distilled. Released few-step image models have mostly used other distillation methods than reflow:</p>
+
+<ul>
+  <li><strong>Progressive distillation</strong> (2022) trains a student to match two of its teacher’s steps in one, then repeats, halving the step count each round.</li>
+  <li><strong>Consistency models</strong> (2023) learn to jump from any point on a path straight to its end. They can be distilled from an existing model, or trained on their own without one.</li>
+  <li><strong>Adversarial diffusion distillation</strong> (2023) adds a second network that judges whether the student’s output looks real. It brought a large image model down to between one and four steps.</li>
+</ul>
+
+<p>You can see the split in released models. FLUX.1 [schnell] and FLUX.1 [dev], released by Black Forest Labs in 2024, are both rectified flow models of the same size. Their model cards, read in December 2026, say [schnell] was distilled with an adversarial method and runs in a handful of steps. The [dev] version’s published example runs for tens. Stable Diffusion 3.5 Large Turbo is likewise a distilled rectified flow model, made for a handful of steps. In both families, flow matching alone left the model needing many steps.</p>
+
+<p>As of late 2026, most released image models that work in a handful of steps were distilled from one that needs many. That isn’t a rule, though. Research models trained from scratch to work in one step exist, such as MeanFlow from 2025.</p>
+
+<h2 id="guidance">Classifier-free guidance: strengthening the condition</h2>
+
+<p>So far nothing has steered the toy towards particular clusters. An image model is steered by its prompt. The prompt goes in as an extra input at every step, and the network learns during training what difference it makes{has('conditioning') ? <>. <a href={hrefFor('conditioning')}>{name('conditioning')}</a> covers how inputs steer every kind of model</> : ''}.</p>
+
+<p>In practice, a model given its prompt this way often follows it only loosely. The usual fix is <strong>classifier-free guidance</strong>, described by Jonathan Ho and Tim Salimans in 2021. During training the prompt is left out some of the time and replaced with an empty input. In their experiments, leaving it out one time in ten or one in five worked about equally well, and half the time worked worse. The same network then learns to predict both with the prompt and without it.</p>
+
+<p>When generating, the sampler runs the network twice at each step, once with the prompt and once without. The difference between the two answers is what the prompt adds. The sampler takes the answer without the prompt and adds that difference multiplied by a number, the <strong>guidance scale</strong>. A scale of 1 gives back the answer with the prompt, as the model was trained. A larger scale goes further in the same direction, past anything the model would predict on its own.</p>
+
+<p>The toy version was trained with a label for half of its clusters, “top” for the three in the upper half, and with no label 15% of the time. Figure 10 asks it for “top” at different scales.</p>
+
+<MotionFigure collection="ai-models/denoising" kind="guidance" number={10} />
+
+<p>With no label, the runs spread over all six clusters. Asked for “top” at a scale of 1, {sum(counts.guidance[1])} of 300 runs end in a top cluster, spread over all three. At a scale of 4, {counts.guidance[4][1]} crowd into the single cluster furthest from the bottom ones, and the runs are pushed outwards. At 8, nearly half the runs overshoot the clusters altogether. At 16, every run overshoots, and none ends inside a cluster.</p>
+
+<p>The push is away from what the model would produce without the label, so it exaggerates whatever most separates “top” from the unlabelled answer, which in the toy is distance from the bottom clusters. A little of it makes outputs match the prompt more closely and look more typical of it. More of it makes them all alike. Too much drives them off the data entirely. Ho and Salimans measured this trade: as the scale rose, their samples became individually more convincing and collectively less varied.</p>
+
+<p>Figure 11 shows the same thing in the image model, with seed 11 throughout. A scale of 1 means no guidance at all.</p>
+
+<ImageRow number={11} folder="denoising" columns={4}
+  caption="The same prompt, seed and 30 steps at four guidance scales."
+  items={[
+    { name: 'scale1', label: 'Scale 1 (none)', text: 'A wooden table strewn with sprigs of greenery, sacking, a few small round fruits of mixed colours and some nuts. No bowl, and only one or two fruits that could be oranges.' },
+    { name: 'final', label: 'Scale 7.5', text: 'The photograph of oranges in a basket and a bowl, with a loose orange and a half orange on a plate, in natural colours.' },
+    { name: 'scale15', label: 'Scale 15', text: 'The same layout with fewer, larger oranges, and the basket has become a smooth bowl. The colours are deeper and the shadows darker.' },
+    { name: 'scale30', label: 'Scale 30', text: 'Still a bowl at the top right and large oranges below it, but in glaring orange against reddish wood. The contrast is harsh and the peel looks crunchy and over-sharpened.' },
+  ]} />
+
+<p>Without guidance the model drifts: there is a wooden table, and a few fruits, but no bowl of oranges. At 7.5 the picture matches the prompt. At 15 the same layout has fewer, bigger oranges and stronger colour. At 30 the layout still holds, but everything that says “oranges” has been turned up, the colour and the contrast are harsh, and the picture has stopped looking like a photograph. The Imagen paper reported the same saturation at large scales in 2022, and a 2023 study calls it over-exposure.</p>
+
+<p>Guidance also does different work at different points in a run. Early on, the push acts on the composition, because that is what the early steps decide. A strong push there herds every run towards the same few layouts, which is much of why high scales make pictures look alike. Late in the run, with the layout fixed, it changes little.</p>
+
+<p>Tuomas Kynkäänniemi and colleagues measured this in 2024. Guidance was harmful at high noise, largely unnecessary at low noise and useful only in between. Applying it only in that middle stretch gave better pictures with more variety.</p>
+
+<p>Running the network twice doubles the work at each step. How to choose a value, models that take guidance as an input, and how negative prompts reuse the run without the prompt are covered in {has('text-to-image-conditioning') ? <a href={hrefFor('text-to-image-conditioning')}>{name('text-to-image-conditioning')}</a> : <em>{name('text-to-image-conditioning')}</em>}.</p>
+
+<h2 id="video-3d-audio">The same loop in video, 3D and sound</h2>
+
+<p>Nothing above depends on the numbers being a picture. Most video models remove noise from a block of numbers that covers every frame at once, so the whole clip is generated together rather than frame by frame. Many 3D models remove noise from a compressed description of a shape, and some sound models do it for a stretch of audio. Each has the same three things to watch: what the early steps decide, how many steps are run, and how hard the condition is pushed.</p>
+
+<h2 id="using-this">What this changes when you use a model</h2>
+
+<ul>
+  <li><strong>Fix layout early and detail late.</strong> If the composition is wrong, change what acts on the first steps: the seed, the prompt or the starting picture. Changes that act only on the last steps won’t move objects.</li>
+  <li><strong>Read a blurred, smeared or unfinished picture as a sign of too few steps</strong> for that model and sampler, unless the model is distilled. Changing the count can change what is in the picture, not only how finished it looks, so settle it before you compare prompts or seeds.</li>
+  <li><strong>Treat a few-step model as a different model.</strong> A distilled model has learned to make long jumps; it isn’t its parent run with fewer steps, and it won’t behave like one.</li>
+  <li><strong>Read harsh colour, heavy contrast and every picture looking the same as a sign of too much guidance,</strong> and a picture that ignores half the prompt as a sign of too little.</li>
+  <li><strong>Change one thing at a time with the seed fixed.</strong> The starting noise decides so much of the result that comparing two settings on different seeds tells you little{has('judging-output') ? <>; <a href={hrefFor('judging-output')}>{name('judging-output')}</a> turns this into a method</> : ''}.</li>
+</ul>
+
+<p>Finding good step counts and guidance scales for a particular model by testing is covered in {has('image-sampling') ? <a href={hrefFor('image-sampling')}>{name('image-sampling')}</a> : <em>{name('image-sampling')}</em>} and {has('text-to-image-conditioning') ? <a href={hrefFor('text-to-image-conditioning')}>{name('text-to-image-conditioning')}</a> : <em>{name('text-to-image-conditioning')}</em>}.</p>
+
+<h2 id="where-the-numbers-come-from">Where the numbers come from</h2>
+
+<p>Every picture and number in this article comes from runs on 19 and 20 December 2026 on a four-core CPU with no graphics card.</p>
+
+<ul>
+  <li><strong>The toy models.</strong> The training data was six clusters of points, centred on a circle of radius 2, with each point drawn from a normal distribution with a spread of 0.15 around its centre. A run counts as ending in a cluster if it finishes within 0.45 of the centre, three times the spread. Each model was a small network of three hidden layers of 256 units, trained for 12,000 steps of 512 examples in PyTorch 2.16. The model mixed each example with noise along a straight line and predicted the direction from the noise to the example.</li>
+  <li><strong>Reflow.</strong> The straightened model was trained in the same way on 20,000 pairs of starting noise and end point from 200-step runs of the flow model.</li>
+  <li><strong>Guidance.</strong> The label was left out of 15% of training examples. Figure 10’s runs used 50 steps.</li>
+  <li><strong>The figures’ counts</strong> are out of 300 runs, all from the same starting noise. The percentages for 5, 10 and 50 steps used 2,000.</li>
+  <li><strong>The image runs</strong> used Stable Diffusion 1.5 in Diffusers 0.43, computing at 16-bit (bfloat16) precision from the model’s 32-bit weight files, with the DDIM sampler, a guidance scale of 7.5 unless stated, seed 11 and 512 by 512 pixels. The estimates in Figure 4 are the sampler’s predicted clean picture at each step, put through the model’s decoder. Figure 1 mixes the finished picture with random noise in pixels; the model itself adds noise to a compressed version.</li>
+  <li><strong>The step-count runs</strong> in Figure 8 used the “trailing” spacing, which starts every run at full noise; the other image runs used the software’s default (“leading”) spacing.</li>
+  <li><strong>The fresh-noise runs</strong> in Figure 6 took the model’s estimate after the stated step, added a new draw of noise (seed 101) at the strength the run had reached, and ran the remaining steps unchanged.</li>
+</ul>
+
+<p>The toy is tiny and its exact percentages are particular to these runs; another seed moves them by a few points. The patterns it shows are the ones the papers below report for image models.</p>
+
+<h2 id="sources">Sources and further reading</h2>
+
+<ul class="essay-sources">
+  <li>Ho, J., Jain, A. &amp; Abbeel, P. (2020). <a href="https://arxiv.org/abs/2006.11239">Denoising Diffusion Probabilistic Models</a>. NeurIPS 2020. Training a network to predict the added noise; the remark that large features appear first is in section 4.3.</li>
+  <li>Song, J., Meng, C. &amp; Ermon, S. (2021). <a href="https://arxiv.org/abs/2010.02502">Denoising Diffusion Implicit Models</a>. ICLR 2021. The DDIM sampler used here.</li>
+  <li>Dieleman, S. (2024). <a href="https://sander.ai/2024/09/02/spectral-autoregression.html">Diffusion is spectral autoregression</a>. Why noise hides fine detail first, and why generation runs from coarse to fine.</li>
+  <li>Lipman, Y., Chen, R. T. Q., Ben-Hamu, H., Nickel, M. &amp; Le, M. (2023). <a href="https://arxiv.org/abs/2210.02747">Flow Matching for Generative Modeling</a>. ICLR 2023.</li>
+  <li>Liu, X., Gong, C. &amp; Liu, Q. (2023). <a href="https://arxiv.org/abs/2209.03003">Flow Straight and Fast: Learning to Generate and Transfer Data with Rectified Flow</a>. ICLR 2023. Crossing paths, reflow, and the one-step results in table 1.</li>
+  <li>Esser, P. et al. (2024). <a href="https://arxiv.org/abs/2403.03206">Scaling Rectified Flow Transformers for High-Resolution Image Synthesis</a>. ICML 2024. The Stable Diffusion 3 paper; table 1 and figure 3 compare training methods at 5 to 50 steps.</li>
+  <li>Gao, R., Hoogeboom, E., Heek, J., De Bortoli, V., Murphy, K. P. &amp; Salimans, T. (2024). <a href="https://diffusionflow.github.io/">Diffusion Meets Flow Matching: Two Sides of the Same Coin</a>. Why the DDIM sampler and the flow sampler are the same calculation.</li>
+  <li>Salimans, T. &amp; Ho, J. (2022). <a href="https://arxiv.org/abs/2202.00512">Progressive Distillation for Fast Sampling of Diffusion Models</a>. ICLR 2022.</li>
+  <li>Song, Y., Dhariwal, P., Chen, M. &amp; Sutskever, I. (2023). <a href="https://arxiv.org/abs/2303.01469">Consistency Models</a>. ICML 2023. Consistency distillation and consistency training without a teacher.</li>
+  <li>Geng, Z., Deng, M., Bai, X., Kolter, J. Z. &amp; He, K. (2025). <a href="https://arxiv.org/abs/2505.13447">Mean Flows for One-step Generative Modeling</a>. One-step generation trained from scratch, with no distillation.</li>
+  <li>Sauer, A., Lorenz, D., Blattmann, A. &amp; Rombach, R. (2023). <a href="https://arxiv.org/abs/2311.17042">Adversarial Diffusion Distillation</a>.</li>
+  <li>Black Forest Labs. Model cards for <a href="https://huggingface.co/black-forest-labs/FLUX.1-schnell">FLUX.1 [schnell]</a> and <a href="https://huggingface.co/black-forest-labs/FLUX.1-dev">FLUX.1 [dev]</a>, read 19 December 2026.</li>
+  <li>Stability AI. <a href="https://huggingface.co/stabilityai/stable-diffusion-3.5-large-turbo">Stable Diffusion 3.5 Large Turbo</a> model card, read 19 December 2026.</li>
+  <li>Ho, J. &amp; Salimans, T. (2022). <a href="https://arxiv.org/abs/2207.12598">Classifier-Free Diffusion Guidance</a>. First presented at a NeurIPS 2021 workshop.</li>
+  <li>Saharia, C. et al. (2022). <a href="https://arxiv.org/abs/2205.11487">Photorealistic Text-to-Image Diffusion Models with Deep Language Understanding</a>. NeurIPS 2022. The Imagen paper; saturated pictures at large guidance scales.</li>
+  <li>Kynkäänniemi, T., Aittala, M., Karras, T., Laine, S., Aila, T. &amp; Lehtinen, J. (2024). <a href="https://arxiv.org/abs/2404.07724">Applying Guidance in a Limited Interval Improves Sample and Distribution Quality in Diffusion Models</a>. NeurIPS 2024.</li>
+  <li>Lin, S., Liu, B., Li, J. &amp; Yang, X. (2024). <a href="https://arxiv.org/abs/2305.08891">Common Diffusion Noise Schedules and Sample Steps are Flawed</a>. WACV 2024. Step schedules that don’t start at full noise, over-exposure at high guidance, and corrections for both.</li>
+  <li>Rombach, R. et al. (2022). <a href="https://arxiv.org/abs/2112.10752">High-Resolution Image Synthesis with Latent Diffusion Models</a>. CVPR 2022. The design behind Stable Diffusion; the weights used here are <a href="https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5">Stable Diffusion 1.5</a>.</li>
+</ul>
