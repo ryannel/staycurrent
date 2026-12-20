@@ -13,7 +13,7 @@ export const DEFAULTS = {
   maxAgents: 4,
   maxBuilds: 2,
   budgetUsd: null,
-  gateRules: ['dense-prose'],
+  gateRules: [],
   previewPortBase: 4600,
   worktreeRoot: '../staycurrent-worktrees',
   commit: true,
@@ -21,22 +21,45 @@ export const DEFAULTS = {
   push: false,
   commitTrailer: '',
   agent: {
-    command: 'claude',
-    model: 'opus',
+    command: 'agy',
+    model: 'gemini-4-neon-high',
+    effort: null,
     timeoutMinutes: 90,
-    permissionMode: 'acceptEdits',
+    permissionMode: 'accept-edits',
+    dangerouslySkipPermissions: false,
     allowedTools: ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Skill', 'Agent', 'TodoWrite'],
     reviewerDisallowedTools: ['Edit', 'Write', 'NotebookEdit'],
     maxBudgetUsdPerJob: null,
   },
+  agents: {
+    review: { model: 'gemini-4-carbon-high' },
+    confirm: { model: 'gemini-4-carbon-high' },
+    adjudicate: { model: 'gemini-4-carbon-high' },
+    'collection-read': { model: 'gemini-4-carbon-high' },
+  },
 };
+
+// Resolves the agent settings for a job ("write", "review:reader", …), layering any
+// stage-level and exact-job overrides from config.agents onto config.agent.
+export function agentFor(config, job) {
+  const kind = job.split(':')[0];
+  return { ...config.agent, ...config.agents?.[kind], ...config.agents?.[job] };
+}
 
 export function loadCommission(dir, root = process.cwd()) {
   const commissionDir = resolve(root, dir);
   const file = join(commissionDir, 'authoring.json');
   if (!existsSync(file)) throw new Error(`No authoring.json in ${dir}`);
   const raw = JSON.parse(readFileSync(file, 'utf8'));
-  const config = { ...DEFAULTS, ...raw, agent: { ...DEFAULTS.agent, ...raw.agent }, scope: { ...DEFAULTS.scope, ...raw.scope } };
+  const sameHost = !raw.agent?.command || raw.agent.command === DEFAULTS.agent.command;
+  const baseAgents = sameHost ? DEFAULTS.agents : {};
+  const config = {
+    ...DEFAULTS,
+    ...raw,
+    agent: { ...DEFAULTS.agent, ...raw.agent },
+    agents: { ...baseAgents, ...raw.agents },
+    scope: { ...DEFAULTS.scope, ...raw.scope },
+  };
   for (const k of ['collection', 'plan', 'collectionSlug', 'previewFlag']) {
     if (!config[k]) throw new Error(`authoring.json needs "${k}"`);
   }

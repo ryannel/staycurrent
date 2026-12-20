@@ -22,8 +22,8 @@ export default {
     'raw-colour': 'error',
     'viewport-width': 'error',
     'css-balanced': 'error',
-    // Limits measured on human-written explainers; see the rule's header.
-    'dense-prose': ['warn', { sentence: 45, paragraph: 33, paragraphWords: 90 }],
+    // Disabled by default: enforcing a word/comma ceiling pushed writers into choppy, uniform paragraphs.
+    'dense-prose': 'off',
   },
   // Pages a rule deliberately doesn't apply to, with the reason.
   exceptions: {

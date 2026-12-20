@@ -4,7 +4,8 @@ import { mkdtempSync, writeFileSync, openSync, existsSync, mkdirSync, symlinkSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
-import { sh, agentProcess, clearAgentFiles, leftoverProcesses } from '../lib/executors.mjs';
+import { sh, agentProcess, clearAgentFiles, leftoverProcesses, agentInvocation, parseAgentOutput } from '../lib/executors.mjs';
+import { DEFAULTS, agentFor } from '../lib/commission.mjs';
 
 test('a command that exits without reading its input does not throw', async () => {
   const runs = await Promise.all(Array.from({ length: 20 }, () => sh('true', [], { input: 'x'.repeat(1 << 20) })));
@@ -43,4 +44,52 @@ test('leftover processes are those working in, or started from, the worktree', (
   fake(103, '/w/ai-index-two', 'node astro.js preview');
   fake(104, '/repo', 'node scripts/authoring/run.mjs run');
   assert.deepEqual(leftoverProcesses('/w/ai-index', proc).sort(), [101, 102]);
+});
+
+test('agentFor layers stage and exact-job overrides onto the default agent', () => {
+  const cfg = {
+    agent: { ...DEFAULTS.agent },
+    agents: { ...DEFAULTS.agents, 'review:reader': { command: 'claude', model: 'sonnet' } },
+  };
+  assert.equal(agentFor(cfg, 'write').model, 'gemini-4-neon-high');
+  assert.equal(agentFor(cfg, 'review:practitioner').model, 'gemini-4-carbon-high');
+  assert.equal(agentFor(cfg, 'review:reader').command, 'claude');
+  assert.equal(agentFor(cfg, 'review:reader').model, 'sonnet');
+});
+
+test('agentInvocation builds agy and claude command lines cleanly', () => {
+  const schema = { type: 'object', required: ['ok'] };
+  const agy = agentInvocation({ command: 'agy', model: 'gemini-4-neon-high', permissionMode: 'accept-edits' }, { prompt: 'Write it', schema });
+  assert.equal(agy.cmd, 'agy');
+  assert.equal(agy.input, '');
+  assert.equal(agy.args[0], '-p');
+  assert.equal(agy.args[1], 'Write it');
+  assert.ok(agy.args.includes('--model') && agy.args.includes('gemini-4-neon-high'));
+  assert.ok(agy.args.includes('--settings') && agy.args.includes('{"agentMode":"accept-edits"}'));
+  assert.equal(agy.env.AGY_CLI_DISABLE_AUTO_UPDATE, 'true');
+  assert.equal(agy.env.GEMINI_API_KEY, undefined);
+
+  const claude = agentInvocation({ ...DEFAULTS.agent, command: 'claude', model: 'sonnet', permissionMode: 'acceptEdits' }, { prompt: 'Review it', schema, reviewer: true });
+  assert.equal(claude.cmd, 'claude');
+  assert.equal(claude.input, 'Review it');
+  assert.ok(claude.args.includes('--disallowedTools'));
+});
+
+test('parseAgentOutput handles agy and claude envelopes', () => {
+  const agyOk = parseAgentOutput({ command: 'agy' }, JSON.stringify({ status: 'SUCCESS', response: '{"ok":true}', structured_output: { ok: true }, usage: { input_tokens: 10 } }));
+  assert.equal(agyOk.parsed, true);
+  assert.equal(agyOk.ok, true);
+  assert.deepEqual(agyOk.structured_output, { ok: true });
+
+  const agyFallback = parseAgentOutput({ command: 'agy' }, `warning line\n${JSON.stringify({ status: 'SUCCESS', response: '{"ok":true}' })}`);
+  assert.equal(agyFallback.ok, true);
+  assert.deepEqual(agyFallback.structured_output, { ok: true });
+
+  const agyErr = parseAgentOutput({ command: 'agy' }, JSON.stringify({ status: 'ERROR', error: 'quota' }));
+  assert.equal(agyErr.parsed, true);
+  assert.equal(agyErr.ok, false);
+
+  const claudeOk = parseAgentOutput({ command: 'claude' }, JSON.stringify({ subtype: 'success', is_error: false, total_cost_usd: 1.5, structured_output: { ok: true } }));
+  assert.equal(claudeOk.ok, true);
+  assert.equal(claudeOk.cost, 1.5);
 });

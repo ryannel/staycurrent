@@ -18,7 +18,7 @@ when the environment variable `{{previewFlag}}` is `1`, in the way
 {{infrastructure}}
 
 Before you finish, run `{{previewFlag}}=1 pnpm build` in the worktree and fix what it reports
-for your pages, including `dense-prose` warnings on them.
+for your pages.
 
 Report `complete` with the draft's page path, or `blocked` only for a question that only the
 owner can answer, with the question.

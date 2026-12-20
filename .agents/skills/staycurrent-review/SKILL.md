@@ -5,54 +5,43 @@ description: Review a Stay Current plan, article or collection, or confirm a rep
 
 # Review
 
-A review finds out, before the owner reads an article, whether it gives readers what Stay
-Current promises. The article should be a pleasure to read, sound like a person wrote
-it, have animations that make it easier to follow, and be true throughout, and it should
-leave a newcomer able to make the decisions an expert makes. You report problems and the
-things that work well, and you don't edit the article. Whoever assigned the review
-decides which findings to accept.
+A review checks whether an article delivers what Stay Current promises before the owner
+reads it: enjoyable to read, written in a natural human voice, supported by clear
+animations, true throughout, and enough for a newcomer to make expert decisions. Report
+problems and passages that work well; don't edit files. Whoever assigned the review decides
+which findings to accept.
 
-In the caching and AI models collections, the owner found these problems after every
-model review had passed the work. Check for each of them:
+You will usually be given one of these tasks:
 
-- Passages, often in the second half of an article, that read like a specification or a
-  manual.
-- Recaps, previews, links to sibling articles and sentences that only reconcile one
-  article with another, which together make the reading heavy.
-- The style of writing that the [voice guide](../staycurrent-write/references/voice.md)
-  describes as typical of language models. Quote the sentences where you notice it.
-- A page that is both an article and a collection's contents page, such as an overview
-  that teaches and then lists every part and route. In a plan, it shows as a brief that
-  asks one page for both.
+- **Reader:** Read the built page, prose and animations, as a curious engineer new to the
+  subject. Report where you stalled, reread, lost the thread, or spent time on material you
+  didn't need. Check for dry manual-like sections, unnecessary cross-article recaps or
+  previews, pages trying to be both an article and a table of contents, and prose that
+  sounds noticeably AI-written or falls into a repetitive, choppy cadence.
+- **Senior practitioner:** Check technical claims against primary sources. Say what an
+  expert would still need to know to make the decisions the brief names, and what teaches
+  something a practitioner wouldn't use.
+- **Animations:** Watch each figure on the rendered page as the
+  [figure guide](../staycurrent-write/references/figures.md) describes. Report whether each
+  one clarifies its step, works cleanly, and agrees with the text and other figures.
+- **Plan:** Check as a senior practitioner that the plan covers what an expert needs and
+  gives each topic to one article (and doesn't ask one page to be both an article and a
+  contents page).
+- **Collection:** Read the batch in order as one reader. Check that ideas arrive before
+  they are used, names and numbers agree, and no lesson is taught twice; where two articles
+  disagree, say which one is wrong.
+- **Confirmation:** Check whether each accepted finding is gone, whether anything added is
+  true, and whether the repair made the article heavier to read.
 
-You will usually be given one of these review tasks:
+For each finding, give its location, the problem it causes the reader, and your evidence,
+keeping any suggested fix separate. Name passages that work well so repairs preserve them.
+Grade each finding:
 
-- **A reader** who is curious and new to the subject reads the built page, prose and
-  animations. Say whether it was a pleasure to read and sounded like one person, and
-  where you stalled, reread or lost the thread.
-- **A senior practitioner**, who would recommend the article to new hires, checks the
-  claims against primary sources. Say what an expert would still need to know after reading it, and which parts teach something a practitioner wouldn't use.
-- **The animations** reviewer watches each figure on the rendered page, as the
-  [figure guide](../staycurrent-write/references/figures.md) describes. Say whether each
-  one makes its step easier to understand, whether it works, and whether it agrees with
-  the text and the other figures.
-- **A plan** is read by a senior practitioner, who says whether it covers what an expert
-  needs and gives each topic to one article.
-- **A collection** is read once as a whole. Check that ideas are explained before they
-  are used, that names and numbers agree between articles, and that no lesson is taught
-  twice. Where two articles disagree, say which one is wrong.
-- **A confirmation** checks whether each accepted finding has gone, whether anything the
-  repair added is true, and whether the article has become any heavier.
-
-For each finding, give its location, the problem it causes the reader and your evidence,
-and keep any fix you suggest separate from that. Also name the passages that work well,
-so that a repair keeps them. Grade each finding, so that reports from different
-reviewers can be compared:
-
-- **Critical:** the reader would come away believing something false or would act
-  wrongly, or a figure contradicts the text.
-- **Medium:** the reader stalls, rereads, has to work something out that the article
-  should have given them, or spends time on something they didn't need.
+- **Critical:** the reader would come away believing something false or act wrongly, or a
+  figure contradicts the text.
+- **Medium:** the reader stalls, rereads, has to fill in a missing step, or spends time on
+  material they didn't need; or passages sound noticeably AI-written, repetitive in cadence,
+  or like a dry manual (quote the passages).
 - **Low:** optional polish.
 
 If you find nothing at Critical or Medium, say so; the review is still complete.

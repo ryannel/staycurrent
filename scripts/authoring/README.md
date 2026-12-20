@@ -7,10 +7,10 @@ when work is done.
 - **The script owns the state.** Every piece of work (the plan, each article, each batch)
   has a stage in `authoring/state.json`. Only the state machine in `lib/machine.mjs` moves
   it, and only the machine marks it done.
-- **Agents do the work, fresh each time.** Each job runs as a new `claude -p` session with
-  the editorial skills and a brief built from `prompts/`. Agents report in a fixed shape
-  (`lib/schemas.mjs`), checked twice: by the CLI and again by the script. A malformed
-  report is run again, then escalated, never read generously.
+- **Agents do the work, fresh each time.** Each job runs as a new `agy -p` or `claude -p`
+  session with the editorial skills and a brief built from `prompts/`. Agents report in a
+  fixed shape (`lib/schemas.mjs`), checked twice: by the CLI and again by the script. A
+  malformed report is run again, then escalated, never read generously.
 - **Reviewers are independent.** Each review perspective is a separate agent that sees the
   work, the brief and the owner's rules, but no other review and no opinion of the work.
   Confirmation is done by a different fresh agent.
@@ -34,7 +34,7 @@ Batch:    waiting → checking → reading → repairs → done
   written against its parent's final text. Siblings run in parallel.
 - **Writing** happens in a separate git worktree per article, on its own branch. **Checking**
   builds the worktree with the draft-preview flag, confirms the draft page exists, and
-  applies the gate rules (by default `dense-prose`) to the article's own pages. A failure
+  applies any configured `gateRules` (none by default) to the article's own pages. A failure
   goes back to the writer as a **fix**, not as a review round.
 - **Reviewing** runs every perspective in `authoring.json` (reader, practitioner,
   animations and scope by default). With no accepted findings the article is merged;
@@ -75,9 +75,11 @@ node scripts/authoring/run.mjs scope  docs/article-work/<commission>
 
 ## Models
 
-Every agent uses `agent.model` (Opus by default) at its default effort, with no `--effort`
-flag. When the owner tested this, Sonnet and Opus at low effort both missed the style of
-writing the voice guide describes.
+By default, writing and repair jobs run on `agy` with `gemini-4-neon-high`, and review,
+confirmation, adjudication and collection-read jobs run on `agy` with
+`gemini-4-carbon-high`. `authoring.json` can override the default in `agent` or per job in
+`agents` (by stage name such as `review`, or by exact job such as `review:reader`), and
+supports both `agy` and `claude`.
 
 ## A commission's files
 

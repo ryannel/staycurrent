@@ -1,10 +1,74 @@
-// The real executors: agents run as fresh `claude -p` sessions; checks, merges and
-// worktrees run locally. Each returns an outcome for the machine.
+// The real executors: agents run as fresh `agy -p` or `claude -p` sessions; checks,
+// merges and worktrees run locally. Each returns an outcome for the machine.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, readlinkSync, openSync, closeSync, statSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { agentFor } from './commission.mjs';
 import { schemaFor, validate } from './schemas.mjs';
 import { buildJob, worktreeFor, AGENT_JOBS } from './jobs.mjs';
+
+export const isAgy = (command = '') => /(^|\/)agy$/.test(command);
+
+// Strip API-key variables so `agy` uses the signed-in plan and never bills an API account.
+const AGY_STRIP_ENV = new Set(['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'AGY_ADC_AUTH', 'GOOGLE_GEMINI_BASE_URL', 'GOOGLE_APPLICATION_CREDENTIALS']);
+
+export function agyEnv(base = process.env) {
+  const env = Object.fromEntries(Object.entries(base).filter(([k]) => !AGY_STRIP_ENV.has(k)));
+  env.AGY_CLI_DISABLE_AUTO_UPDATE = 'true';
+  return env;
+}
+
+// Turns an agent config and job inputs into the CLI arguments, stdin and environment.
+export function agentInvocation(a, { prompt, schema, reviewer = false }) {
+  if (isAgy(a.command)) {
+    const args = ['-p', prompt, '--output-format', 'json', '--json-schema', JSON.stringify(schema)];
+    if (a.model) args.push('--model', a.model);
+    if (a.effort) args.push('--effort', a.effort);
+    const mode = String(a.permissionMode ?? '').toLowerCase();
+    if (a.dangerouslySkipPermissions || mode === 'skip-permissions') args.push('--dangerously-skip-permissions');
+    // agy refuses `--mode auto` before sign-in finishes (#1787); `--settings` is honoured in print mode.
+    else if (mode && mode !== 'turbo') args.push('--settings', JSON.stringify({ agentMode: mode }));
+    return { cmd: a.command, args, input: '', env: agyEnv() };
+  }
+  const args = ['-p', '--output-format', 'json', '--model', a.model, '--json-schema', JSON.stringify(schema), '--permission-mode', a.permissionMode];
+  if (a.effort) args.push('--effort', a.effort);
+  if (a.maxBudgetUsdPerJob) args.push('--max-budget-usd', String(a.maxBudgetUsdPerJob));
+  if (reviewer && a.reviewerDisallowedTools?.length) args.push('--disallowedTools', ...a.reviewerDisallowedTools);
+  if (a.allowedTools?.length) args.push('--allowedTools', ...a.allowedTools);
+  return { cmd: a.command, args, input: prompt, env: process.env };
+}
+
+function parseJsonEnvelope(stdout) {
+  const trimmed = String(stdout ?? '').trim();
+  if (!trimmed) return null;
+  try { return JSON.parse(trimmed); } catch { /* fall through to last JSON line */ }
+  const lines = trimmed.split('\n').reverse();
+  for (const line of lines) {
+    const s = line.trim();
+    if (!s.startsWith('{')) continue;
+    try { return JSON.parse(s); } catch { /* keep looking */ }
+  }
+  return null;
+}
+
+export function parseAgentOutput(a, stdout) {
+  const out = parseJsonEnvelope(stdout);
+  if (!out || typeof out !== 'object') return { parsed: false, cost: 0 };
+  if (isAgy(a.command)) {
+    const status = String(out.status ?? '').toUpperCase();
+    let structured = out.structured_output;
+    if (structured == null && typeof out.response === 'string') {
+      try { structured = JSON.parse(out.response); } catch { /* schema validation will catch */ }
+    }
+    const ok = status === 'SUCCESS' && !out.error;
+    const error = ok ? null : `agent ended with ${status || 'error'}: ${String(out.error ?? out.response ?? '').slice(0, 500)}`;
+    return { parsed: true, ok, error, cost: 0, structured_output: structured, result: out.response ?? out.error, usage: out.usage };
+  }
+  const cost = out.total_cost_usd ?? 0;
+  const ok = !out.is_error && out.subtype === 'success';
+  const error = ok ? null : `agent ended with ${out.subtype}: ${String(out.result ?? '').slice(0, 500)}`;
+  return { parsed: true, ok, error, cost, structured_output: out.structured_output, result: out.result, usage: out.usage };
+}
 
 export function sh(cmd, args, { cwd, env, input, timeoutMs } = {}) {
   return new Promise((resolve) => {
@@ -27,7 +91,7 @@ const readIf = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
 
 // Runs an agent with its output in files, so that its result outlives the driver. If an
 // agent started by an earlier driver is still running, waits for it and takes its result.
-export async function agentProcess(base, cmd, args, { cwd, input, timeoutMs }) {
+export async function agentProcess(base, cmd, args, { cwd, input, timeoutMs, env, beforeSpawn } = {}) {
   const files = { out: `${base}.out`, err: `${base}.err`, pid: `${base}.pid` };
   if (existsSync(files.pid)) {
     const pid = Number(readFileSync(files.pid, 'utf8'));
@@ -39,9 +103,10 @@ export async function agentProcess(base, cmd, args, { cwd, input, timeoutMs }) {
     }
     return { code: timedOut ? 'timeout' : 'adopted', stdout: readIf(files.out), stderr: readIf(files.err), adopted: true, files };
   }
+  if (beforeSpawn) await beforeSpawn();
   const out = openSync(files.out, 'w'), err = openSync(files.err, 'w');
   const r = await new Promise((resolve) => {
-    const child = spawn(cmd, args, { cwd, env: process.env, stdio: ['pipe', out, err] });
+    const child = spawn(cmd, args, { cwd, env: env ?? process.env, stdio: ['pipe', out, err] });
     writeFileSync(files.pid, String(child.pid));
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; child.kill('SIGTERM'); setTimeout(() => child.kill('SIGKILL'), 10000); }, timeoutMs);
@@ -91,6 +156,7 @@ export function createExecutors(commission) {
   // The commit trailer can come from the environment, so session details stay out of the repo.
   const trailer = process.env.AUTHORING_COMMIT_TRAILER ?? config.commitTrailer;
   const mainLock = lock();
+  const agyStartLock = lock();
   const builds = semaphore(config.maxBuilds);
   let mainBranch = null;
   const branch = async () => (mainBranch ??= (await sh('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: paths.root })).stdout.trim());
@@ -162,23 +228,25 @@ export function createExecutors(commission) {
       }
     }
     const schema = schemaFor(j.job, spec.schemaContext);
-    const a = config.agent;
-    const args = ['-p', '--output-format', 'json', '--model', a.model, '--json-schema', JSON.stringify(schema), '--permission-mode', a.permissionMode];
-    if (a.maxBudgetUsdPerJob) args.push('--max-budget-usd', String(a.maxBudgetUsdPerJob));
-    if (spec.reviewer && a.reviewerDisallowedTools.length) args.push('--disallowedTools', ...a.reviewerDisallowedTools);
-    args.push('--allowedTools', ...a.allowedTools);
+    const a = agentFor(config, j.job);
     const started = Date.now();
     const pendingDir = join(paths.logsDir, 'pending');
     mkdirSync(pendingDir, { recursive: true });
     const base = join(pendingDir, `${j.key.replace('@', '_')}-${j.job.replace(':', '-')}-${j.phase}${j.round}`);
     let prompt = spec.prompt;
     if (j.job === 'write' && spec.worktree && !existsSync(`${base}.pid`)) prompt += await earlierWork(spec.worktree);
-    let r = await agentProcess(base, a.command, args, { cwd: spec.cwd, input: prompt, timeoutMs: a.timeoutMinutes * 60e3 });
+    // Two `agy -p` runs starting at the same instant can collide on agy's shared data folder (#1884).
+    const beforeSpawn = isAgy(a.command) ? () => agyStartLock(() => sleep(2000)) : null;
+    const runOnce = (p) => {
+      const inv = agentInvocation(a, { prompt: p, schema, reviewer: !!spec.reviewer });
+      return agentProcess(base, inv.cmd, inv.args, { cwd: spec.cwd, input: inv.input, env: inv.env, timeoutMs: a.timeoutMinutes * 60e3, beforeSpawn });
+    };
+    let r = await runOnce(prompt);
     if (r.adopted && !r.stdout.trim()) {
       // The earlier agent ended with no result to take: start again from the work it left.
       clearAgentFiles(r.files);
       if (j.job === 'write' && spec.worktree) prompt = spec.prompt + await earlierWork(spec.worktree);
-      r = await agentProcess(base, a.command, args, { cwd: spec.cwd, input: prompt, timeoutMs: a.timeoutMinutes * 60e3 });
+      r = await runOnce(prompt);
     }
     // A preview server the agent left running would hold the port for the next job. A
     // worktree's writer or repairer works alone there, so anything still tied to the
@@ -188,25 +256,24 @@ export function createExecutors(commission) {
       for (const pid of leftoverProcesses(spec.worktree.path)) { try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ } }
     }
 
-    let out = null;
-    try { out = JSON.parse(r.stdout); } catch { /* reported below */ }
-    const cost = out?.total_cost_usd ?? 0;
+    const parsed = parseAgentOutput(a, r.stdout);
+    const cost = parsed.cost ?? 0;
     const n = String(++runCount).padStart(4, '0');
     mkdirSync(paths.logsDir, { recursive: true });
     writeFileSync(join(paths.logsDir, `${n}-${j.key.replace('@', '_')}-${j.job.replace(':', '-')}.json`), JSON.stringify({
-      job: j, cwd: spec.cwd, seconds: Math.round((Date.now() - started) / 1000), exit: r.code, cost, adopted: !!r.adopted,
-      prompt, result: out?.result, structured_output: out?.structured_output, stderr: tail(r.stderr, 80),
+      job: j, command: a.command, model: a.model, cwd: spec.cwd, seconds: Math.round((Date.now() - started) / 1000), exit: r.code, cost, usage: parsed.usage, adopted: !!r.adopted,
+      prompt, result: parsed.result, structured_output: parsed.structured_output, stderr: tail(r.stderr, 80),
     }, null, 2));
 
     clearAgentFiles(r.files);
     if (r.code === 'timeout') return { ok: false, cost, error: `timed out after ${a.timeoutMinutes} minutes` };
-    if (!out) return { ok: false, cost, error: `no JSON result (exit ${r.code}): ${tail(r.stderr || r.stdout, 20)}` };
-    if (out.is_error || out.subtype !== 'success') return { ok: false, cost, error: `agent ended with ${out.subtype}: ${String(out.result ?? '').slice(0, 500)}` };
-    const errors = validate(schema, out.structured_output);
+    if (!parsed.parsed) return { ok: false, cost, error: `no JSON result (exit ${r.code}): ${tail(r.stderr || r.stdout, 20)}` };
+    if (!parsed.ok) return { ok: false, cost, error: parsed.error };
+    const errors = validate(schema, parsed.structured_output);
     if (errors.length) return { ok: false, cost, error: `report does not match its schema: ${errors.slice(0, 10).join('; ')}` };
     if (spec.worktree) await commitAll(spec.worktree.path, `authoring: ${j.key} ${j.job} (work the agent left uncommitted)`);
     else if (!spec.reviewer) await mainLock(() => commitAll(paths.root, `authoring: ${j.key} ${j.job}`, [config.plan, config.reference, config.sources].filter(Boolean)));
-    return { ok: true, cost, data: out.structured_output };
+    return { ok: true, cost, data: parsed.structured_output };
   }
 
   async function checks(j, state) {
