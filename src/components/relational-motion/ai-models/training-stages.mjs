@@ -40,30 +40,42 @@ const stages = [
   { name: 'Preference training', after: 'Leans towards replies people chose', items: [['unique_list', '--teal', 'chosen', true], ['Sure! Here are five…', '--coral', 'rejected']] },
   { name: 'Reinforcement learning on checkable tasks', short: 'RL on checkable tasks', after: 'Works a problem through to an answer that passes', items: [['17 × 24 = ?'], '→', ['… 408', '--blue'], '→', ['checked: right', '--teal', '', true]] },
 ];
+// Each row's height comes from its content: chips can wrap on phones, and so can the
+// behaviour line, so rows are laid out top to bottom rather than at fixed heights.
+function stageRows(small) {
+  const W = small ? 440 : 760, left = small ? 50 : 72, size = small ? 16 : 17;
+  let y = 124;
+  return stages.map(stage => {
+    const yy = y;
+    const { lines } = chipRow(left, yy + 20, stage.items, size, W - 16);
+    const labelled = stage.items.some(item => item !== '→' && item[2]);
+    const afterY = yy + 82 + (labelled ? 16 : 0) + (lines - 1) * 50;
+    const words = `Afterwards: ${stage.after.toLowerCase()}`;
+    // Phones wrap the longer behaviour lines after about 38 characters.
+    const cut = small && words.length > 40 ? words.lastIndexOf(' ', 38) : -1;
+    y = afterY + (cut > 0 ? 24 : 0) + 78;
+    return { stage, yy, afterY, words, cut };
+  });
+}
 function stagesScene(t, small) {
   const W = small ? 440 : 760;
-  const rowY = small ? [128, 290, 530, 720] : [124, 290, 456, 622];
-  const H = small ? 960 : 790;
+  const rows = stageRows(small);
+  const endY = rows[rows.length - 1].afterY + (rows[rows.length - 1].cut > 0 ? 24 : 0) + 58;
+  const H = endY + 40;
   const spine = small ? 26 : 40, left = small ? 50 : 72;
-  const startY = small ? 40 : 40, endY = H - 40;
+  const startY = 40;
   let s = line(`M${spine} ${startY + 14}V${endY - 16}`, '--color-rule-strong');
   s += text(left, startY + 7, 'Random weights', 20, '--color-text-secondary', 'start');
   // The model travels down the spine; each stage appears as the model reaches it.
   const travel = phase(t, .04, .9);
   const y = startY + (endY - startY) * ease(travel);
-  stages.forEach((stage, i) => {
-    const arrive = (rowY[i] - 30 - startY) / (endY - startY);
+  rows.forEach(({ stage, yy, afterY, words, cut }) => {
+    const arrive = (yy - 30 - startY) / (endY - startY);
     const shown = ease(phase(ease(travel), arrive - .04, arrive + .06));
     if (shown <= 0) return;
-    const yy = rowY[i];
     let row = disc(spine, yy - 30, '--color-rule-strong', 5);
     row += text(left, yy - 24, small && stage.short ? stage.short : stage.name, 20, '--color-text', 'start');
-    const chips = chipRow(left, yy + 20, stage.items, small ? 16 : 17, W - 16);
-    row += chips.s;
-    const afterY = yy + 82 + (chips.lines - 1) * 50;
-    const words = `Afterwards: ${stage.after.toLowerCase()}`;
-    // Phones wrap the longer behaviour lines after about 38 characters.
-    const cut = small && words.length > 40 ? words.lastIndexOf(' ', 38) : -1;
+    row += chipRow(left, yy + 20, stage.items, small ? 16 : 17, W - 16).s;
     row += cut > 0
       ? text(left, afterY, words.slice(0, cut), 17, '--color-text-secondary', 'start') + text(left, afterY + 24, words.slice(cut + 1), 17, '--color-text-secondary', 'start')
       : text(left, afterY, words, small ? 17 : 18, '--color-text-secondary', 'start');
@@ -131,7 +143,7 @@ function numbersScene(t, small, v = 'instruct') {
     s += text(x, base + 28, String(i + 1), 18);
     // A value label that would sit on the 10% line moves just above it.
     let ly = base - h - 10;
-    if (Math.abs(ly - (base - .1 * scale)) < 14) ly = base - .1 * scale - 10;
+    if (Math.abs(ly - (base - .1 * scale)) < 18) ly = base - .1 * scale - 16;
     if (grow > .98) s += text(x, ly, pct(p), small ? 14 : 16, '--color-text');
   });
   // A fair pick would give every number 10%.
@@ -146,7 +158,7 @@ function numbersScene(t, small, v = 'instruct') {
 
 // Figure 4: what a small model is trained to match for the first token of the reply.
 // The teacher is Qwen2.5-1.5B-Instruct; its own reply was "deduplicate_list".
-const teacher = [['ded', .2534], ['` (backtick)', .2246], ['unique', .1623], ['" (quote)', .1463], ['remove', .1378]];
+const teacher = [['ded', .2558], ['` (backtick)', .2258], ['unique', .1601], ['" (quote)', .1458], ['remove', .1369]];
 function distilScene(t, small, v = 'probs') {
   const W = small ? 440 : 760, H = small ? 590 : 400;
   const M = small ? [220, 96] : [130, 190];
@@ -190,7 +202,7 @@ export const scenes = {
     { ...actions([['probs', 'Teacher’s probabilities'], ['reply', 'Teacher’s reply']]),
       altFor: v => v === 'reply'
         ? 'Trained on the teacher’s reply, deduplicate_list, the student’s target for the first token is ded at 100% and every other token at 0%.'
-        : 'Trained on the teacher’s probabilities, the student’s target for the first token is ded 25%, a backtick 22%, unique 16%, a quotation mark 15% and remove 14%, with the rest spread over other tokens.' }),
+        : 'Trained on the teacher’s probabilities, the student’s target for the first token is ded 26%, a backtick 23%, unique 16%, a quotation mark 15% and remove 14%, with the rest spread over other tokens.' }),
 };
 // The written-out figure describes every variant, since it doesn't change with the tabs.
 for (const scene of Object.values(scenes)) if (!scene.alt && scene.altFor) scene.alt = scene.actions.map(a => scene.altFor(a.value)).join(' ');
