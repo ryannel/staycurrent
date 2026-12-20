@@ -1,8 +1,12 @@
 # Tree format
 
-A collection's plan is a list of articles. Each has a `key`, a `title`, its `parent`
-(null for the root) and a `brief`, and the collection gives a `reading_order`. Readers see the titles and find articles by searching, so use the terms people in the field already use; the
-writer polishes the final wording.
+A collection plan is a YAML file validated by `loadPlan` in
+`scripts/authoring/lib/commission.mjs`. At the top level it sets `title`, `example` (the
+path to the collection's `-example.md` or `-reference.md` file), `reading_order`, and
+`articles`. Each entry in `articles` requires `key`, `title`, `parent`, integer `batch`
+(`1` for a single-batch collection), and `brief`.
+
+Use ordinary, searchable titles from the field; the writer can refine final wording.
 
 ```yaml
 title: Relational indexes
@@ -11,19 +15,27 @@ reading_order: [indexes, index-maintenance]
 articles:
   - key: indexes
     parent: null
+    batch: 1
     title: Indexes
-    brief: How an index finds rows, when a covering index helps, and what an index costs
-      on every write. Leaves building, rebuilding and removing indexes to Maintaining
+    brief: >-
+      How B-tree indexes find rows, when a covering index helps, and what an index costs
+      on every write. Leaves live index creation, rebuilding and removal to Maintaining
       indexes.
   - key: index-maintenance
     parent: indexes
+    batch: 1
     title: Maintaining indexes
-    brief: Choosing and verifying safe procedures for building, rebuilding and removing
-      indexes on a live database.
+    brief: >-
+      How to build, rebuild and remove indexes safely on a live database without blocking
+      traffic, and how to check that an index is actually earning its keep.
 ```
 
-Write a parent so that it is useful on its own. Its brief names the topics it leaves to each child, and each child's brief names the topics it takes on.
+Invariants enforced by the authoring driver:
 
-Collections planned before December 2026 use an older layout with `topic`, nested
-`heading` lists, `optional` articles and `exit_questions`. Read their keys, parents and
-briefs as above; their headings and exit questions are background from earlier planning, and writers don't have to follow them.
+- **One root:** exactly one entry has `parent: null`, placed in `batch: 1` and listed first
+  in `reading_order` (including `index` when the root is a landing page). That root creates
+  the collection's draft route before other articles branch.
+- **Complete `reading_order`:** list every key in `articles` once, starting with the root.
+- **Shallow, ordered parents:** attach flat articles directly to the root (`parent:
+  <root-key>`) rather than adding mid-level wrapper parents, and keep any parent in the
+  same or an earlier `batch` than its children.

@@ -60,7 +60,7 @@ export function loadCommission(dir, root = process.cwd()) {
     agents: { ...baseAgents, ...raw.agents },
     scope: { ...DEFAULTS.scope, ...raw.scope },
   };
-  for (const k of ['collection', 'plan', 'collectionSlug', 'previewFlag']) {
+  for (const k of ['collection', 'plan', 'readme', 'reference', 'sources', 'collectionSlug', 'previewFlag']) {
     if (!config[k]) throw new Error(`authoring.json needs "${k}"`);
   }
   const plan = loadPlan(resolve(root, config.plan));
@@ -90,7 +90,21 @@ export function loadPlan(file) {
     if (typeof a.batch !== 'number') throw new Error(`${a.key}: no batch`);
   }
   plan.byKey = Object.fromEntries(plan.articles.map((a) => [a.key, a]));
+  const roots = plan.articles.filter((a) => !a.parent);
+  if (roots.length !== 1) throw new Error(`Plan needs exactly one root (parent: null), found ${roots.length}`);
+  if (roots[0].batch !== 1) throw new Error(`Root article ${roots[0].key} must be in batch 1`);
+  for (const a of plan.articles) {
+    if (a.parent && plan.byKey[a.parent].batch > a.batch) {
+      throw new Error(`${a.key} (batch ${a.batch}) comes before its parent ${a.parent} (batch ${plan.byKey[a.parent].batch})`);
+    }
+  }
   plan.order = plan.reading_order ?? keys;
+  if (new Set(plan.order).size !== plan.order.length || plan.order.length !== keys.length || plan.order.some((k) => !plan.byKey[k])) {
+    throw new Error('reading_order must list every article key exactly once');
+  }
+  if (plan.order[0] !== roots[0].key) {
+    throw new Error(`reading_order must start with the root article ${roots[0].key}`);
+  }
   return plan;
 }
 

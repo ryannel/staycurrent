@@ -1,15 +1,13 @@
 ---
 name: staycurrent-orchestrate
-description: Run a commissioned Stay Current collection from plan to delivery with the authoring driver (scripts/authoring/run.mjs). Use when a commission covers more than one article; a single article uses plan, write and review directly.
+description: Run a commissioned Stay Current collection from plan to delivery with the authoring driver. Use when a commission covers more than one article; a single article uses plan, write and review directly.
 ---
 
 # Run a collection
 
-A collection is a set of Stay Current articles that together take a curious newcomer to
-the point where they can make the decisions an expert makes in a subject. The owner wants
-every article to be a pleasure to read, to sound like a person wrote it, to have plenty
-of animations and to be true. The commission names the subject, the stages wanted and
-where to stop.
+A collection is a set of Stay Current articles coordinated by the authoring driver
+(`scripts/authoring/run.mjs`). The commission record names the subject, the owner's rules,
+the stages wanted and where to stop.
 
 The authoring driver runs the commission. It starts every planner, writer and reviewer as
 a fresh agent, checks their reports, moves each piece of work through its stages, and
@@ -26,13 +24,17 @@ or record work it didn't start.
 
 ## Setting up
 
-1. The collection needs a plan (staycurrent-plan) and a commission record in
-   `docs/article-work/<commission>/README.md` with the owner's rules.
-2. Write `docs/article-work/<commission>/authoring.json`, with `scope` set to what the owner
-   has commissioned and no more. A plan review comes first unless the owner says otherwise;
-   batches join `scope.batches` as the owner commissions them, followed by the `scope`
-   command.
-3. Run `init`, then check a few briefs with `prompt` before the first `run`.
+1. The collection needs a plan (`staycurrent-plan`: plan YAML, example/reference sheet, and
+   checked sources) and a commission record in `docs/article-work/<commission>/README.md`
+   recording only the constraints the owner explicitly set—not an invented per-article
+   formula.
+2. Write `docs/article-work/<commission>/authoring.json` setting `collection`, `plan`,
+   `readme`, `reference`, `sources`, `collectionSlug` and `previewFlag`. When `planReview`
+   is enabled, start with `scope.batches: []` so plan review can merge or rename articles
+   cleanly before article entities are created.
+3. Run `init`, run the plan review to `done`, then add the owner's commissioned batches to
+   `scope.batches`, run `scope`, and spot-check a few briefs with `prompt` before running
+   article work.
 
 ## Running
 

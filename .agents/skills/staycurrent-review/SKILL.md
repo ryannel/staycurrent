@@ -7,9 +7,11 @@ description: Review a Stay Current plan, article or collection, or confirm a rep
 
 A review checks whether an article delivers what Stay Current promises before the owner
 reads it: enjoyable to read, written in a natural human voice, supported by clear
-animations, true throughout, and enough for a newcomer to make expert decisions. Report
-problems and passages that work well; don't edit files. Whoever assigned the review decides
-which findings to accept.
+animations, true throughout, and enough for a newcomer to make expert decisions. For a
+collection landing page, ignore article requirements (animations, sources, teaching depth)
+and check only that it orients the reader quickly, teaches nothing itself, and links only
+to built pages. Report problems and passages that work well; don't edit files. Whoever
+assigned the review decides which findings to accept.
 
 You will usually be given one of these tasks:
 
@@ -24,9 +26,12 @@ You will usually be given one of these tasks:
 - **Animations:** Watch each figure on the rendered page as the
   [figure guide](../staycurrent-write/references/figures.md) describes. Report whether each
   one clarifies its step, works cleanly, and agrees with the text and other figures.
-- **Plan:** Check as a senior practitioner that the plan covers what an expert needs and
-  gives each topic to one article (and doesn't ask one page to be both an article and a
-  contents page).
+- **Plan:** Check as a senior practitioner that the plan covers what an engineer needs
+  without thin filler articles, wrapper overview parents that duplicate their children,
+  hybrid article-and-contents pages, or repeated teaching; that `reading_order` and batch
+  dependencies introduce prerequisites before use; that technical claims in briefs match
+  primary sources and the example/reference sheet; and that briefs don't force a rigid
+  template onto every article.
 - **Collection:** Read the batch in order as one reader. Check that ideas arrive before
   they are used, names and numbers agree, and no lesson is taught twice; where two articles
   disagree, say which one is wrong.
@@ -40,8 +45,9 @@ Grade each finding:
 - **Critical:** the reader would come away believing something false or act wrongly, or a
   figure contradicts the text.
 - **Medium:** the reader stalls, rereads, has to fill in a missing step, or spends time on
-  material they didn't need; or passages sound noticeably AI-written, repetitive in cadence,
-  or like a dry manual (quote the passages).
+  material they didn't need; passages sound noticeably AI-written, repetitive in cadence,
+  or like a dry manual (quote the passages); or a plan has unnecessary fragmentation,
+  wrapper overviews, overlap, broken ordering, or templated briefs.
 - **Low:** optional polish.
 
 If you find nothing at Critical or Medium, say so; the review is still complete.

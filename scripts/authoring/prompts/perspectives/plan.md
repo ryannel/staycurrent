@@ -1,10 +1,18 @@
 # a senior practitioner reading the plan
 
-Take the review skill's **plan** task. The plan is `{{plan}}`, with its reference sheet and
-sources. Say whether it covers what an expert practitioner needs, as the commission record
-describes the reader; whether each topic belongs to exactly one article; whether every
-brief can be written within the owner's rules (the craft boundary, the depth rule,
-durability, settings by effect, the teaching shape and the example rules); whether the
-reading order teaches each idea before it is used; and whether any article tries to answer
-more than one question. Name the article each finding concerns by its key, in the
-location.
+Take the review skill's **plan** task. Check whether:
+
+- the collection covers what an engineer actually needs, without padding or thin articles
+  that belong as sections of a neighbour;
+- no wrapper overview parent duplicates its children, no page tries to be both an article
+  and a contents page, and no two articles teach the same material;
+- `reading_order` introduces every prerequisite before later articles rely on it (and every
+  parent sits in the same or an earlier batch than its children);
+- technical claims in briefs match the checked sources, and briefs agree with the example or
+  reference sheet;
+- briefs respect the owner's explicit rules in the commission record without forcing a rigid
+  template onto articles whose subject calls for a different shape.
+
+Grade unsupported brief claims as Critical, and unnecessary fragmentation, wrapper
+overviews, overlap, broken ordering, or templated briefs as Medium. Name the article key(s)
+each finding concerns in `location`.

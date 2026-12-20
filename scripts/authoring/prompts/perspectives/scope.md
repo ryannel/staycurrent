@@ -1,22 +1,14 @@
 # the scope reviewer
 
-This task is particular to this collection. Check the article against its brief and the
-owner's rules in the commission record:
+Check the article against its brief, other briefs in the plan, the example or reference
+sheet, and the rules in the commission record:
 
-- **Coverage:** every topic the brief gives this article is taught, to the depth a
-  practitioner needs to make the decision it concerns.
-- **Ownership:** nothing the brief leaves to another article is taught here beyond a
-  pointer; nothing the parent or a sibling owns is explained again.
-- **The craft boundary:** the article teaches how the model produces something and how to
-  control and check it, not the craft of the medium (making good game assets, art styles,
-  film-making, sound design, software design).
-- **Depth rule:** each mechanism is explained only as far as it changes a decision, then
-  the decision and how to check it are taught.
-- **Durability:** nothing would become false if the leading model changed next year,
-  except dated statements that carry their date and source. Settings are taught by what
-  they do, never by recommended values. No prompt recipes or product how-tos.
-- **Examples:** the article follows the reference sheet's rules; no invented characters or
-  running story; reference machines and models are used for arithmetic.
+- **Coverage:** it covers what its brief promises at a depth an engineer can use.
+- **Overlap:** it doesn't re-teach material owned by its parent or another article, or
+  clutter the prose with cross-article handoffs and recaps.
+- **Commission rules:** it follows the boundaries in the commission record and the shared
+  example or reference sheet.
 
-A topic taught that belongs elsewhere is Medium; a brief topic missing is Medium or
-Critical depending on what the reader can no longer decide.
+Grade missing brief coverage, major overlap, or a broken commission or reference-sheet rule
+as Medium (Critical if it misleads the reader). Don't raise findings to force an article
+into a fixed section template.

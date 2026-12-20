@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { sh, agentProcess, clearAgentFiles, leftoverProcesses, agentInvocation, parseAgentOutput } from '../lib/executors.mjs';
-import { DEFAULTS, agentFor } from '../lib/commission.mjs';
+import { DEFAULTS, agentFor, loadPlan } from '../lib/commission.mjs';
 
 test('a command that exits without reading its input does not throw', async () => {
   const runs = await Promise.all(Array.from({ length: 20 }, () => sh('true', [], { input: 'x'.repeat(1 << 20) })));
@@ -92,4 +92,17 @@ test('parseAgentOutput handles agy and claude envelopes', () => {
   const claudeOk = parseAgentOutput({ command: 'claude' }, JSON.stringify({ subtype: 'success', is_error: false, total_cost_usd: 1.5, structured_output: { ok: true } }));
   assert.equal(claudeOk.ok, true);
   assert.equal(claudeOk.cost, 1.5);
+});
+
+test('loadPlan enforces root, reading_order and batch-order invariants', () => {
+  const writePlan = (yaml) => {
+    const file = join(mkdtempSync(join(tmpdir(), 'plan-')), 'plan.yaml');
+    writeFileSync(file, yaml);
+    return file;
+  };
+  assert.ok(loadPlan(writePlan('reading_order: [index, a]\narticles:\n  - { key: index, parent: null, batch: 1, title: Home, brief: b }\n  - { key: a, parent: index, batch: 1, title: A, brief: b }\n')));
+  assert.throws(() => loadPlan(writePlan('reading_order: [a, b]\narticles:\n  - { key: a, parent: null, batch: 1, title: A, brief: b }\n  - { key: b, parent: null, batch: 1, title: B, brief: b }\n')), /exactly one root/);
+  assert.throws(() => loadPlan(writePlan('reading_order: [a]\narticles:\n  - { key: index, parent: null, batch: 1, title: Home, brief: b }\n  - { key: a, parent: index, batch: 1, title: A, brief: b }\n')), /reading_order must list every article/);
+  assert.throws(() => loadPlan(writePlan('reading_order: [a, index]\narticles:\n  - { key: index, parent: null, batch: 1, title: Home, brief: b }\n  - { key: a, parent: index, batch: 1, title: A, brief: b }\n')), /start with the root/);
+  assert.throws(() => loadPlan(writePlan('reading_order: [index, p, c]\narticles:\n  - { key: index, parent: null, batch: 1, title: Home, brief: b }\n  - { key: p, parent: index, batch: 2, title: P, brief: b }\n  - { key: c, parent: p, batch: 1, title: C, brief: b }\n')), /comes before its parent/);
 });
