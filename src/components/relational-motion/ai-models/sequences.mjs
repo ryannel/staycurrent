@@ -22,11 +22,11 @@ const marker = (x, y, n, colour = '--color-text') => `<circle cx="${x}" cy="${y}
 // Figure: a random number picks the token.
 // The model's probabilities for the first token of the reply to
 // "Pick a colour for a button that confirms a payment. Reply with one word."
-const colourShares = [['Green', .3188], ['Blue', .2573], ['Red', .2558], ['Yellow', .0879], ['Others', .0802]];
+const colourShares = [['Green', .3188], ['Blue', .2573], ['Red', .2558], ['Yellow', .0879], ['All other tokens', .0802]];
 // Five uniform random numbers (Python's random.Random(7)), each mapped to the token
 // whose stretch of the ruler it lands in.
 const draws = [.324, .151, .651, .072, .536];
-const pickFor = u => { let c = 0; for (const [name, p] of colourShares) { c += p; if (u < c) return name; } return 'Others'; };
+const pickFor = u => { let c = 0; for (const [name, p] of colourShares) { c += p; if (u < c) return name; } return 'All other tokens'; };
 
 function pick(t, small, v = 'sample') {
   const greedy = v === 'greedy';
@@ -64,9 +64,11 @@ function pick(t, small, v = 'sample') {
   const rowY = small ? 320 : 290, gap = small ? 78 : 130, first = W / 2 - 2 * gap;
   s += text(W / 2, rowY - 82, greedy ? 'Five runs, always the highest chance' : 'Five runs, each with a new random number', small ? 17 : 19, '--color-text-secondary');
   draws.forEach((u, k) => {
-    const [a] = slot(k), x = greedy ? xAt(.3188 / 2) + (k - 2) * 26 : xAt(u);
-    // On phones two draws land close together, so alternate their heights.
-    const rest = ry - rh / 2 - 20 - (small && !greedy && k % 2 ? 26 : 0);
+    const [a] = slot(k), x = greedy ? xAt(.3188 / 2) + (k - 2) * (small ? 22 : 36) : xAt(u);
+    // On phones neighbouring markers would touch, so raise every other one by position:
+    // draws 2 and 5 when sampling, the even ones when greedy.
+    const raised = small && (greedy ? k % 2 === 1 : k === 1 || k === 4);
+    const rest = ry - rh / 2 - 20 - (raised ? 26 : 0);
     const fall = ease(phase(t, a, a + .07));
     if (fall > 0) {
       const y = 14 + (rest - 14) * fall;
@@ -105,25 +107,35 @@ function settings(t, small, v = '1:none') {
   const [after, otherAfter, kept] = grid[v] ?? grid['1:none'];
   const [before, otherBefore] = grid['1:none'];
   const W = small ? 440 : 760, H = small ? 520 : 480;
-  const bx = small ? 150 : 300, bw = small ? 200 : 330, y0 = small ? 132 : 128, gap = small ? 44 : 40;
-  const grow = ease(phase(t, .04, .3)), morph = ease(phase(t, .42, .78));
-  const heading = t < .42 ? 'The model’s probabilities' : `${temperatureLabel[temp]}, ${cutLabel[cut].toLowerCase().replace('top-', 'top-').replace('no cut-off', 'no cut-off')}`;
+  const bx = small ? 170 : 300, bw = small ? 190 : 330, y0 = small ? 132 : 128, gap = small ? 44 : 40;
+  // Two beats: temperature first (the count is unchanged), then the cut-off (the count
+  // drops). A beat with nothing to change is skipped.
+  const [mid, otherMid] = grid[`${temp}:none`];
+  const hasTemp = temp !== '1', hasCut = cut !== 'none' && temp !== '0';
+  const grow = ease(phase(t, .04, .26));
+  const m1 = hasTemp ? ease(phase(t, .34, .56)) : 1, m2 = hasCut ? ease(phase(t, .66, .88)) : 1;
+  const morph = hasTemp || hasCut ? Math.max(hasTemp ? m1 : 0, hasCut ? m2 : 0) : 0;
+  // The heading and count change only once the bars have settled for that beat.
+  const tempDone = !hasTemp || t >= .56, cutDone = !hasCut || t >= .88;
+  const heading = !tempDone || (!hasTemp && !cutDone) ? 'The model’s probabilities, temperature 1'
+    : !cutDone ? `${temperatureLabel[temp]}, before any cut-off`
+    : `${temperatureLabel[temp]}, ${cutLabel[cut].toLowerCase()}`;
   let s = text(W / 2, 36, heading, small ? 19 : 21);
-  const left = t < .42 ? 151936 : kept;
+  const left = cutDone && tempDone ? kept : 151936;
   s += text(W / 2, 72, `Tokens that can be picked: ${count(left)}`, small ? 17 : 18, '--color-text-secondary');
-  const rows = [...settingTokens.map((name, i) => [name, before[i], after[i]]), ['All others', otherBefore, otherAfter]];
-  rows.forEach(([name, p0, p1], k) => {
-    const y = y0 + k * gap, p = p0 + (p1 - p0) * morph;
+  const rows = [...settingTokens.map((name, i) => [name, before[i], mid[i], after[i]]), ['Beyond these seven', otherBefore, otherMid, otherAfter]];
+  rows.forEach(([name, p0, pm, p1], k) => {
+    const y = y0 + k * gap, p = t < .6 ? p0 + (pm - p0) * m1 : pm + (p1 - pm) * m2;
     // The bar, with its value printed clear of both the bar and the tick.
-    const changed = morph > 0 && Math.abs(p1 - p0) > .002;
+    const changed = v !== '1:none' && Math.abs(p1 - p0) > .002;
     const w = Math.max(2, bw * p * grow), reach = Math.max(w, changed ? bw * p0 : 0);
-    s += text(bx - 12, y + 7, name, small ? 18 : 19, '--color-text', 'end');
+    s += text(bx - 12, y + 7, name, small ? (k === rows.length - 1 ? 16 : 18) : 19, '--color-text', 'end');
     s += `<rect x="${bx}" y="${y - 9}" width="${bw}" height="18" rx="3" fill="var(--color-surface-alt)"/><rect x="${bx}" y="${y - 9}" width="${w}" height="18" rx="3" fill="var(${k === rows.length - 1 ? '--stone' : '--blue'})"/>`;
     // Where the model put this token, kept as a tick once the setting has changed it.
-    if (changed) s += fade(line(`M${bx + bw * p0} ${y - 14}V${y + 14}`, '--coral'), Math.min(1, morph * 2));
+    if (changed) s += fade(line(`M${bx + bw * p0} ${y - 14}V${y + 14}`, '--coral'), grow);
     if (grow > .98) s += text(bx + reach + 10, y + 7, pct(p), small ? 17 : 18, '--color-text', 'start');
   });
-  if (t > .8 && v !== '1:none') s += text(W / 2, H - 18, 'The coral tick marks the model’s own probability', small ? 16 : 18, '--color-text-secondary');
+  if (v !== '1:none') s += text(W / 2, H - 18, 'Coral tick: the model’s own probability, at temperature 1', small ? 16 : 18, '--color-text-secondary');
   return svg(s, small, H);
 }
 const tokensWord = n => n === 1 ? '1 token' : `${count(n)} tokens`;
@@ -131,7 +143,8 @@ const settingsAlt = v => {
   const [temp, cut] = v.split(':');
   const [after, other, kept] = grid[v] ?? grid['1:none'];
   const parts = settingTokens.map((name, i) => `${name} ${pct(after[i])}`).join(', ');
-  return `With ${temperatureLabel[temp].toLowerCase()} and ${cutLabel[cut].toLowerCase()}, ${tokensWord(kept)} can be picked: ${parts}, and all other tokens together ${pct(other)}. The model’s own probabilities are Green 32%, Blue 26%, Red 26%, Yellow 9%, White and Purple 1% each, Black just under 1%, and all others together 5%.`;
+  const own = v === '1:none' ? '' : ' At temperature 1 with no cut-off, the model’s own probabilities are Green 32%, Blue 26%, Red 26%, Yellow 9%, White and Purple 1% each, Black just under 1%, and all others together 5%.';
+  return `With ${temperatureLabel[temp].toLowerCase()} and ${cutLabel[cut].toLowerCase()}, ${tokensWord(kept)} can be picked: ${parts}, and all other tokens together ${pct(other)}.${own} At temperature 1.5, top-k 3 keeps 3 tokens, top-p 0.9 keeps 119 and min-p 0.1 keeps 6.`;
 };
 
 // ---------------------------------------------------------------------------
@@ -140,9 +153,9 @@ const settingsAlt = v => {
 const branches = [
   { name: 'No', p: .6443, colour: '--teal', reply: [['No, 391 is not a prime number. It can be factored as 17 × 23.', '--color-text']] },
   { name: 'Yes', p: .3484, colour: '--coral', reply: [
-    ['Yes, 391 is a prime number.', '--color-text'],
+    ['Yes, 391 is a prime number.', '--color-text', true],
     ['… To determine if 391 is a prime number, we check for divisibility by all integers from 2 up to the square root of 391 (approximately 19.76).', '--color-text'],
-    ['Since 391 is not divisible by any integer between 2 and 19, it has no divisors other than 1 and itself …', '--coral'],
+    ['Since 391 is not divisible by any integer between 2 and 19, it has no divisors other than 1 and itself …', '--color-text', true],
   ] },
 ];
 function commit(t, small) {
@@ -166,12 +179,15 @@ function commit(t, small) {
     s += text(b.x, b.y, `If “${b.name}” is picked first`, small ? 18 : 19, '--color-text', 'start');
     if (!small) s += line(`M${b.x} ${b.y + 14}H${b.x + 330}`, b.colour);
     else s += line(`M${b.x} ${b.y + 14}H${b.x + 392}`, b.colour);
-    const lines = b.reply.flatMap(([para, colour]) => wrap(para, b.limit).map(l => [l, colour]));
+    const lines = b.reply.flatMap(([para, colour, wrong]) => wrap(para, b.limit).map(l => [l, colour, wrong]));
     const total = lines.reduce((n, [l]) => n + l.length, 0);
     let budget = Math.floor(total * shown), y = b.y + 46;
-    for (const [l, colour] of lines) {
+    for (const [l, colour, wrong] of lines) {
       if (budget <= 0) break;
-      s += text(b.x, y, l.slice(0, budget), small ? 16 : 17, colour, 'start');
+      const shownText = l.slice(0, budget);
+      s += text(b.x, y, shownText, small ? 16 : 17, colour, 'start');
+      // A false claim is underlined, so colour keeps its one job: which branch.
+      if (wrong) s += line(`M${b.x} ${y + 5}H${b.x + shownText.length * (small ? 16 : 17) * .5}`, '--color-text-secondary', 'stroke-dasharray="1 3"');
       budget -= l.length; y += small ? 24 : 26;
     }
   });
@@ -185,56 +201,56 @@ function commit(t, small) {
 const codeTokens = ['def', ' is', '_even', '(n', '):↵', '   ', ' return', ' n', ' %', ' ', '2', ' ==', ' ', '0'];
 function media(t, small) {
   const W = small ? 440 : 760, H = small ? 730 : 700;
-  const run = phase(t, .05, .9), n = 12;
-  const done = Math.floor(run * n + 1e-6), codeDone = Math.floor(run * codeTokens.length + 1e-6);
+  // The lanes are written one after another, one step at a time, so each step adds
+  // one unit: a text token, a slice of audio (several codec tokens), an image token.
+  const codeRun = phase(t, .04, .34), soundRun = phase(t, .38, .62), imageRun = phase(t, .66, .92);
+  const n = 12, gridN = 6;
+  const codeDone = Math.floor(codeRun * codeTokens.length + 1e-6), done = Math.floor(soundRun * n + 1e-6), cells = Math.floor(imageRun * gridN * gridN + 1e-6);
   let s = '';
   const lanes = small ? [50, 230, 470] : [50, 220, 450];
   // Code: tokens appended left to right, wrapping like text.
-  s += text(small ? W / 2 : 30, lanes[0], 'Code: text tokens', 20, '--color-text', small ? 'middle' : 'start');
+  s += text(small ? W / 2 : 30, lanes[0], 'Code: text tokens, one per step', 20, '--color-text', small ? 'middle' : 'start');
   let x = small ? 24 : 30, y = lanes[0] + 50;
   const maxX = small ? 416 : 730;
   codeTokens.forEach((tok, i) => {
-    const label = tok.replace(/ /g, '·');
+    const label = tok === '   ' ? '3 spaces' : tok.replace(/ /g, '·');
     const w = chipWidth(label, 17);
     if (x + w > maxX) { x = small ? 24 : 30; y += 50; }
-    if (i < codeDone) s += fade(chip(x + w / 2, y, label, '--blue', { size: 17, filled: i === codeDone - 1 && run < 1 }), ease(phase(run * codeTokens.length, i, i + .6)));
+    if (i < codeDone) s += chip(x + w / 2, y, label, '--blue', { size: 17, filled: i === codeDone - 1 && codeRun < 1 });
     else s += `<rect x="${x}" y="${y - 15}" width="${w}" height="31" rx="15" fill="none" stroke="var(--color-rule-strong)" stroke-dasharray="3 5"/>`;
     x += w + 8;
   });
-  // Sound: codec tokens, one column per short slice of audio, several numbers each.
+  // Sound: one column of codec tokens per short slice of audio, written slice by slice.
   const sy = lanes[1];
-  s += text(small ? W / 2 : 30, sy, 'Sound: codec tokens, a few per slice of audio', small ? 18 : 20, '--color-text', small ? 'middle' : 'start');
-  const cols = small ? 12 : 12, cw = small ? 30 : 56, cx0 = small ? 40 : 46;
-  for (let i = 0; i < cols; i++) {
-    const cx = cx0 + i * cw, on = i < done;
-    // A small waveform slice above each column.
+  s += text(small ? W / 2 : 30, sy, small ? 'Sound: several codec tokens per step' : 'Sound: codec tokens, several for each slice of audio', small ? 18 : 20, '--color-text', small ? 'middle' : 'start');
+  const cw = small ? 30 : 56, cx0 = small ? 40 : 46;
+  for (let i = 0; i < n; i++) {
+    const cx = cx0 + i * cw, on = i < done, newest = on && i === done - 1 && soundRun < 1;
+    // The slice's sound exists only once its tokens have been written.
     const amp = [10, 18, 26, 14, 30, 22, 8, 16, 28, 20, 12, 24][i];
-    s += line(`M${cx - cw / 2 + 4} ${sy + 50}Q${cx - cw / 4} ${sy + 50 - amp} ${cx} ${sy + 50}T${cx + cw / 2 - 4} ${sy + 50}`, on ? '--coral' : '--color-rule-strong');
+    if (on) s += line(`M${cx - cw / 2 + 4} ${sy + 50}Q${cx - cw / 4} ${sy + 50 - amp} ${cx} ${sy + 50}T${cx + cw / 2 - 4} ${sy + 50}`, '--coral');
     for (let r = 0; r < 4; r++) {
       const cy = sy + 82 + r * 26;
-      s += on ? `<rect x="${cx - cw / 2 + 4}" y="${cy - 9}" width="${cw - 8}" height="18" rx="4" fill="var(--coral)" fill-opacity="${.25 + .18 * ((i * 3 + r * 5) % 4)}"/>`
+      s += on ? `<rect x="${cx - cw / 2 + 4}" y="${cy - 9}" width="${cw - 8}" height="18" rx="4" fill="var(--coral)" fill-opacity="${.3 + .15 * ((i * 3 + r * 5) % 4)}" stroke="var(--coral)" stroke-width="${newest ? 1.6 : 0}"/>`
         : `<rect x="${cx - cw / 2 + 4}" y="${cy - 9}" width="${cw - 8}" height="18" rx="4" fill="none" stroke="var(--color-rule-strong)" stroke-dasharray="3 4"/>`;
     }
   }
   // Image: a grid of image tokens, filled in rows from the top left.
   const iy = lanes[2];
   s += text(small ? W / 2 : 30, iy, 'Image: image tokens, row by row', 20, '--color-text', small ? 'middle' : 'start');
-  const gridN = 6, cell = small ? 30 : 30, gx = small ? W / 2 - gridN * cell / 2 : 46, gy = iy + 28;
-  const shade = (r, c) => (r < 2 ? .2 : r < 4 ? .45 : .7) + ((r + c) % 2) * .08;
-  const cells = Math.floor(run * gridN * gridN + 1e-6);
+  const cell = 30, gx = small ? W / 2 - gridN * cell / 2 : 46, gy = iy + 28;
+  const shade = (r, c) => (r < 2 ? .4 : r < 4 ? .55 : .7) + ((r + c) % 2) * .12;
   for (let r = 0; r < gridN; r++) for (let c = 0; c < gridN; c++) {
-    const k = r * gridN + c, on = k < cells;
-    s += on ? `<rect x="${gx + c * cell + 2}" y="${gy + r * cell + 2}" width="${cell - 4}" height="${cell - 4}" rx="3" fill="var(--teal)" fill-opacity="${shade(r, c)}"/>`
+    const k = r * gridN + c, on = k < cells, newest = on && k === cells - 1 && imageRun < 1;
+    s += on ? `<rect x="${gx + c * cell + 2}" y="${gy + r * cell + 2}" width="${cell - 4}" height="${cell - 4}" rx="3" fill="var(--gold)" fill-opacity="${shade(r, c)}" stroke="var(--gold)" stroke-width="${newest ? 1.6 : 0}"/>`
       : `<rect x="${gx + c * cell + 2}" y="${gy + r * cell + 2}" width="${cell - 4}" height="${cell - 4}" rx="3" fill="none" stroke="var(--color-rule-strong)" stroke-dasharray="3 4"/>`;
   }
   if (!small) {
     const nx = gx + gridN * cell + 40;
-    s += text(nx, gy + 40, 'Each new token is chosen from', 18, '--color-text-secondary', 'start');
-    s += text(nx, gy + 66, 'probabilities that depend on', 18, '--color-text-secondary', 'start');
-    s += text(nx, gy + 92, 'every token before it', 18, '--color-text-secondary', 'start');
+    s += text(nx, gy + 66, 'The top rows are fixed before', 18, '--color-text-secondary', 'start');
+    s += text(nx, gy + 92, 'any row below them is written', 18, '--color-text-secondary', 'start');
   }
-  const note = run >= 1 ? 'Same loop: probabilities, a pick, append, repeat' : 'Each lane fills in order, one pass at a time';
-  s += text(W / 2, H - 16, note, small ? 18 : 19);
+  if (t > .94) s += text(W / 2, H - 16, 'Three kinds of token, each written after the ones before it', small ? 17 : 19);
   return svg(s, small, H);
 }
 
@@ -287,28 +303,28 @@ function batch(t, small) {
 }
 
 export const scenes = {
-  pick: makeScene('Five runs, five draws', 11000, pick,
+  pick: makeScene('Five runs of the same request', 11000, pick,
     'A ruler from 0 to 1 is divided by the model’s probabilities for the first token of the reply: Green 32%, Blue 26%, Red 26%, Yellow 9% and all other tokens 8%. Sampling draws a random number for each run and takes the token whose stretch of the ruler it lands in. The five draws are 0.324 (Blue), 0.151 (Green), 0.651 (Red), 0.072 (Green) and 0.536 (Blue), so five runs of the same request give three different replies. Greedy choice ignores the random number and takes Green every time.',
-    'The model gives the same probabilities on every run. Only the pick differs.',
+    'The model gives the same probabilities on every run. Only the way the token is picked from them differs.',
     { ...actions([['sample', 'Sample'], ['greedy', 'Greedy']]),
       altFor: v => v === 'greedy'
-        ? 'The ruler from 0 to 1 is divided by probability: Green 32%, Blue 26%, Red 26%, Yellow 9%, others 8%. Greedy choice takes the highest probability every time, so all five runs reply Green.'
-        : 'The ruler from 0 to 1 is divided by probability: Green 32%, Blue 26%, Red 26%, Yellow 9%, others 8%. Five random numbers, 0.324, 0.151, 0.651, 0.072 and 0.536, land in Blue, Green, Red, Green and Blue, so the five runs reply Blue, Green, Red, Green, Blue.' }),
+        ? 'The ruler from 0 to 1 is divided by probability: Green 32%, Blue 26%, Red 26%, Yellow 9%, all other tokens 8%. Greedy choice takes the highest probability every time, so all five runs reply Green.'
+        : 'The ruler from 0 to 1 is divided by probability: Green 32%, Blue 26%, Red 26%, Yellow 9%, all other tokens 8%. Five random numbers, 0.324, 0.151, 0.651, 0.072 and 0.536, land in Blue, Green, Red, Green and Blue, so the five runs reply Blue, Green, Red, Green, Blue.' }),
   settings: makeScene('One set of probabilities, reshaped by the settings', 9000, settings,
-    settingsAlt('1:none'),
-    'Choose a temperature and a cut-off. The bars first show the model’s probabilities, then what the setting leaves to pick from.',
-    { defaultVariant: '1:none', altFor: settingsAlt,
+    settingsAlt('1.5:topp09'),
+    'Choose a temperature and a cut-off. The bars start from the model’s probabilities, apply the temperature, then apply the cut-off.',
+    { defaultVariant: '1.5:topp09', altFor: settingsAlt,
       choices: [
-        { label: 'Temperature', value: '1', options: [{ value: '0', label: '0 (greedy)' }, { value: '0.5', label: '0.5' }, { value: '1', label: '1' }, { value: '1.5', label: '1.5' }] },
-        { label: 'Cut-off', value: 'none', options: [{ value: 'none', label: 'None' }, { value: 'topk3', label: 'Top-k 3' }, { value: 'topp09', label: 'Top-p 0.9' }, { value: 'minp01', label: 'Min-p 0.1' }] },
+        { label: 'Temperature', value: '1.5', options: [{ value: '0', label: '0 (greedy)' }, { value: '0.5', label: '0.5' }, { value: '1', label: '1' }, { value: '1.5', label: '1.5' }] },
+        { label: 'Cut-off', value: 'topp09', options: [{ value: 'none', label: 'None' }, { value: 'topk3', label: 'Top-k 3' }, { value: 'topp09', label: 'Top-p 0.9' }, { value: 'minp01', label: 'Min-p 0.1' }] },
       ] }),
   commit: makeScene('Yes or No first, then the explanation', 14000, commit,
     'Asked “Is 391 a prime number? Start your reply with Yes or No, then explain.”, the model gives No 64% and Yes 35% as the first token. Taking No, it continues: “No, 391 is not a prime number. It can be factored as 17 × 23.” Taking Yes, it continues: “Yes, 391 is a prime number.” and explains that it checked every integer from 2 up to the square root of 391, about 19.76, and that “391 is not divisible by any integer between 2 and 19”, which is false: 391 is 17 × 23.',
-    'Greedy choice after each first token. The explanation follows whichever answer was picked; the sentence in coral is false.'),
+    'Greedy choice after each first token. The explanation follows whichever answer was picked; the false claims are underlined.'),
   batch: makeScene('The same request, alone and in a batch', 12000, batch,
     'The small model, at 16-bit precision with greedy choice, writes the same five tokens alone and in a batch of four copies of the request: In the quiet town of. For the sixth token, run alone, Wh and Beacon both score 9.6875, and Wh is taken; the story continues “Whistler, nestled between towering mountains and vast forests”. In the batch, Beacon scores 9.75 and Wh 9.6875, so Beacon is taken and the story continues “Beaconwood, nestled between rolling hills and whispering woods”. Each version repeated exactly when run again the same way.',
-    'Scores are the model’s own, before softmax. Each version came out the same every time it was run the same way.'),
+    '16-bit precision, greedy choice. Scores are the model’s own, before softmax; in a tie, the token that comes first in the vocabulary wins. Each version came out the same every time it was run the same way.'),
   media: makeScene('The same loop for code, sound and images', 12000, media,
-    'Three lanes fill in order, one pass at a time. Code is ordinary text tokens: def, is, _even, (n, the closing bracket with a colon and line break, three spaces, return with a space before it, n, %, a space, 2, ==, a space, 0. Sound is codec tokens, a small column of numbers for each short slice of audio. An image is a grid of image tokens filled row by row from the top left. In every lane each new token is picked from probabilities that depend on all the tokens before it.',
+    'Three lanes are written one after another, one step at a time. Code is ordinary text tokens, one per step: def, is, _even, (n, the closing bracket with a colon and line break, three spaces, return with a space before it, n, %, a space, 2, ==, a space, 0. Sound is codec tokens, a column of several for each short slice of audio, written a slice per step; each slice’s sound appears only once its tokens are written. An image is a grid of image tokens written one per step, row by row from the top left, so the top rows are fixed before any row below them is written.',
     'An illustration of order. The code tokens are a real tokeniser’s, with · for a space and ↵ for a line break; the sound and image tokens stand for numbers from a codec or an image tokeniser.'),
 };
