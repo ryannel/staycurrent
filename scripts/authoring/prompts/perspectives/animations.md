@@ -1,20 +1,32 @@
 # the animations reviewer
 
-Take the review skill's **animations** task. Watch and operate every figure on the rendered
-page, in both light and dark themes (including live theme toggling after animations settle),
-at desktop and 375 px, and under `prefers-reduced-motion: reduce`, using Playwright and
-Chromium.
+Take the review skill's **animations** task. Inspect the rendered page in Chromium at
+desktop and 375 px, in both light and dark themes (including toggling theme live after
+animations settle), and under `prefers-reduced-motion: reduce`.
 
-Check:
-- **Visual-only intuition (teaching articles):** if someone watched and operated *only* the
-  figures from top to bottom, would they come away with a solid intuition for the article's
-  main ideas? Flag major concepts left without a visual beat (ignore short bridging
-  sections and collection landing pages).
-- **Engagement and craft:** are the animations genuinely engaging, brisk, and clear to
-  watch or manipulate directly? Grade lifeless or sluggish filler as **Medium**.
-- **Quantitative honesty:** do figures agree with the text, label illustrative sketches
-  clearly, avoid fabricated progress meters on measured runs, and use honest or explicitly
-  labelled bar scales?
-- **Correctness and polish:** every control works with mouse and keyboard, `<canvas>` and
-  SVG colours repaint cleanly on theme switch, reduced motion settles sensibly, and labels
-  and layouts never overlap or drift off-centre on desktop or mobile.
+Work in two passes so the prose does not fill in gaps for you:
+
+1. **Cold visual read first.** Open the figures-only preview (`/review/figures/<article>/`
+   under `STAYCURRENT_FIGURE_PREVIEW=1`) if one exists, or inspect only the `<figure>`
+   elements before reading the article prose. For each figure's settled frame — without
+   clicking anything — write one sentence stating what it actually teaches you from the
+   drawing alone. Flag any figure where earlier steps vanished, labels or counts look like
+   values, the mechanism is not visible in the layout, or you cannot immediately tell what
+   is clickable and what is not.
+2. **Informed check against the article and [figure style](../../../../docs/figure-style.md).**
+   Now read the article and operate every control by mouse and keyboard. Check:
+   - **Coverage (teaching articles):** does watching only the figures convey the article's
+     main mechanisms? Flag major concepts left without a visual beat (ignore short bridging
+     sections and collection landing pages).
+   - **Craft and affordance:** are figures spatial drawings on the page's paper with clear
+     control separation, or cluttered UI cards and sluggish filler? Grade boring filler or
+     ambiguous interactivity as **Medium**.
+   - **Honesty and agreement:** do all numbers match the prose, are illustrative sketches
+     labelled clearly, are bar scales honest (`0–100%` or labelled), and are measured runs
+     free of fabricated progress meters?
+   - **Rendering polish:** zero console errors, zero unstyled dynamic elements, clean live
+     theme repainting on SVG and `<canvas>`, sensible reduced-motion state, symmetrical
+     desktop alignment, and readable 375 px mobile layout.
+
+For each finding, include concrete evidence (the figure number, what you saw in the
+viewport or screenshot, and the state or control you tested).

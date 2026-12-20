@@ -1,80 +1,73 @@
 # Figure style
 
-Article figures should be clean, playful, and rewarding to watch or poke at. They sit on
-the page's own paper with generous space, adapt to light and dark themes through CSS
-colour tokens, and explain the mechanism visibly rather than decorating it.
+Every figure on Stay Current teaches one mechanism visually. A reader scrolling past only
+the figures — without reading the surrounding prose or clicking anything — should grasp the
+article's main ideas from the drawings alone.
 
-## Visual craft
+Use [BounceFigure.astro](../src/components/application-caching/bounce/BounceFigure.astro)
+and [repeat.mjs](../src/components/application-caching/bounce/repeat.mjs) as the reference
+for how figures sit on the page and separate drawings from controls.
 
-- **Paper, not heavy chrome.** Keep framing light so figures belong to the article rather
-  than looking like embedded slides. Design for both desktop and mobile (375 px) cleanly;
-  never shrink a dense desktop diagram to fit a phone.
-- **Tactile, legible parts.** Subtle depth, soft tinted fills (`color-mix`), highlights,
-  motion trails, and active internal pathways (such as a signal rippling through a
-  network's weights) are welcome whenever they make what is happening easier to feel.
-- **Draw real values.** Whenever the lesson lives in numbers, tokens, or pixels, show the
-  actual values on chips, tiles, or live canvases rather than replacing them with anonymous
-  dots.
-- **No logos or product art.** Represent generic roles (apps, models, caches, databases)
-  cleanly so figures stay durable across products.
+## Drawings on paper, not UI cards
 
-## Colour tokens
+- Draw directly on the page's surface rather than wrapping figures in dark dashboard cards
+  or stacked boxes. Prefer spatial SVG or Canvas diagrams where parts connect along paths
+  and move from cause to effect.
+- Never erase the input or earlier stage when an animation settles. The settled frame must
+  make sense cold on its own: keep input, transformation, and outcome visible together (for
+  example, aligned rows or a visible loop arrow with the accumulated result) so a reader
+  who never watched the motion still understands what happened.
+- Show real values (tokens, words, prices, step counts, image frames) rather than anonymous
+  dots, and never mix summary counts (like `4 IDs`) into the same visual style as real
+  values (like token ID `42328`).
+- Do not use logos or product art. Represent generic roles (apps, models, caches,
+  databases) cleanly so figures outlast specific tools.
 
-Use the site's CSS custom properties only (no raw hex or `rgb()` literals in styles), so
-every figure works in light and dark themes:
+## Controls separate from the drawing
 
-- Surfaces and ink: `--color-surface`, `--color-surface-alt`, `--color-code-bg`,
-  `--color-text`, `--color-text-secondary`, `--color-rule`, `--color-rule-strong`,
-  `--color-accent`.
-- Palette accents: `--coral`, `--blue`, `--gold`, `--purple`, `--teal`, `--stone`
-  (scoped to `.visual-essay`).
+- Keep interactive controls outside the drawing in one quiet, consistent strip (such as
+  underlined text links for Pause, Replay, and mode choices, or a labelled range slider).
+  Diagram elements must never share button chrome (pill borders, button fills) with real
+  controls, so a reader never has to guess what is clickable.
+- Only add interactivity beyond Pause and Replay when changing one thing produces an
+  immediate, instructive contrast (such as scrubbing across denoising steps or toggling a
+  prompt clause to watch probabilities shift). Do not add tabs that hide earlier stages, or
+  controls that stop being clickable on later steps.
+- Keep motion brisk and clear. Gentle ambient loops suit continuous processes; otherwise
+  play once and settle cleanly. Never pad a simple comparison into a slow bar-chart reveal.
 
-Use colour consistently within a figure to track identity, active paths, or outcomes, and
-pair it with labels or position so nothing relies on colour alone. Any `<canvas>` figure
-that reads CSS tokens via `getComputedStyle` must observe `data-theme` changes on
-`document.documentElement` and `prefers-color-scheme` changes so it repaints live when the
-reader switches theme.
+## Quantitative honesty
 
-## Layout, type, and captions
+- Figures must agree with every number in the prose.
+- Never pair a measured run with a fabricated or synthetic progress meter.
+- Enclosed percentage bar tracks use an honest `0–100%` scale unless the scale is labelled
+  explicitly.
+- If a figure is an illustrative sketch rather than a measured run, say so clearly inside
+  the figure or its caption. Put detailed run provenance in the article's closing notes
+  (referring to the model, seed, or workload in prose, never by figure number or panel
+  position).
 
-- Use `--font-sans` for labels and `--font-mono` for tokens, IDs, and code. Keep labels
-  crisp and readable on mobile without overlapping paths or shapes.
-- Wide desktop figures (for example, 800 px centered inside a 640 px prose column) must
-  explicitly override any article-level `figure { max-width: 100% }` rule (such as in
-  `.models-article`) with `max-width: none` at desktop breakpoints so negative centering
-  margins do not shift the figure off-centre.
-- Give each figure one caption (`Figure N. …`). Do not put HTML headings (`h1`–`h6`) inside
-  a `<figure>`. Put detailed run provenance in the article's closing notes (referring to
-  the workload, model, or seed in prose rather than by figure number or panel position). If
-  a figure is an illustrative sketch rather than a measured run, say so clearly inside the
-  figure or its caption.
+## Colour, layout, and accessibility
 
-## Motion, interactivity, and honesty
-
-- **Make it lively and snappy.** Use spring or crisp ease-out motion, visible cause and
-  effect, and brisk pacing—short enough to feel rewarding on first view, never a slow
-  crawl. Gentle ambient loops are fine for a continuous process; otherwise settle on a
-  clear final state with Replay.
-- **Prefer direct manipulation over slow replays.** Let readers toggle an option or clause
-  to watch outcomes flip immediately, click a branch to follow an alternative path, or drag
-  a slider smoothly across steps or thresholds—rather than picking from a menu and waiting
-  through a long replay.
-- **Show the mechanism, not filler.** Do not turn a simple comparison into a slow bar-chart
-  reveal or a row of static boxes with orbiting dots. Show what causes the change, or make
-  the comparison instant and interactive.
-- **Be quantitatively honest.** Never pair a measured run with a fabricated or synthetic
-  progress meter. Enclosed percentage bar tracks must use an honest `0–100%` scale unless
-  the scale is explicitly labelled.
-- **Accessibility.** Respect `prefers-reduced-motion: reduce` (show a clear settled state
-  with instant transitions), keep controls keyboard-accessible, hide inactive panels from
-  assistive tech and tab order, and include a concise `<details>` text alternative.
-
-## Defects to check on every figure
-
-- Lifeless or sluggish motion, or controls that require sitting through a slow replay to
-  compare two states.
-- Fabricated meters, unlabelled magnified bar scales, or figures contradicting prose values.
-- Overlapping labels, off-centre desktop breakouts, cramped phone layout (375 px), stale
-  `<canvas>` colours after a theme toggle, or unreadable contrast in light or dark mode.
-- Raw colour literals, trapped focus or `aria-hidden` focusables, or missing text
-  alternatives.
+- Use the site's CSS custom properties only — no raw hex or `rgb()` literals in `.astro`
+  styles:
+  - Surfaces and ink: `--color-surface`, `--color-surface-alt`, `--color-code-bg`,
+    `--color-text`, `--color-text-secondary`, `--color-rule`, `--color-rule-strong`,
+    `--color-accent`.
+  - Palette accents (scoped to `.visual-essay`): `--coral`, `--blue`, `--gold`, `--purple`,
+    `--teal`, `--stone`.
+- Pair colour with labels or position so nothing relies on colour alone. Any `<canvas>`
+  that reads CSS tokens via `getComputedStyle` must watch `data-theme` on
+  `document.documentElement` and `prefers-color-scheme` and repaint when the theme changes.
+- Dynamic DOM elements created from `<script>` inside an Astro component do not receive
+  Astro's scoped style attributes; style them via `:global(...)` or draw them in SVG/Canvas.
+- Use `--font-sans` for labels and `--font-mono` for tokens, IDs, and code. Design for both
+  desktop and 375 px mobile without shrinking a dense desktop diagram to fit a phone. Wide
+  (800 px) desktop figures inside `.models-article` must override `max-width: none`
+  alongside their centering margin so `.models-article figure { max-width: 100% }` does
+  not push them off-centre.
+- Give each figure one caption (`Figure N. …`) and never put HTML headings (`h1`–`h6`)
+  inside `<figure>`.
+- Support `prefers-reduced-motion: reduce` (render the clear settled state with instant
+  transitions), keep controls keyboard-accessible, hide inactive panels with `hidden`, and
+  include a concise `<details>` text alternative.
