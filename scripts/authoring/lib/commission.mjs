@@ -17,6 +17,8 @@ export const DEFAULTS = {
   previewPortBase: 4600,
   worktreeRoot: '../staycurrent-worktrees',
   commit: true,
+  commitEveryMinutes: 0,
+  push: false,
   commitTrailer: '',
   agent: {
     command: 'claude',

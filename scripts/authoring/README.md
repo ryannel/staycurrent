@@ -63,9 +63,11 @@ node scripts/authoring/run.mjs scope  docs/article-work/<commission>
 - `next` lists what would start, and `prompt` prints the exact brief an agent would get,
   without running anything.
 - `run` works until nothing more can move without the owner, then stops. `--once` stops
-  after the jobs it started have finished. It is safe to stop and run again: the state is
-  saved and committed after every change, and a result for work that has moved on is
-  ignored.
+  after the jobs it started have finished. It is safe to stop and run again, or to restart
+  after a crash: the state is saved after every change, a result for work that has moved on
+  is ignored, and an agent still running from the earlier driver is waited for and its
+  result taken (its output and pid are in `.authoring-runs/<commission>/pending/`). An agent
+  that ended with no result is started again, and a writer is told what it left.
 - `decide` records the owner's decision on an escalated piece of work, with their words:
   `retry` starts the failed stage again, `another-round` allows one more repair round,
   and `accept` closes the open findings as rejected by the owner.
@@ -84,7 +86,12 @@ writing the voice guide describes.
 defaults for the rest. `scope` says what the commission covers: `planReview` and the
 `batches` commissioned so far. That is the commission's stopping point.
 
-The script writes, and commits, only inside the commission folder:
+The script writes, and commits, only inside the commission folder. It commits at most every
+`commitEveryMinutes` (0, every change, by default), and at once when work is merged,
+escalated or decided, or the run stops. With `push`, it pushes the commission branch after
+each commit. `environmentNote` is added to every agent's brief: use it for the machine's
+limits.
+
 
 - `authoring/state.json`: every piece of work's stage, rounds, findings, decisions and cost.
 - `authoring/STATUS.md`: the owner's view, including what is waiting on them.
@@ -95,5 +102,6 @@ Worktrees go in `worktreeRoot` (default `../staycurrent-worktrees`).
 
 ## Tests
 
-`pnpm test` runs the machine and scheduler tests in `test/` with fake agents. They cost
-nothing and run in a second.
+`pnpm test` runs the tests in `test/`: the machine and scheduler with fake agents, every
+prompt rendered from the real templates, and the executors' process handling. They cost
+nothing and run in a few seconds.
