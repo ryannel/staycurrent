@@ -1,0 +1,344 @@
+---
+// Snappy, interactive autoregressive loop for "From prompt to output".
+// Real Qwen2.5-0.5B-Instruct probabilities from 19 Dec 2026:
+//   Branch "unique": unique (36%) -> _list (44%, vs _elements 41%) -> [end] (71%) => unique_list
+//   Branch "remove": remove (22%) -> _duplicates (98%) -> [end] (95%) => remove_duplicates
+interface Props { number: number }
+const { number } = Astro.props;
+---
+<figure class="ai-viz ar-viz" data-ar-viz>
+  <div class="ar-controls">
+    <span class="ar-prompt-label">Try pass 1 choice:</span>
+    <button type="button" data-branch="unique" aria-pressed="true">Pick “unique” (36%)</button>
+    <button type="button" data-branch="remove" aria-pressed="false">Pick “remove” (22%)</button>
+    <button type="button" class="ar-replay" data-replay>Replay</button>
+  </div>
+
+  <div class="ar-stage">
+    <div class="ar-ribbon-row">
+      <span class="ar-ribbon-meta" data-len>Input: 50 tokens</span>
+      <div class="ar-ribbon" data-ribbon>
+        <span class="ar-pill ar-wrap">24 wrapper</span>
+        <span class="ar-pill ar-in">S</span>
+        <span class="ar-pill ar-in">uggest</span>
+        <span class="ar-pill ar-dim">… 24 more</span>
+      </div>
+    </div>
+
+    <div class="ar-grid">
+      <div class="ar-net-box">
+        <svg class="ar-net" viewBox="0 0 260 156" aria-hidden="true">
+          <g class="ar-edges" data-edges></g>
+          <g class="ar-nodes" data-nodes></g>
+          <circle class="ar-wave" cx="-20" cy="78" r="24" data-wave />
+        </svg>
+        <div class="ar-net-label">
+          <strong>Model</strong>
+          <span>494M weights · <em data-pass-label>Pass 1 of 3</em></span>
+        </div>
+      </div>
+
+      <div class="ar-bars-box">
+        <div class="ar-bars-head">Next-token probabilities <span class="ar-tap-hint" data-tap-hint hidden>(click unique or remove to branch)</span></div>
+        <div class="ar-bars" data-bars></div>
+      </div>
+    </div>
+
+    <div class="ar-footer">
+      <span class="ar-out-label">Reply so far:</span>
+      <code class="ar-out-code" data-output>…</code>
+      <span class="ar-status" data-status>Running pass 1…</span>
+    </div>
+  </div>
+
+  <figcaption><span>Figure {number}. </span>Each pass reads the whole prompt, lights up the weights and outputs probabilities for every token in the vocabulary. The chosen token snaps onto the end of the input and steers every pass after it—click “unique” or “remove” to compare both paths.</figcaption>
+  <details class="viz-alt">
+    <summary>Figure as text</summary>
+    <p>Starting from 50 input tokens, pass 1 gives “unique” 36%, “remove” 22%, a backtick 12% and “"d” 5%. Picking “unique” appends it (51 tokens); pass 2 gives “_list” 44% against “_elements” 41%; pass 3 gives the end-of-reply token 71%, returning unique_list. Picking “remove” on pass 1 instead leads pass 2 to put 98% on “_duplicates” and pass 3 to put 95% on the end token, returning remove_duplicates.</p>
+  </details>
+</figure>
+
+<script>
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const BRANCHES = {
+    unique: {
+      reply: 'unique_list',
+      passes: [
+        { pick: 0, token: 'unique', id: 9587, cands: [['unique', 36, '36%'], ['remove', 22, '22%'], ['` (backtick)', 12, '12%'], ['"d', 5, '5%']] },
+        { pick: 0, token: '_list', id: 2019, cands: [['_list', 44, '44%'], ['_elements', 41, '41%'], ['_items', 7, '7%'], ['_t', 1, '1%']] },
+        { pick: 0, token: '[end]', id: null, cands: [['[end]', 71, '71%'], ['_function', 7, '7%'], ['newline', 4, '4%'], ['2 newlines', 1, '1%']] },
+      ],
+    },
+    remove: {
+      reply: 'remove_duplicates',
+      passes: [
+        { pick: 1, token: 'remove', id: 5399, cands: [['unique', 36, '36%'], ['remove', 22, '22%'], ['` (backtick)', 12, '12%'], ['"d', 5, '5%']] },
+        { pick: 0, token: '_duplicates', id: 75051, cands: [['_duplicates', 98, '98%'], ['_duplicate', 0.5, '<1%'], ['Duplicates', 0.4, '<1%'], ['_re', 0.3, '<1%']] },
+        { pick: 0, token: '[end]', id: null, cands: [['[end]', 95, '95%'], ['newline', 1, '1%'], ['2 newlines', 0.6, '<1%'], ['_function', 0.6, '<1%']] },
+      ],
+    },
+  } as const;
+
+  const LAYERS = [
+    [[34, 34], [34, 78], [34, 122]],
+    [[102, 22], [102, 60], [102, 96], [102, 134]],
+    [[168, 22], [168, 60], [168, 96], [168, 134]],
+    [[226, 38], [226, 78], [226, 118]],
+  ];
+
+  for (const root of document.querySelectorAll<HTMLElement>('[data-ar-viz]')) {
+    const edgesG = root.querySelector<SVGGElement>('[data-edges]')!;
+    const nodesG = root.querySelector<SVGGElement>('[data-nodes]')!;
+    const wave = root.querySelector<SVGCircleElement>('[data-wave]')!;
+    const ribbon = root.querySelector<HTMLElement>('[data-ribbon]')!;
+    const lenEl = root.querySelector<HTMLElement>('[data-len]')!;
+    const passEl = root.querySelector<HTMLElement>('[data-pass-label]')!;
+    const tapHint = root.querySelector<HTMLElement>('[data-tap-hint]')!;
+    const barsEl = root.querySelector<HTMLElement>('[data-bars]')!;
+    const outEl = root.querySelector<HTMLElement>('[data-output]')!;
+    const statusEl = root.querySelector<HTMLElement>('[data-status]')!;
+    const branchBtns = [...root.querySelectorAll<HTMLButtonElement>('[data-branch]')];
+    const replayBtn = root.querySelector<HTMLButtonElement>('[data-replay]')!;
+
+    // Build neural net SVG once.
+    const NS = 'http://www.w3.org/2000/svg';
+    const edgeEls: SVGLineElement[] = [];
+    const nodeEls: SVGCircleElement[] = [];
+    for (let l = 0; l < LAYERS.length - 1; l++) {
+      for (const [x1, y1] of LAYERS[l]) {
+        for (const [x2, y2] of LAYERS[l + 1]) {
+          const el = document.createElementNS(NS, 'line');
+          el.setAttribute('x1', String(x1)); el.setAttribute('y1', String(y1));
+          el.setAttribute('x2', String(x2)); el.setAttribute('y2', String(y2));
+          el.dataset.layer = String(l);
+          edgesG.appendChild(el);
+          edgeEls.push(el);
+        }
+      }
+    }
+    LAYERS.forEach((pts, l) => pts.forEach(([cx, cy]) => {
+      const el = document.createElementNS(NS, 'circle');
+      el.setAttribute('cx', String(cx)); el.setAttribute('cy', String(cy)); el.setAttribute('r', '6');
+      el.dataset.layer = String(l);
+      nodesG.appendChild(el);
+      nodeEls.push(el);
+    }));
+
+    let branch: 'unique' | 'remove' = 'unique';
+    let timers: number[] = [];
+    let played = false;
+    const clearTimers = () => { timers.forEach(clearTimeout); timers = []; };
+
+    const pulseNet = () => {
+      if (reduced) return;
+      wave.classList.remove('is-sweeping');
+      void wave.getBoundingClientRect();
+      wave.classList.add('is-sweeping');
+      for (let l = 0; l < LAYERS.length; l++) {
+        timers.push(window.setTimeout(() => {
+          nodeEls.forEach(n => n.classList.toggle('is-lit', Number(n.dataset.layer) === l));
+          edgeEls.forEach(e => e.classList.toggle('is-lit', Number(e.dataset.layer) === l));
+        }, l * 100));
+      }
+      timers.push(window.setTimeout(() => {
+        nodeEls.forEach(n => n.classList.remove('is-lit'));
+        edgeEls.forEach(e => e.classList.remove('is-lit'));
+      }, LAYERS.length * 100 + 180));
+    };
+
+    const renderRibbon = (added: { token: string; id: number }[]) => {
+      lenEl.textContent = `Input: ${50 + added.length} tokens`;
+      ribbon.querySelectorAll('.ar-added').forEach(el => el.remove());
+      for (const item of added) {
+        const span = document.createElement('span');
+        span.className = 'ar-pill ar-added';
+        span.append(document.createTextNode(`${item.token} `));
+        const small = document.createElement('small');
+        small.textContent = String(item.id);
+        span.append(small);
+        ribbon.appendChild(span);
+      }
+    };
+
+    const renderBars = (passIdx: number, highlightPick: boolean) => {
+      const pass = BRANCHES[branch].passes[passIdx];
+      tapHint.hidden = passIdx !== 0;
+      barsEl.innerHTML = '';
+      pass.cands.forEach(([tok, pct, label], idx) => {
+        const isPick = highlightPick && idx === pass.pick;
+        const clickable = passIdx === 0 && (tok === 'unique' || tok === 'remove');
+        const row = document.createElement(clickable ? 'button' : 'div');
+        if (clickable) (row as HTMLButtonElement).type = 'button';
+        row.className = `ar-bar-row${isPick ? ' is-picked' : ''}${clickable ? ' is-clickable' : ''}`;
+        const tokSpan = document.createElement('span');
+        tokSpan.className = 'ar-tok';
+        tokSpan.textContent = tok;
+        const track = document.createElement('span');
+        track.className = 'ar-track';
+        const fill = document.createElement('span');
+        fill.className = 'ar-fill';
+        fill.style.setProperty('--w', `${Math.max(1, pct)}%`);
+        track.appendChild(fill);
+        const pctSpan = document.createElement('span');
+        pctSpan.className = 'ar-pct';
+        pctSpan.textContent = label;
+        row.append(tokSpan, track, pctSpan);
+        if (clickable) {
+          row.addEventListener('click', () => startBranch(tok as 'unique' | 'remove'));
+        }
+        barsEl.appendChild(row);
+      });
+    };
+
+    const showFinal = () => {
+      const b = BRANCHES[branch];
+      const added = b.passes.filter(p => p.id !== null).map(p => ({ token: p.token, id: p.id! }));
+      renderRibbon(added);
+      passEl.textContent = 'Pass 3 of 3';
+      renderBars(2, true);
+      outEl.textContent = b.reply;
+      statusEl.textContent = 'Stopped on [end] after 3 passes';
+    };
+
+    const startBranch = (next: 'unique' | 'remove') => {
+      clearTimers();
+      branch = next;
+      branchBtns.forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.branch === branch)));
+      if (reduced) { showFinal(); return; }
+
+      const b = BRANCHES[branch];
+      const added: { token: string; id: number }[] = [];
+      renderRibbon([]);
+      outEl.textContent = '…';
+
+      const stepMs = 1350;
+      b.passes.forEach((pass, idx) => {
+        const t0 = idx * stepMs;
+        timers.push(window.setTimeout(() => {
+          passEl.textContent = `Pass ${idx + 1} of 3`;
+          statusEl.textContent = idx === 0 ? 'Reading 50 tokens…' : `Re-reading all ${50 + added.length} tokens…`;
+          pulseNet();
+          renderBars(idx, false);
+        }, t0));
+
+        timers.push(window.setTimeout(() => {
+          renderBars(idx, true);
+          if (pass.id !== null) {
+            added.push({ token: pass.token, id: pass.id });
+            renderRibbon(added);
+            outEl.textContent = added.map(a => a.token).join('');
+            statusEl.textContent = `Picked “${pass.token}” → appended to input`;
+          } else {
+            outEl.textContent = b.reply;
+            statusEl.textContent = 'Picked [end] → loop stops';
+          }
+        }, t0 + 620));
+      });
+    };
+
+    branchBtns.forEach(btn => btn.addEventListener('click', () => startBranch(btn.dataset.branch as 'unique' | 'remove')));
+    replayBtn.addEventListener('click', () => startBranch(branch));
+
+    if (reduced) {
+      showFinal();
+    } else {
+      showFinal();
+      const obs = new IntersectionObserver(entries => {
+        if (entries[0].isIntersecting && !played) {
+          played = true;
+          startBranch('unique');
+          obs.disconnect();
+        }
+      }, { threshold: 0.35 });
+      obs.observe(root);
+      document.addEventListener('astro:before-swap', () => { clearTimers(); obs.disconnect(); }, { once: true });
+    }
+  }
+</script>
+
+<style>
+  .ar-viz { margin: 2rem 0 2.5rem; font-family: var(--font-sans); }
+  .ar-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .5rem; margin-bottom: .85rem; }
+  .ar-prompt-label { font: 500 .8rem/1.2 var(--font-sans); color: var(--color-text-secondary); }
+  .ar-controls button { min-height: 36px; padding: .3rem .75rem; border: 1px solid var(--color-rule); border-radius: 999px; background: var(--color-surface); color: var(--color-text-secondary); font: 500 .8rem/1.2 var(--font-sans); cursor: pointer; transition: background .2s ease, border-color .2s ease, color .2s ease; }
+  .ar-controls button:hover { color: var(--color-text); border-color: var(--color-rule-strong); }
+  .ar-controls button[aria-pressed="true"] { background: color-mix(in srgb, var(--teal) 16%, var(--color-surface)); border-color: var(--teal); color: var(--color-text); }
+  .ar-controls .ar-replay { margin-left: auto; border-color: transparent; background: transparent; text-decoration: underline; text-underline-offset: 4px; }
+  .ar-controls button:focus-visible, .ar-bar-row:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+
+  .ar-stage { padding: 1.15rem 1.25rem; border: 1px solid var(--color-rule); border-radius: 12px; background: color-mix(in srgb, var(--color-surface-alt) 50%, var(--color-surface)); }
+
+  .ar-ribbon-row { display: flex; flex-direction: column; gap: .45rem; padding-bottom: .9rem; border-bottom: 1px solid var(--color-rule); }
+  .ar-ribbon-meta { font: 600 .76rem/1.2 var(--font-mono); color: var(--color-text-secondary); text-transform: uppercase; letter-spacing: .04em; }
+  .ar-ribbon { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+  .ar-pill { display: inline-flex; align-items: baseline; gap: .3rem; padding: .22rem .55rem; border-radius: 7px; font: 500 .8rem/1.3 var(--font-mono); border: 1.5px solid var(--color-rule-strong); background: var(--color-surface); color: var(--color-text); }
+  .ar-pill small { font-size: .7rem; color: var(--color-text-secondary); }
+  .ar-wrap { border-style: dashed; border-color: var(--stone); color: var(--color-text-secondary); background: color-mix(in srgb, var(--stone) 10%, var(--color-surface)); }
+  .ar-in { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 12%, var(--color-surface)); }
+  .ar-dim { border-style: dotted; color: var(--color-text-secondary); background: transparent; }
+  .ar-added { border-color: var(--teal); background: color-mix(in srgb, var(--teal) 20%, var(--color-surface)); font-weight: 600; animation: ar-pop .38s cubic-bezier(.22, 1.35, .36, 1) both; }
+
+  @keyframes ar-pop {
+    from { opacity: 0; transform: translateY(10px) scale(.82); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  .ar-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 1.25rem; align-items: center; padding: 1rem 0; }
+  .ar-net-box { display: flex; flex-direction: column; align-items: center; gap: .45rem; }
+  .ar-net { width: 100%; max-width: 260px; height: auto; overflow: visible; }
+  .ar-net :global(line) { stroke: var(--color-rule-strong); stroke-width: 1.25; opacity: .45; transition: stroke .18s ease, stroke-width .18s ease, opacity .18s ease; }
+  .ar-net :global(line.is-lit) { stroke: var(--blue); stroke-width: 2.2; opacity: .95; }
+  .ar-net :global(circle:not(.ar-wave)) { fill: var(--color-surface); stroke: var(--color-text-secondary); stroke-width: 1.7; transition: fill .18s ease, stroke .18s ease, r .18s ease; }
+  .ar-net :global(circle.is-lit) { fill: var(--teal); stroke: var(--teal); }
+  .ar-wave { fill: color-mix(in srgb, var(--teal) 26%, transparent); opacity: 0; pointer-events: none; }
+  .ar-wave.is-sweeping { animation: ar-sweep .52s ease-out forwards; }
+
+  @keyframes ar-sweep {
+    0% { transform: translateX(0); opacity: .85; }
+    100% { transform: translateX(280px); opacity: 0; }
+  }
+
+  .ar-net-label { text-align: center; font: 400 .8rem/1.4 var(--font-sans); color: var(--color-text-secondary); }
+  .ar-net-label strong { display: block; color: var(--color-text); font-weight: 600; }
+  .ar-net-label em { font-style: normal; color: var(--teal); font-weight: 600; }
+
+  .ar-bars-box { display: flex; flex-direction: column; gap: .5rem; }
+  .ar-bars-head { font: 600 .8rem/1.3 var(--font-sans); color: var(--color-text); }
+  .ar-tap-hint { font-weight: 400; color: var(--color-text-secondary); font-size: .75rem; }
+  .ar-bars { display: flex; flex-direction: column; gap: .45rem; }
+
+  .ar-bars :global(.ar-bar-row) { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) 2.8rem; align-items: center; gap: .55rem; padding: .25rem .4rem; border-radius: 7px; border: 1px solid transparent; background: transparent; text-align: left; width: 100%; font: 400 .82rem/1.3 var(--font-mono); color: var(--color-text); transition: background .2s ease, border-color .2s ease; }
+  .ar-bars :global(.ar-bar-row.is-clickable) { cursor: pointer; }
+  .ar-bars :global(.ar-bar-row.is-clickable:hover) { background: color-mix(in srgb, var(--blue) 10%, transparent); border-color: var(--color-rule-strong); }
+  .ar-bars :global(.ar-bar-row.is-picked) { background: color-mix(in srgb, var(--teal) 13%, transparent); border-color: var(--teal); font-weight: 600; }
+  .ar-bars :global(.ar-tok) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+  .ar-bars :global(.ar-track) { height: 14px; border-radius: 4px; background: var(--color-surface); border: 1px solid var(--color-rule); overflow: hidden; }
+  .ar-bars :global(.ar-fill) { display: block; height: 100%; width: var(--w); background: var(--stone); border-radius: 3px; transform-origin: left center; animation: ar-grow .36s cubic-bezier(.22, 1.15, .36, 1) both; transition: background .2s ease, width .3s ease; }
+  .ar-bars :global(.ar-bar-row.is-picked .ar-fill) { background: var(--teal); }
+  .ar-bars :global(.ar-pct) { text-align: right; font-size: .78rem; color: var(--color-text-secondary); }
+  .ar-bars :global(.ar-bar-row.is-picked .ar-pct) { color: var(--color-text); }
+
+  @keyframes ar-grow {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+
+  .ar-footer { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; padding-top: .85rem; border-top: 1px solid var(--color-rule); font: 400 .82rem/1.4 var(--font-sans); }
+  .ar-out-label { color: var(--color-text-secondary); }
+  .ar-out-code { padding: .15rem .5rem; border-radius: 5px; background: var(--color-code-bg); border: 1px solid var(--color-rule); font: 600 .88rem/1.3 var(--font-mono); color: var(--color-text); }
+  .ar-status { margin-left: auto; color: var(--color-text-secondary); font-size: .78rem; }
+
+  .ar-viz figcaption { max-width: 640px; margin: .85rem 0 0; color: var(--color-text-secondary); font: .83rem/1.6 var(--font-sans); }
+  .viz-alt { font: .78rem/1.6 var(--font-sans); color: var(--color-text-secondary); margin: .45rem 0 0; }
+  .viz-alt summary { cursor: pointer; width: fit-content; text-decoration: underline; text-underline-offset: 3px; }
+  .viz-alt p { margin: .45rem 0; max-width: 640px; }
+
+  @media (min-width: 900px) { :global(.models-article) .ar-viz, .ar-viz { width: 800px; max-width: none; margin-left: calc((100% - 800px) / 2); } }
+  @media (max-width: 640px) {
+    .ar-grid { grid-template-columns: minmax(0, 1fr); gap: .9rem; }
+    .ar-bars :global(.ar-bar-row) { grid-template-columns: 6.4rem minmax(0, 1fr) 2.6rem; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ar-added, .ar-wave.is-sweeping, .ar-bars :global(.ar-fill) { animation: none !important; }
+  }
+</style>

@@ -1,0 +1,257 @@
+---
+// Side-by-side animated comparison of autoregressive vs denoising generation
+// for "From prompt to output". Uses live token emission on the left and a
+// parallel noise-clearing canvas on the right.
+interface Props { number: number }
+const { number } = Astro.props;
+---
+<figure class="ai-viz race-viz" data-race-viz>
+  <div class="race-controls">
+    <button type="button" class="race-replay" data-replay>Replay</button>
+    <span class="race-hint">Illustrative side-by-side view of how each loop builds output</span>
+  </div>
+
+  <div class="race-grid">
+    <div class="race-card">
+      <div class="race-head">
+        <span class="race-tag race-tag-ar">One piece at a time</span>
+        <span class="race-counter" data-ar-count>Pass 0 / 12</span>
+      </div>
+      <div class="race-code" data-ar-tokens aria-live="off"></div>
+      <div class="race-bar-wrap">
+        <span class="race-bar-fill race-bar-ar" data-ar-bar></span>
+      </div>
+      <p class="race-note">Commits left to right — longer replies need more passes.</p>
+    </div>
+
+    <div class="race-card">
+      <div class="race-head">
+        <span class="race-tag race-tag-df">Removing noise</span>
+        <span class="race-counter" data-df-count>Step 0 / 30</span>
+      </div>
+      <div class="race-canvas-wrap">
+        <canvas class="race-canvas" width="192" height="128" data-df-canvas aria-hidden="true"></canvas>
+      </div>
+      <div class="race-bar-wrap">
+        <span class="race-bar-fill race-bar-df" data-df-bar></span>
+      </div>
+      <p class="race-note">Refines the whole frame at once — layout early, detail late.</p>
+    </div>
+  </div>
+
+  <figcaption><span>Figure {number}. </span>Illustrative comparison of the two loops (not wall-clock timing). Autoregressive models emit one token per pass and lock in each choice as they go; diffusion and flow models refine the entire output in parallel, settling structure first and detail last.</figcaption>
+  <details class="viz-alt">
+    <summary>Figure as text</summary>
+    <p>Side-by-side comparison. On the left, an autoregressive model builds a short Python function token by token across 12 passes, locking in each token before predicting the next. On the right, a denoising model clears an entire 2D scene in parallel over 30 steps, with large shapes emerging early and crisp edges appearing late.</p>
+  </details>
+</figure>
+
+<script>
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const TOKENS = ['def', ' unique', '_list', '(items', '):', '\n  ', 'return', ' list', '(dict', '.fromkeys', '(items', '))'];
+
+  // Simple 24x16 bicycle-by-wall target pattern: 0=sky/wall, 1=floor, 2=bike frame/wheels (coral), 3=wheel hub/accent
+  const GRID_W = 24, GRID_H = 16;
+  const TARGET: number[] = [];
+  for (let y = 0; y < GRID_H; y++) {
+    for (let x = 0; x < GRID_W; x++) {
+      let c = y >= 13 ? 1 : 0;
+      // Wheels
+      const d1 = Math.hypot(x - 7, y - 10.5);
+      const d2 = Math.hypot(x - 17, y - 10.5);
+      if ((d1 >= 2.1 && d1 <= 3.2) || (d2 >= 2.1 && d2 <= 3.2)) c = 2;
+      // Frame crossbar, seat tube, forks
+      if (y === 6 && x >= 9 && x <= 16) c = 2;
+      if (Math.abs((x - 9) - (y - 6) * -0.5) < 0.65 && y >= 5 && y <= 10) c = 2;
+      if (Math.abs((x - 16) - (y - 6) * 0.25) < 0.65 && y >= 5 && y <= 10) c = 2;
+      if (Math.abs((x - 12.5) - (10 - y) * 0.7) < 0.7 && y >= 6 && y <= 10) c = 2;
+      // Saddle & handlebar
+      if (y === 4 && (x === 8 || x === 9 || x === 16 || x === 17)) c = 3;
+      TARGET.push(c);
+    }
+  }
+
+  // Deterministic pseudo-random table for noise cells.
+  const NOISE = TARGET.map((_, i) => {
+    const s = Math.sin(i * 127.1 + 311.7) * 43758.5453;
+    return s - Math.floor(s);
+  });
+
+  for (const root of document.querySelectorAll<HTMLElement>('[data-race-viz]')) {
+    const arBox = root.querySelector<HTMLElement>('[data-ar-tokens]')!;
+    const arCount = root.querySelector<HTMLElement>('[data-ar-count]')!;
+    const arBar = root.querySelector<HTMLElement>('[data-ar-bar]')!;
+    const dfCount = root.querySelector<HTMLElement>('[data-df-count]')!;
+    const dfBar = root.querySelector<HTMLElement>('[data-df-bar]')!;
+    const canvas = root.querySelector<HTMLCanvasElement>('[data-df-canvas]')!;
+    const ctx = canvas.getContext('2d')!;
+    const replayBtn = root.querySelector<HTMLButtonElement>('[data-replay]')!;
+
+    const palette = () => {
+      const cs = getComputedStyle(root);
+      return {
+        wall: cs.getPropertyValue('--blue').trim() || 'steelblue',
+        floor: cs.getPropertyValue('--stone').trim() || 'gray',
+        bike: cs.getPropertyValue('--coral').trim() || 'coral',
+        accent: cs.getPropertyValue('--gold').trim() || 'goldenrod',
+        teal: cs.getPropertyValue('--teal').trim() || 'teal',
+        surface: cs.getPropertyValue('--color-surface-alt').trim() || 'Canvas',
+      };
+    };
+
+    const drawCanvas = (step: number) => {
+      const p = palette();
+      const frac = step / 30;
+      const cellW = canvas.width / GRID_W;
+      const cellH = canvas.height / GRID_H;
+      const noiseCols = [p.wall, p.floor, p.bike, p.accent, p.teal, p.surface];
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      for (let y = 0; y < GRID_H; y++) {
+        for (let x = 0; x < GRID_W; x++) {
+          const i = y * GRID_W + x;
+          const targetKind = TARGET[i];
+          // Large background/floor settles earlier than fine bicycle strokes.
+          const settleAt = targetKind <= 1 ? 0.15 + NOISE[i] * 0.45 : 0.35 + NOISE[i] * 0.55;
+          let fill: string;
+          if (frac >= settleAt) {
+            fill = targetKind === 0 ? p.wall : targetKind === 1 ? p.floor : targetKind === 2 ? p.bike : p.accent;
+            ctx.globalAlpha = targetKind === 0 ? 0.24 : targetKind === 1 ? 0.28 : 0.92;
+          } else {
+            const pick = Math.floor(((NOISE[i] * 97 + step * 7) % noiseCols.length));
+            fill = noiseCols[pick];
+            ctx.globalAlpha = 0.25 + (1 - frac) * 0.5;
+          }
+          ctx.fillStyle = fill;
+          ctx.fillRect(x * cellW, y * cellH, cellW - 0.5, cellH - 0.5);
+        }
+      }
+      ctx.globalAlpha = 1;
+    };
+
+    const renderTokens = (count: number) => {
+      arCount.textContent = `Pass ${count} / ${TOKENS.length}`;
+      arBar.style.width = `${(count / TOKENS.length) * 100}%`;
+      arBox.innerHTML = '';
+      for (let i = 0; i < count; i++) {
+        const t = TOKENS[i];
+        if (t.startsWith('\n')) {
+          arBox.appendChild(document.createElement('br'));
+        }
+        const span = document.createElement('span');
+        span.className = `race-tok${i === count - 1 && count < TOKENS.length ? ' is-fresh' : ''}`;
+        span.textContent = t.replace('\n', '');
+        arBox.appendChild(span);
+      }
+      if (count < TOKENS.length) {
+        const caret = document.createElement('span');
+        caret.className = 'race-caret';
+        arBox.appendChild(caret);
+      }
+    };
+
+    let raf = 0;
+    let played = false;
+    let lastDrawnStep = 30;
+    const stop = () => { cancelAnimationFrame(raf); raf = 0; };
+
+    const showEnd = () => {
+      stop();
+      renderTokens(TOKENS.length);
+      dfCount.textContent = 'Step 30 / 30';
+      dfBar.style.width = '100%';
+      lastDrawnStep = 30;
+      drawCanvas(30);
+    };
+
+    const play = () => {
+      stop();
+      if (reduced) { showEnd(); return; }
+      const duration = 4200;
+      const start = performance.now();
+      let lastTok = -1, lastStep = -1;
+      const frame = (now: number) => {
+        const u = Math.min(1, (now - start) / duration);
+        const tok = Math.min(TOKENS.length, Math.floor(u * (TOKENS.length + 1)));
+        const step = Math.min(30, Math.round(u * 30));
+        if (tok !== lastTok) { lastTok = tok; renderTokens(tok); }
+        if (step !== lastStep) {
+          lastStep = step;
+          lastDrawnStep = step;
+          dfCount.textContent = `Step ${step} / 30`;
+          dfBar.style.width = `${(step / 30) * 100}%`;
+          drawCanvas(step);
+        }
+        if (u < 1) raf = requestAnimationFrame(frame);
+        else showEnd();
+      };
+      raf = requestAnimationFrame(frame);
+    };
+
+    const repaint = () => drawCanvas(lastDrawnStep);
+    const themeObs = new MutationObserver(repaint);
+    themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    const scheme = matchMedia('(prefers-color-scheme: dark)');
+    scheme.addEventListener('change', repaint);
+
+    replayBtn.addEventListener('click', play);
+
+    if (reduced) {
+      showEnd();
+    } else {
+      showEnd();
+      const obs = new IntersectionObserver(entries => {
+        if (entries[0].isIntersecting && !played) {
+          played = true;
+          play();
+          obs.disconnect();
+        }
+      }, { threshold: 0.35 });
+      obs.observe(root);
+      document.addEventListener('astro:before-swap', () => { stop(); obs.disconnect(); themeObs.disconnect(); scheme.removeEventListener('change', repaint); }, { once: true });
+    }
+  }
+</script>
+
+<style>
+  .race-viz { margin: 2rem 0 2.5rem; font-family: var(--font-sans); }
+  .race-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-bottom: .85rem; }
+  .race-replay { min-height: 36px; padding: .3rem .8rem; border: 1px solid var(--color-rule-strong); border-radius: 999px; background: var(--color-surface); color: var(--color-text); font: 500 .8rem/1.2 var(--font-sans); cursor: pointer; }
+  .race-replay:hover { border-color: var(--color-accent); color: var(--color-accent); }
+  .race-replay:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+  .race-hint { font: 400 .8rem/1.4 var(--font-sans); color: var(--color-text-secondary); }
+
+  .race-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+  .race-card { display: flex; flex-direction: column; gap: .7rem; padding: 1.05rem 1.1rem; border: 1px solid var(--color-rule); border-radius: 12px; background: color-mix(in srgb, var(--color-surface-alt) 50%, var(--color-surface)); }
+  .race-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+  .race-tag { padding: .2rem .55rem; border-radius: 6px; font: 600 .74rem/1.2 var(--font-sans); }
+  .race-tag-ar { background: color-mix(in srgb, var(--blue) 16%, var(--color-surface)); color: var(--color-text); border: 1px solid color-mix(in srgb, var(--blue) 40%, transparent); }
+  .race-tag-df { background: color-mix(in srgb, var(--coral) 16%, var(--color-surface)); color: var(--color-text); border: 1px solid color-mix(in srgb, var(--coral) 40%, transparent); }
+  .race-counter { font: 600 .76rem/1.2 var(--font-mono); color: var(--color-text-secondary); }
+
+  .race-code { min-height: 128px; padding: .75rem .85rem; border-radius: 8px; background: var(--color-surface); border: 1px solid var(--color-rule); font: 500 .8rem/1.7 var(--font-mono); color: var(--color-text); }
+  .race-code :global(.race-tok) { display: inline-block; padding: .04rem .26rem; margin: .1rem .12rem .1rem 0; border-radius: 4px; background: color-mix(in srgb, var(--teal) 14%, var(--color-surface)); border: 1px solid color-mix(in srgb, var(--teal) 35%, transparent); white-space: pre; }
+  .race-code :global(.race-tok.is-fresh) { background: color-mix(in srgb, var(--blue) 22%, var(--color-surface)); border-color: var(--blue); animation: race-pop .22s ease-out; }
+  .race-code :global(.race-caret) { display: inline-block; width: 2px; height: 1em; vertical-align: middle; background: var(--color-accent); }
+  @keyframes race-pop { from { transform: scale(.86); opacity: .4; } to { transform: scale(1); opacity: 1; } }
+
+  .race-canvas-wrap { display: grid; place-items: center; min-height: 128px; padding: .5rem; border-radius: 8px; background: var(--color-surface); border: 1px solid var(--color-rule); }
+  .race-canvas { display: block; width: 100%; max-width: 240px; height: auto; aspect-ratio: 3 / 2; border-radius: 4px; image-rendering: pixelated; }
+
+  .race-bar-wrap { height: 6px; border-radius: 999px; background: var(--color-surface); border: 1px solid var(--color-rule); overflow: hidden; }
+  .race-bar-fill { display: block; height: 100%; width: 0%; transition: width .12s linear; }
+  .race-bar-ar { background: var(--blue); }
+  .race-bar-df { background: var(--coral); }
+
+  .race-note { margin: 0; font: 400 .8rem/1.45 var(--font-sans); color: var(--color-text-secondary); }
+  .race-viz figcaption { max-width: 640px; margin: .85rem 0 0; color: var(--color-text-secondary); font: .83rem/1.6 var(--font-sans); }
+  .viz-alt { font: .78rem/1.6 var(--font-sans); color: var(--color-text-secondary); margin: .45rem 0 0; }
+  .viz-alt summary { cursor: pointer; width: fit-content; text-decoration: underline; text-underline-offset: 3px; }
+  .viz-alt p { margin: .45rem 0; max-width: 640px; }
+
+  @media (min-width: 900px) { :global(.models-article) .race-viz, .race-viz { width: 800px; max-width: none; margin-left: calc((100% - 800px) / 2); } }
+  @media (max-width: 640px) { .race-grid { grid-template-columns: minmax(0, 1fr); } }
+  @media (prefers-reduced-motion: reduce) {
+    .race-code :global(.race-tok.is-fresh) { animation: none !important; }
+  }
+</style>

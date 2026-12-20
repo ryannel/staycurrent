@@ -19,8 +19,9 @@ visual checks.
 
 Keep these rules:
 
-- **Prose stands alone.** Some readers skip the figures, so the text has to make complete
-  sense with every figure removed.
+- **Prose stands alone.** Some readers skip figures or listen to an audio version, so
+  removing every figure and caption must leave complete, self-contained prose with no
+  dangling references to figures or controls.
 - **Write for search arrivals.** A reader may land on this page without having read earlier
   articles. Link to neighbouring articles where useful rather than adding recaps, previews
   or sentences reconciling articles with each other.

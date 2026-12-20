@@ -1,85 +1,80 @@
-# Figure style: ink and tokens
+# Figure style
 
-Chosen 5 November 2026 as the house style for article figures, after comparing six
-directions in the [style lab](reviews/process-review-2026-11-05/style-lab.html). Study A
-is the reference rendering. This document governs new and repaired figures. The
-pencil-and-wash guidance in [illustration-style.md](illustration-style.md) still applies to
-raster illustrations, and Drawing systems keeps its plain notation drawings, because those
-teach notation itself.
+Article figures should be clean, playful, and rewarding to watch or poke at. They sit on
+the page's own paper with generous space, adapt to light and dark themes through CSS
+colour tokens, and explain the mechanism visibly rather than decorating it.
 
-The style borrows nothing from the subject's real products: no logos, brand colours or
-product art. Shapes are generic roles.
+## Visual craft
 
-## The picture
+- **Paper, not heavy chrome.** Keep framing light so figures belong to the article rather
+  than looking like embedded slides. Design for both desktop and mobile (375 px) cleanly;
+  never shrink a dense desktop diagram to fit a phone.
+- **Tactile, legible parts.** Subtle depth, soft tinted fills (`color-mix`), highlights,
+  motion trails, and active internal pathways (such as a signal rippling through a
+  network's weights) are welcome whenever they make what is happening easier to feel.
+- **Draw real values.** Whenever the lesson lives in numbers, tokens, or pixels, show the
+  actual values on chips, tiles, or live canvases rather than replacing them with anonymous
+  dots.
+- **No logos or product art.** Represent generic roles (apps, models, caches, databases)
+  cleanly so figures stay durable across products.
 
-- **Canvas.** No frame or panel. The figure sits on the page's own paper with generous
-  space. Desktop and phone get separate layouts drawn for their widths, never a scaled-down
-  desktop picture.
-- **Ink.** Fine strokes, about 1.8 units, in the ink colour. Paths between roles are lighter
-  `--line` strokes with a gentle curve.
-- **One icon per role, used everywhere.** App (window with two dots), server (circle with two
-  racks), cache (ring), database (cylinder), load balancer, worker and queue. They come from
-  `src/components/relational-motion/drawing.mjs`; extend that library rather than drawing
-  a new variant.
-- **Tokens are flat discs.** No highlight, gradient, glow or drop shadow.
-- **Values ride on chips.** Anything carrying a value the reader should read (an answer,
-  a key, a version) is a small rounded chip with the value printed on it, for example
-  `£20`. If the reader should be able to read a value, draw the value.
+## Colour tokens
 
-## Colour has two jobs
+Use the site's CSS custom properties only (no raw hex or `rgb()` literals in styles), so
+every figure works in light and dark themes:
 
-| Token | Light | Dark | Meaning |
-| --- | --- | --- | --- |
-| `--c0` coral | `#c4603f` | `#e08a6c` | First identity (request, product, customer) |
-| `--c1` blue | `#4f7ea3` | `#93b4cd` | Second identity |
-| `--c2` amber | `#b07d22` | `#d6ac67` | Third identity |
-| `--c3` plum | `#8b6e98` | `#b39cc2` | Fourth identity |
-| `--cache` teal | `#277a73` | `#8ac7bb` | The cache, the accepted path, the useful outcome |
-| `--miss` | `#b4523a` | `#ee9a7e` | A miss, a refusal, a failure, shown briefly |
-| `--db` | `#9a6b1f` | `#d6ac67` | The authoritative source |
+- Surfaces and ink: `--color-surface`, `--color-surface-alt`, `--color-code-bg`,
+  `--color-text`, `--color-text-secondary`, `--color-rule`, `--color-rule-strong`,
+  `--color-accent`.
+- Palette accents: `--coral`, `--blue`, `--gold`, `--purple`, `--teal`, `--stone`
+  (scoped to `.visual-essay`).
 
-Identity colours say *which thing*. Teal says *useful or cached*. Never use colour only to
-decorate, and never let colour carry meaning that a label or position does not also carry.
+Use colour consistently within a figure to track identity, active paths, or outcomes, and
+pair it with labels or position so nothing relies on colour alone. Any `<canvas>` figure
+that reads CSS tokens via `getComputedStyle` must observe `data-theme` changes on
+`document.documentElement` and `prefers-color-scheme` changes so it repaints live when the
+reader switches theme.
 
-## Type and titling
+## Layout, type, and captions
 
-- Labels use the site sans at about 21 units, with values a step bolder. Labels carry a
-  halo in the background colour, so a path can never cross their letters.
-- Each figure has **one title**: the caption. A short line inside the drawing may state
-  the outcome ("4 database reads"), but it does not repeat the caption.
-- Provenance ("timings are illustrative") belongs in the article's closing section on
-  where the numbers come from, not in every caption.
+- Use `--font-sans` for labels and `--font-mono` for tokens, IDs, and code. Keep labels
+  crisp and readable on mobile without overlapping paths or shapes.
+- Wide desktop figures (for example, 800 px centered inside a 640 px prose column) must
+  explicitly override any article-level `figure { max-width: 100% }` rule (such as in
+  `.models-article`) with `max-width: none` at desktop breakpoints so negative centering
+  margins do not shift the figure off-centre.
+- Give each figure one caption (`Figure N. …`). Do not put HTML headings (`h1`–`h6`) inside
+  a `<figure>`. Put detailed run provenance in the article's closing notes (referring to
+  the workload, model, or seed in prose rather than by figure number or panel position). If
+  a figure is an illustrative sketch rather than a measured run, say so clearly inside the
+  figure or its caption.
 
-## Two registers
+## Motion, interactivity, and honesty
 
-1. **Flow register.** Roles, paths and moving tokens, for anything about who calls whom,
-   in what order, and what waits. Most caching and distributed figures.
-2. **Data register.** The same ink, palette and type, but with unframed cells carrying
-   real values: B-tree pages with their keys, buffer slots, WAL records, byte layouts,
-   result rows. Use it whenever the lesson is in the values. The reference Indexes B-tree
-   shows the content; draw it in this ink, without its panel and stepper chrome.
-
-## Motion and controls
-
-- A figure plays once when it becomes visible, then settles on a final frame that holds
-  the whole lesson. No loops.
-- Motion shows cause: a request travelling, a fill arriving, a slot held, a reader
-  waiting. A short arrival pulse is the only flourish.
-- Pause and Replay are text links at the bottom right. Variants are underlined text tabs
-  at the bottom left. Nothing sits above the drawing.
-- Use the step-through stepper only when the reader needs to count states.
-- Reduced motion shows the final frame.
+- **Make it lively and snappy.** Use spring or crisp ease-out motion, visible cause and
+  effect, and brisk pacing—short enough to feel rewarding on first view, never a slow
+  crawl. Gentle ambient loops are fine for a continuous process; otherwise settle on a
+  clear final state with Replay.
+- **Prefer direct manipulation over slow replays.** Let readers toggle an option or clause
+  to watch outcomes flip immediately, click a branch to follow an alternative path, or drag
+  a slider smoothly across steps or thresholds—rather than picking from a menu and waiting
+  through a long replay.
+- **Show the mechanism, not filler.** Do not turn a simple comparison into a slow bar-chart
+  reveal or a row of static boxes with orbiting dots. Show what causes the change, or make
+  the comparison instant and interactive.
+- **Be quantitatively honest.** Never pair a measured run with a fabricated or synthetic
+  progress meter. Enclosed percentage bar tracks must use an honest `0–100%` scale unless
+  the scale is explicitly labelled.
+- **Accessibility.** Respect `prefers-reduced-motion: reduce` (show a clear settled state
+  with instant transitions), keep controls keyboard-accessible, hide inactive panels from
+  assistive tech and tab order, and include a concise `<details>` text alternative.
 
 ## Defects to check on every figure
 
-- No label overlaps another label, a token or a path.
-- No label sits on a token.
-- Token treatment matches the rest of the site (flat).
-- Values the lesson depends on are drawn, not replaced by dots.
-- One title, no duplicated headline.
-- Light and dark at desktop and 375 px, including the settled final frame.
-
-Existing figures that break these rules are listed in the
-[5 November review](reviews/process-review-2026-11-05/README.md#3-art-style). Fix them when
-an article is next substantially revised; a targeted repair fixes only what its findings
-name. A separate restyling sweep has not been commissioned.
+- Lifeless or sluggish motion, or controls that require sitting through a slow replay to
+  compare two states.
+- Fabricated meters, unlabelled magnified bar scales, or figures contradicting prose values.
+- Overlapping labels, off-centre desktop breakouts, cramped phone layout (375 px), stale
+  `<canvas>` colours after a theme toggle, or unreadable contrast in light or dark mode.
+- Raw colour literals, trapped focus or `aria-hidden` focusables, or missing text
+  alternatives.

@@ -21,7 +21,8 @@ silently waiting for the reader to scroll. They pause offscreen or in hidden tab
 
 `drawing.mjs` supplies the caching drawing vocabulary; tailored SVG geometry is
 welcome. `makeScene` renders a draw(t, small, variant) function in both layouts.
-No autoplay loops. Keep outcomes on screen. Preserve useful input comparisons;
+Play once and settle by default; gentle ambient loops are fine only when depicting a
+continuous process. Keep outcomes on screen. Preserve useful input comparisons;
 omit step descriptions and step controls when the drawing makes them redundant.
 All scene timings illustrate causality, never measured database timings.
 

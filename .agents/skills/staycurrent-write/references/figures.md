@@ -1,16 +1,20 @@
 # Figures
 
-[Figure style](../../../../docs/figure-style.md) sets how figures look. You decide what each figure shows and how many to include.
+[Figure style](../../../../docs/figure-style.md) sets the visual, motion, honesty, and
+accessibility standard.
 
-Build animated flows with `src/components/relational-motion/`, whose README gives the
-scene contract. Extend its drawing library rather than drawing a new version of a part,
-so that the same part looks the same in every article. Figures that the reader steps
-through and counts use the shared stepper, `src/components/figures/stepper.mjs`, and its
-header gives the markup it expects. Use the site's colour tokens only, so that figures
-work in both themes, and give every interactive figure a text alternative. Readers read the labels and captions in a figure as closely as the prose, so check their wording as carefully.
+Design an article's visuals as a complete, engaging sequence:
 
-Check each new or changed figure on the rendered page, because the source can't show
-whether an animation reads well. Look at it at 375 px and on desktop, in light and dark,
-from its first frame to its settled frame, and use every control, including by keyboard.
-The figure style lists the defects to look for. If you have no browser, report these
-checks as not done.
+- **Visual intuition on its own.** If a reader scrolls through an article watching and
+  operating *only* its figures, they should come away with a real working intuition for how
+  the subject works. Give every major concept its own visual beat rather than leaving long
+  dry stretches of prose, while keeping the prose itself completely self-contained.
+- **Pick the right medium.** Build bespoke interactive Astro/Canvas/SVG components when
+  direct manipulation (clicking, toggling, scrubbing) makes the mechanism click fastest.
+  For narrative multi-actor diagrams, use `MotionFigure.astro` following the scene contract
+  in `src/components/relational-motion/README.md`; for stepped walkthroughs, reuse
+  `src/components/figures/stepper.mjs` where it fits.
+- **Verify on the rendered page.** Check every new or changed figure at desktop and 375 px,
+  in light and dark themes (including toggling themes live after animations settle), with
+  keyboard navigation and `prefers-reduced-motion: reduce`, operating every control. Report
+  any check you couldn't run.

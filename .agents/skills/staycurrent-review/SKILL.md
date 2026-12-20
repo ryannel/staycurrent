@@ -23,9 +23,12 @@ You will usually be given one of these tasks:
 - **Senior practitioner:** Check technical claims against primary sources. Say what an
   expert would still need to know to make the decisions the brief names, and what teaches
   something a practitioner wouldn't use.
-- **Animations:** Watch each figure on the rendered page as the
-  [figure guide](../staycurrent-write/references/figures.md) describes. Report whether each
-  one clarifies its step, works cleanly, and agrees with the text and other figures.
+- **Animations:** Watch and operate each figure on the rendered page as the
+  [figure guide](../staycurrent-write/references/figures.md) and
+  [figure style](../../../docs/figure-style.md) describe. Report whether the figures give a
+  working intuition on their own, feel engaging and brisk rather than sluggish filler, stay
+  quantitatively honest and consistent with the text, and work cleanly across themes,
+  viewports, keyboard, and reduced motion.
 - **Plan:** Check as a senior practitioner that the plan covers what an engineer needs
   without thin filler articles, wrapper overview parents that duplicate their children,
   hybrid article-and-contents pages, or repeated teaching; that `reading_order` and batch
