@@ -8,7 +8,7 @@
 //   node scripts/authoring/run.mjs run    <commission-dir> [--once] [--no-commit]
 //   node scripts/authoring/run.mjs decide <commission-dir> <key> retry|another-round|accept --note "…"
 //   node scripts/authoring/run.mjs scope  <commission-dir>
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, cpSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { loadCommission, loadState, saveJson, initialEntities, extendScope } from './lib/commission.mjs';
 import { runCommission, readyJobs, advanceAll } from './lib/scheduler.mjs';
@@ -40,6 +40,12 @@ function writeState(state) {
   writeFileSync(paths.statusFile, renderStatus(state, plan, config));
 }
 
+// The state file is written after every change; commits (and pushes, if configured) are
+// throttled to commitEveryMinutes, except for merges, escalations, decisions and stops.
+let lastCommit = 0;
+const pending = [];
+const important = /done|escalated|stopped|decided|scope|initialise/;
+
 async function save(state, message, record) {
   if (record) {
     const { key, job, round, phase, outcome } = record;
@@ -47,14 +53,29 @@ async function save(state, message, record) {
     saveJson(file, outcome.ok ? { job, round, phase, at: now(), cost: outcome.cost ?? 0, report: outcome.data } : { job, round, phase, at: now(), cost: outcome.cost ?? 0, error: outcome.error });
   }
   writeState(state);
-  if (config.commit && !flags.has('--no-commit')) {
-    await exec.mainLock(async () => {
-      await sh('git', ['add', '--', paths.commissionDir], { cwd: paths.root });
-      const staged = await sh('git', ['diff', '--cached', '--quiet', '--', paths.commissionDir], { cwd: paths.root });
-      // Commit only the commission folder, whatever else happens to be staged.
-      if (staged.code !== 0) await sh('git', ['commit', '-q', '-m', `authoring: ${message}`.slice(0, 200) + (exec.trailer ? `\n\n${exec.trailer}` : ''), '--', paths.commissionDir], { cwd: paths.root });
-    });
-  }
+  if (!config.commit || flags.has('--no-commit')) return;
+  pending.push(message);
+  const due = Date.now() - lastCommit >= (config.commitEveryMinutes ?? 0) * 60e3;
+  if (!due && !important.test(message)) return;
+  const subject = `authoring: ${message}`.slice(0, 200);
+  const body = pending.length > 1 ? `\n\nSince the last commit:\n${pending.map((m) => `- ${m}`).join('\n')}`.slice(0, 4000) : '';
+  pending.length = 0;
+  lastCommit = Date.now();
+  await exec.mainLock(async () => {
+    cpSync(paths.liveDir, paths.committedDir, { recursive: true });
+    await sh('git', ['add', '--', paths.commissionDir], { cwd: paths.root });
+    const staged = await sh('git', ['diff', '--cached', '--quiet', '--', paths.commissionDir], { cwd: paths.root });
+    // Commit only the commission folder, whatever else happens to be staged.
+    if (staged.code === 0) return;
+    await sh('git', ['commit', '-q', '-m', subject + body + (exec.trailer ? `\n\n${exec.trailer}` : ''), '--', paths.commissionDir], { cwd: paths.root });
+    if (config.push) {
+      const branch = await exec.branch();
+      for (let i = 0; i < 4; i++) {
+        if ((await sh('git', ['push', '-q', 'origin', branch], { cwd: paths.root, timeoutMs: 120e3 })).code === 0) break;
+        await new Promise((r) => setTimeout(r, 2000 * 2 ** i));
+      }
+    }
+  });
 }
 
 function requireState() {
@@ -68,7 +89,7 @@ switch (cmd) {
     if (loadState(commission) && !flags.has('--force')) { console.error('Already initialised; use "scope" to add work, or --force to start again.'); process.exit(1); }
     const state = { created: now(), cost: 0, entities: initialEntities(plan, config) };
     await save(state, 'initialise the commission');
-    console.log(`Initialised ${Object.keys(state.entities).length} pieces of work. Status: ${paths.statusFile}`);
+    console.log(`Initialised ${Object.keys(state.entities).length} pieces of work. Status: ${join(paths.committedDir, 'STATUS.md')}`);
     break;
   }
   case 'scope': {
@@ -113,7 +134,7 @@ switch (cmd) {
       state, plan, config, execute: exec.execute, save, now, once: flags.has('--once'),
       log: (m) => console.log(`${now().slice(11, 19)} ${m}`),
     });
-    console.log(`Stopped: ${state.stopped.reason}. Spent $${state.cost.toFixed(2)}. Status: ${paths.statusFile}`);
+    console.log(`Stopped: ${state.stopped.reason}. Spent $${state.cost.toFixed(2)}. Status: ${join(paths.committedDir, 'STATUS.md')}`);
     break;
   }
   default:

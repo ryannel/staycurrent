@@ -17,3 +17,4 @@ Read these before you start:
 
 Don't push, and don't switch branches: the script merges finished work. Keep screenshots
 and other scratch files out of the repository, in a folder made with `mktemp -d`.
+{{environment}}
