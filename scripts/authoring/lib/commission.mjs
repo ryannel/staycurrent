@@ -45,12 +45,16 @@ export function loadCommission(dir, root = process.cwd()) {
     root,
     commissionDir,
     rel: dir.replace(/\/$/, ''),
-    stateFile: join(commissionDir, 'authoring', 'state.json'),
-    statusFile: join(commissionDir, 'authoring', 'STATUS.md'),
-    recordsDir: join(commissionDir, 'authoring', 'records'),
+    // The live state is written after every change outside git (in .authoring-runs), and
+    // copied into the commission folder's authoring/ when the script commits.
+    committedDir: join(commissionDir, 'authoring'),
+    liveDir: resolve(root, '.authoring-runs', commissionDir.split('/').pop(), 'live'),
     logsDir: resolve(root, '.authoring-runs', commissionDir.split('/').pop()),
     worktreeRoot: resolve(root, config.worktreeRoot),
   };
+  paths.stateFile = join(paths.liveDir, 'state.json');
+  paths.statusFile = join(paths.liveDir, 'STATUS.md');
+  paths.recordsDir = join(paths.liveDir, 'records');
   return { config, plan, paths };
 }
 
@@ -80,9 +84,12 @@ export function initialEntities(plan, config) {
   return entities;
 }
 
+// The live state if there is one, otherwise the last committed state.
 export function loadState({ paths }) {
-  if (!existsSync(paths.stateFile)) return null;
-  return JSON.parse(readFileSync(paths.stateFile, 'utf8'));
+  for (const file of [paths.stateFile, join(paths.committedDir, 'state.json')]) {
+    if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8'));
+  }
+  return null;
 }
 
 export function saveJson(file, value) {

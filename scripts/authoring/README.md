@@ -86,7 +86,9 @@ writing the voice guide describes.
 defaults for the rest. `scope` says what the commission covers: `planReview` and the
 `batches` commissioned so far. That is the commission's stopping point.
 
-The script writes, and commits, only inside the commission folder. It commits at most every
+The script writes its live state after every change to `.authoring-runs/<commission>/live/`,
+which git ignores, and copies it into the commission folder when it commits; with
+`--no-commit` the state stays there. It commits only inside the commission folder, at most every
 `commitEveryMinutes` (0, every change, by default), and at once when work is merged,
 escalated or decided, or the run stops. With `push`, it pushes the commission branch after
 each commit. `environmentNote` is added to every agent's brief: use it for the machine's

@@ -8,7 +8,7 @@
 //   node scripts/authoring/run.mjs run    <commission-dir> [--once] [--no-commit]
 //   node scripts/authoring/run.mjs decide <commission-dir> <key> retry|another-round|accept --note "…"
 //   node scripts/authoring/run.mjs scope  <commission-dir>
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, cpSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { loadCommission, loadState, saveJson, initialEntities, extendScope } from './lib/commission.mjs';
 import { runCommission, readyJobs, advanceAll } from './lib/scheduler.mjs';
@@ -62,6 +62,7 @@ async function save(state, message, record) {
   pending.length = 0;
   lastCommit = Date.now();
   await exec.mainLock(async () => {
+    cpSync(paths.liveDir, paths.committedDir, { recursive: true });
     await sh('git', ['add', '--', paths.commissionDir], { cwd: paths.root });
     const staged = await sh('git', ['diff', '--cached', '--quiet', '--', paths.commissionDir], { cwd: paths.root });
     // Commit only the commission folder, whatever else happens to be staged.
@@ -88,7 +89,7 @@ switch (cmd) {
     if (loadState(commission) && !flags.has('--force')) { console.error('Already initialised; use "scope" to add work, or --force to start again.'); process.exit(1); }
     const state = { created: now(), cost: 0, entities: initialEntities(plan, config) };
     await save(state, 'initialise the commission');
-    console.log(`Initialised ${Object.keys(state.entities).length} pieces of work. Status: ${paths.statusFile}`);
+    console.log(`Initialised ${Object.keys(state.entities).length} pieces of work. Status: ${join(paths.committedDir, 'STATUS.md')}`);
     break;
   }
   case 'scope': {
@@ -133,7 +134,7 @@ switch (cmd) {
       state, plan, config, execute: exec.execute, save, now, once: flags.has('--once'),
       log: (m) => console.log(`${now().slice(11, 19)} ${m}`),
     });
-    console.log(`Stopped: ${state.stopped.reason}. Spent $${state.cost.toFixed(2)}. Status: ${paths.statusFile}`);
+    console.log(`Stopped: ${state.stopped.reason}. Spent $${state.cost.toFixed(2)}. Status: ${join(paths.committedDir, 'STATUS.md')}`);
     break;
   }
   default:
