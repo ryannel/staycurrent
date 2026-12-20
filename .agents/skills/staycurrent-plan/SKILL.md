@@ -22,6 +22,15 @@ The plan records:
   subject, and should be written the way such names usually are. A caching collection
   once named its two shops "north" and "south", and readers took them for regions.
 
+A collection that readers need help finding their way around, because it has parts,
+serves different kinds of work or will be published a part at a time, gets a landing
+page as its root. The landing page isn't an article: it says what the collection is for
+and gets each reader to the right place to start, and it teaches nothing. If the
+collection opens with an overview of the whole subject, that overview is the first
+article, a child of the root. The AI models collection's first page tried to be both a
+walkthrough and a contents page, and the owner found it confusing. A small collection
+can open with an ordinary article instead.
+
 A collection's plan goes in `docs/coverage/<collection>.yaml`, in the
 [tree format](references/tree.md). A standalone article needs only its brief, in
 `docs/article-work/<slug>/`.

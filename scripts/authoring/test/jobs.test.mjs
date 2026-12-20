@@ -54,6 +54,6 @@ for (const { key, job } of jobs) {
 }
 
 test('only the opening article sets up the collection', () => {
-  assert.match(buildJob({ key: 'root', job: 'write' }, state, commission).prompt, /first article/);
-  assert.doesNotMatch(buildJob({ key: 'one', job: 'write' }, state, commission).prompt, /first article/);
+  assert.match(buildJob({ key: 'root', job: 'write' }, state, commission).prompt, /first page/);
+  assert.doesNotMatch(buildJob({ key: 'one', job: 'write' }, state, commission).prompt, /first page/);
 });

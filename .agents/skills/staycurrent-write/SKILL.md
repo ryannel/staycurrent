@@ -39,3 +39,19 @@ The work is done when the article covers what its brief asks for someone who rea
 article, `pnpm build` passes, and any new or changed figures pass the checks in the
 figure guide. Report which checks you ran, anything you couldn't check, and any change
 you'd like to make to the scope or the shared example.
+
+## A collection's landing page
+
+When the brief is for a collection's landing page, you're making the page a reader uses
+to decide what to read, not an article. The owner asked for it to be designed around
+what the collection delivers, rather than copied from another collection's page. It goes
+live while later parts are still being written, so it has to work with only the first
+part published, and take in later articles from their own metadata as they arrive.
+Nothing on it should send a reader to an article that doesn't exist yet. The AI models
+overview went wrong here: a twelve-minute walkthrough, then a table of reading routes
+through unwritten articles, then seven part headings, six of them empty.
+
+The owner's asks for articles, such as plenty of animations and a list of sources, don't
+apply to this page, though anything it shows or claims must still be true. It's done when
+a newcomer can tell within a few seconds what the collection is for and where to start,
+a returning reader can find the article they want, and `pnpm build` passes.

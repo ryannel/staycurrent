@@ -12,7 +12,8 @@ leave a newcomer able to make the decisions an expert makes. You report problems
 things that work well, and you don't edit the article. Whoever assigned the review
 decides which findings to accept.
 
-In the caching collection the owner found three problems that none of the model reviews had caught. Check for each of them:
+In the caching and AI models collections, the owner found these problems after every
+model review had passed the work. Check for each of them:
 
 - Passages, often in the second half of an article, that read like a specification or a
   manual.
@@ -20,6 +21,9 @@ In the caching collection the owner found three problems that none of the model 
   article with another, which together make the reading heavy.
 - The style of writing that the [voice guide](../staycurrent-write/references/voice.md)
   describes as typical of language models. Quote the sentences where you notice it.
+- A page that is both an article and a collection's contents page, such as an overview
+  that teaches and then lists every part and route. In a plan, it shows as a brief that
+  asks one page for both.
 
 You will usually be given one of these review tasks:
 
