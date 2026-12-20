@@ -184,11 +184,11 @@ function commit(t, small) {
 // order; the code tokens are the real Qwen2.5 tokenisation).
 const codeTokens = ['def', ' is', '_even', '(n', '):↵', '   ', ' return', ' n', ' %', ' 2', ' ==', ' 0'];
 function media(t, small) {
-  const W = small ? 440 : 760, H = small ? 800 : 650;
+  const W = small ? 440 : 760, H = small ? 730 : 650;
   const run = phase(t, .05, .9), n = 12;
   const done = Math.floor(run * n + 1e-6);
   let s = '';
-  const lanes = small ? [60, 300, 540] : [50, 170, 400];
+  const lanes = small ? [50, 230, 470] : [50, 170, 400];
   // Code: tokens appended left to right, wrapping like text.
   s += text(small ? W / 2 : 30, lanes[0], 'Code: text tokens', 20, '--color-text', small ? 'middle' : 'start');
   let x = small ? 24 : 30, y = lanes[0] + 50;
@@ -203,7 +203,7 @@ function media(t, small) {
   });
   // Sound: codec tokens, one column per short slice of audio, several numbers each.
   const sy = lanes[1];
-  s += text(small ? W / 2 : 30, sy, 'Sound: codec tokens, a few per slice of audio', 20, '--color-text', small ? 'middle' : 'start');
+  s += text(small ? W / 2 : 30, sy, 'Sound: codec tokens, a few per slice of audio', small ? 18 : 20, '--color-text', small ? 'middle' : 'start');
   const cols = small ? 12 : 12, cw = small ? 30 : 56, cx0 = small ? 40 : 46;
   for (let i = 0; i < cols; i++) {
     const cx = cx0 + i * cw, on = i < done;
