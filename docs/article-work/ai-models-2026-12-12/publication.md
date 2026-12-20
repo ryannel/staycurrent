@@ -38,3 +38,32 @@ articles now use `/learn/ai-models/`.
 How it was written, reviewed and repaired is in the commission record's status table
 (`README.md`) and in `authoring/`. Later batches stay drafts on the commission branch
 until the owner authorises them.
+
+## Landing page, 20 December 2026
+
+After reading the published collection, the owner found the opening page confusing: it
+was a 12-minute walkthrough and a contents page at once, with a routes table naming
+articles not yet written. It is now two pages.
+
+- `/learn/ai-models/` is a landing page designed around what the collection delivers:
+  what it is for, a link to the first article, each published part with its articles
+  in reading order, their descriptions and reading times, compact cards for the six
+  parts still to come, and the collection's boundary. A strip of five frames from the
+  walkthrough's real denoising run shows a picture forming from noise. The page lists
+  articles from their own metadata, so it grows as parts are published.
+- The walkthrough is the first article, From prompt to output, at
+  `/learn/ai-models/prompt-to-output/`, with its teaching, figures, measurements and
+  sources unchanged. The routes table and the parts list left it; the boundary moved
+  to the landing page.
+- Reading times on the landing page are measured at build time by rendering each
+  article (`src/lib/ai-models-reading-time.ts`) with the same rule as the line under
+  each article's title. The built pages were compared and all seven agree.
+- The previous and next links run through the articles only; each article links back
+  to the landing page. The homepage card opens the collection and lists the new first
+  article.
+- The plan gives `index` a landing-page brief and adds `prompt-to-output` to batch 1;
+  the driver's state records it as done, so extending the scope won't write it again.
+
+Validation: normal and draft-preview builds pass, with no new site-check warnings;
+`pnpm test` passes (69 tests); the landing page was inspected in light and dark themes
+and on a phone, with no script errors, failed requests or horizontal overflow.

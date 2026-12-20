@@ -34,7 +34,7 @@ export const reading: ReadingEntry[] = [
   { href: `${objectHome}sandbox/`, title: 'Object-storage sandbox', description: 'Guided local models for requests, uploads, versions and application protocols.', group: 'Practice', keywords: 'S3 objects bucket playground' },
   { href: `${objectHome}practice/`, title: 'Try the requests against S3', description: 'A real-service worksheet for conditional writes and version recovery.', group: 'Practice', keywords: 'Amazon AWS CLI' },
   ...drawingCollection.map(article => ({ href: drawingHref(article.slug), title: article.slug ? article.title : 'Drawing systems and processes: an introduction', description: article.description, group: 'Drawing systems and processes', keywords: 'diagrams whiteboard C4 UML BPMN' })),
-  ...aiModelsReading.map(entry => ({ href: entry.href, title: entry.key === 'index' ? 'AI models: an overview' : entry.title, description: entry.description, group: 'AI models', keywords: 'AI machine learning LLM language model diffusion image generation prompt' })),
+  ...aiModelsReading.map(entry => ({ href: entry.href, title: entry.title, description: entry.description, group: 'AI models', keywords: 'AI machine learning LLM language model diffusion image generation prompt' })),
   { href: '/assessments/postgres-vectors/', title: 'Can Postgres handle vector search for my application?', description: 'A dated assessment of pgvector, retrieval quality and operating costs.', group: 'Assessments', keywords: 'PostgreSQL embeddings' },
 ];
 

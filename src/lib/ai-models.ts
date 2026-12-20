@@ -7,16 +7,17 @@ export const aiModelsHome = '/learn/ai-models/';
 export const aiModelsReviewHome = '/review/ai-models/';
 
 // The collection's parts, in reading order, from the plan
-// (docs/coverage/ai-models-2026-12-12.yaml). Each article names its part in its
-// own .meta.json file, so adding an article never means editing a shared list.
+// (docs/coverage/ai-models-2026-12-12.yaml), with the line the landing page shows
+// for each. Each article names its part in its own .meta.json file, so adding an
+// article never means editing a shared list.
 export const aiModelsParts = [
-  { key: 'how-models-work', title: 'How models work' },
-  { key: 'language-models', title: 'How language models work' },
-  { key: 'working-with-models', title: 'Working with models' },
-  { key: 'reading-and-running', title: 'Reading and running models' },
-  { key: 'images-and-adapting', title: 'Images and adapting models' },
-  { key: '3d-video-audio', title: '3D, video and audio' },
-  { key: 'building', title: 'Building with models' },
+  { key: 'how-models-work', title: 'How models work', summary: 'What a model is, how training sets its weights, and the two ways models generate, steered by what they’re conditioned on.' },
+  { key: 'language-models', title: 'How language models work', summary: 'What happens inside a language model between your text and its reply, and why it fails the way it does.' },
+  { key: 'working-with-models', title: 'Working with models', summary: 'When to hand a task to a model and how much checking the result needs, starting with how to judge a model by its outputs.' },
+  { key: 'reading-and-running', title: 'Reading and running models', summary: 'What a model’s description tells you, for language, image and video models, and what the model needs to run.' },
+  { key: 'images-and-adapting', title: 'Images and adapting models', summary: 'How an image pipeline turns a prompt into a picture and how each control acts on it, then whether to change what a model sees or change its weights.' },
+  { key: '3d-video-audio', title: '3D, video and audio', summary: 'How models produce 3D objects, video and sound, and what to ask about licences, provenance and consent.' },
+  { key: 'building', title: 'Building with models', summary: 'What a feature built on a model is made of, and how to keep it reliable, fast, affordable and secure.' },
 ] as const;
 export type AiModelsPart = (typeof aiModelsParts)[number]['key'];
 
@@ -66,11 +67,14 @@ export function aiModelsEntries(keys: string[], metadata: Record<string, unknown
 export function aiModelsNeighbours(entry: AiModelsEntry, entries: AiModelsEntry[]) {
   const parent = entries.find(item => item.key === entry.parent);
   const children = entries.filter(item => item.parent === entry.key);
-  const index = entries.findIndex(item => item.key === entry.key);
+  // The landing page is the collection's home, reached by the parent link, so
+  // the reading path runs through the articles only.
+  const path = entries.filter(item => item.key !== 'index');
+  const index = path.findIndex(item => item.key === entry.key);
   return {
     parent,
     children,
-    previous: index > 0 ? entries[index - 1] : undefined,
-    next: entries[index + 1],
+    previous: index > 0 ? path[index - 1] : undefined,
+    next: index >= 0 ? path[index + 1] : undefined,
   };
 }

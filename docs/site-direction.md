@@ -107,13 +107,19 @@ engineering field.
 ## AI models publication, 20 December 2026
 
 The user authorised publication of the AI models collection's first batch, How
-models work: an overview and six articles at `/learn/ai-models/`. The collection
+models work: seven articles, with a landing page at `/learn/ai-models/`. The collection
 is planned in seven batches (`docs/coverage/ai-models-2026-12-12.yaml`); only
 articles marked `published` are built publicly, and later batches stay drafts on
 `/review/ai-models/` until authorised. The collection joins the reading directory,
 search, breadcrumbs, the header and the footer. The homepage presents it as a field
 whose first part is published, and it replaces the planned field "AI application
 engineering", whose ground its later batches cover.
+
+The same day the opening article was split in two, because one page acting as both a
+walkthrough and a contents page confused readers. `/learn/ai-models/` is now a landing
+page that teaches nothing itself: what the collection is for, where to start, each
+published part with its articles and reading times, the parts still to come, and the
+collection's boundary. The walkthrough is the first article, From prompt to output.
 
 ## Where readers enter
 

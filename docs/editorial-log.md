@@ -10,6 +10,9 @@ Full-text search uses Pagefind through `astro-pagefind`. Each `pnpm build` index
 
 ## Publication Commissions
 
+### 20 December 2026 — AI Models landing page
+Splits the AI models overview, which was both a walkthrough and a contents page, into a landing page at `/learn/ai-models/` and a first article, From prompt to output, at `/learn/ai-models/prompt-to-output/`. The landing page lists each published part with its articles and reading times, and the parts still to come. See the [publication record](article-work/ai-models-2026-12-12/publication.md#landing-page-20-december-2026).
+
 ### 20 December 2026 — AI Models, batch 1
 Publishes the first seven articles of the AI models collection (How models work) from `src/articles/ai-models/` at `/learn/ai-models/`. Articles whose `.meta.json` status is `published` join the routes, reading directory, search, breadcrumbs, header, footer and homepage; later batches stay drafts. See the [publication record](article-work/ai-models-2026-12-12/publication.md).
 
