@@ -7,17 +7,17 @@ export const aiModelsHome = '/learn/ai-models/';
 export const aiModelsReviewHome = '/review/ai-models/';
 
 // The collection's parts, in reading order, from the plan
-// (docs/coverage/ai-models-2026-12-12.yaml), with the line the landing page shows
+// (docs/coverage/ai-models-2026-12-20.yaml), with the line the landing page shows
 // for each. Each article names its part in its own .meta.json file, so adding an
 // article never means editing a shared list.
 export const aiModelsParts = [
-  { key: 'how-models-work', title: 'How models work', summary: 'What a model is, how training sets its weights, and the two ways models generate, steered by what they’re conditioned on.' },
-  { key: 'language-models', title: 'How language models work', summary: 'What happens inside a language model between your text and its reply, and why it fails the way it does.' },
-  { key: 'working-with-models', title: 'Working with models', summary: 'When to hand a task to a model and how much checking the result needs, starting with how to judge a model by its outputs.' },
-  { key: 'reading-and-running', title: 'Reading and running models', summary: 'What a model’s description tells you, for language, image and video models, and what the model needs to run.' },
-  { key: 'images-and-adapting', title: 'Images and adapting models', summary: 'How an image pipeline turns a prompt into a picture and how each control acts on it, then whether to change what a model sees or change its weights.' },
-  { key: '3d-video-audio', title: '3D, video and audio', summary: 'How models produce 3D objects, video and sound, and what to ask about licences, provenance and consent.' },
-  { key: 'building', title: 'Building with models', summary: 'What a feature built on a model is made of, and how to keep it reliable, fast, affordable and secure.' },
+  { key: 'how-models-work', title: 'Foundations', summary: 'How prompts turn into outputs, how weights and layers learn, how embeddings encode meaning, and how sampling and conditioning steer generation.' },
+  { key: 'language-models', title: 'Language models', summary: 'Tokens, attention and transformers, context windows, turning base models into assistants, reasoning compute, failure modes and multimodal inputs.' },
+  { key: 'working-with-models', title: 'Working with and evaluating models', summary: 'Durable principles for working with models day to day, building trustworthy evaluations, and how coding agents loop with tools.' },
+  { key: 'reading-and-running', title: 'Architectures and running models', summary: 'Memory bandwidth and hardware budgets, dense versus mixture-of-experts architectures, quantisation, and model files and licences.' },
+  { key: 'images-and-adapting', title: 'Images and adapting models', summary: 'Image generation, editing, structural control, LoRAs, fine-tuning language models, and probing or steering internal activations.' },
+  { key: '3d-video-audio', title: '3D, video and audio', summary: 'Representing and generating 3D shapes and materials, video and audio models, and provenance, watermarking and responsible use.' },
+  { key: 'building', title: 'Building with models', summary: 'Retrieval, reliable agent workflows, latency and cost budgets, on-device models, production monitoring, security, and a field overview.' },
 ] as const;
 export type AiModelsPart = (typeof aiModelsParts)[number]['key'];
 

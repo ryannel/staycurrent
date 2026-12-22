@@ -1,203 +1,148 @@
 ---
-import MotionFigure from '../../components/relational-motion/MotionFigure.astro';
+import EmbeddingLookup from '../../components/ai-models/EmbeddingLookup.astro';
+import VectorSimilarityLab from '../../components/ai-models/VectorSimilarityLab.astro';
+import EmbeddingSearchCompare from '../../components/ai-models/EmbeddingSearchCompare.astro';
+import DirectionHistogram from '../../components/ai-models/DirectionHistogram.astro';
 import ClipScores from '../../components/ai-models/ClipScores.astro';
 import LatentRoundTrip from '../../components/ai-models/LatentRoundTrip.astro';
 const { entries, hrefFor } = Astro.props;
-// Link to another article only once it exists in the collection.
 const has = (key: string) => entries.some((entry: { key: string }) => entry.key === key);
 ---
-<p>To Qwen2.5-0.5B-Instruct, a small open-weight model from 2024, the word “ name” arrives as token 829, space included. Token 830 is “ true”. Token 828 is “AT”.</p>
+<p>When Qwen2.5-0.5B-Instruct reads the word “ name”, space included, its tokeniser hands the model the integer 829. Token 828 is “AT”. Token 830 is “ true”.</p>
 
-<p>Those numbers are positions in the model’s vocabulary, like line numbers in a file. Nothing about 829 makes it closer in meaning to 830 than to 40,000, and adding or averaging them would be meaningless. So the first thing the model does with each number is swap it for something it can calculate with: a list of 896 numbers, learned in training. That list is the token’s <strong>embedding</strong>.</p>
+<p>Those integers are just vocabulary IDs, like line numbers in a file. Nothing about 829 makes it closer in meaning to 830 than to 40,000, and adding or averaging two IDs produces nonsense. Before the first layer can multiply a single weight, the model swaps each integer for a list of learned floating-point numbers (896 of them in this small model). That list is the token’s <strong>embedding</strong>.</p>
 
-<h2 id="token-to-vector">From a token number to a vector</h2>
+<h2 id="token-to-vector">From a token ID to a learned geometry</h2>
 
-<p>The model keeps a table with a row for every token in its vocabulary. For this model that’s 151,936 rows, each 896 numbers long; it has 151,665 tokens, and the other 271 rows are unused padding. To embed token 829, the model reads row 829, without calculating anything.</p>
+<p>The lookup itself does no maths. The model stores an embedding table with one row per vocabulary entry: 151,936 rows of 896 numbers in Qwen2.5-0.5B-Instruct (151,665 real tokens plus 271 unused padding rows). Token 829 simply reads row 829 straight out of memory, starting with −0.0042, −0.0023, −0.0099 and 0.0137.</p>
 
-<MotionFigure collection="ai-models/embeddings" kind="lookup" number={1} />
+<p>Each row is a <strong>vector</strong>, and its length (896 here) is its number of <strong>dimensions</strong>. You can picture a two-number vector as an arrow on a sheet of paper, and a three-number vector as an arrow in a room. Nobody can picture 896 dimensions, yet every geometric operation we care about (angle, length, distance, subtraction) uses the same arithmetic at 896 dimensions as it does at two.</p>
 
-<p>Each row is a <strong>vector</strong>, and its length is its number of <strong>dimensions</strong>. A vector of two numbers is a point on a page, or an arrow from the corner of the page to that point. Three numbers give a point in a room. With 896 numbers nobody can picture the space, but the arithmetic is the same in any number of dimensions. Whatever you can see happening in two dimensions carries over.</p>
+<p>In a small model, that single lookup table is surprisingly large. Multiplying 151,936 rows by 896 numbers gives 136 million weights, more than a quarter of the model’s 494 million parameters. Because the table scales with vocabulary size and width rather than depth, its share shrinks in bigger models: in a 30-billion-parameter model a similar table accounts for only 1 or 2% of the weights. Qwen2.5-0.5B-Instruct also reuses this table at the output end, scoring every candidate next token by comparing its final vector against every row; larger models often keep a separate output table.</p>
 
-<p>The table is big for a model this small. 151,936 rows of 896 numbers is 136 million numbers, more than a quarter of this model’s 494 million weights. Its size depends on the vocabulary and the width of each row, not on how many layers follow. In a model with 30 billion weights, a table like it is only 1 or 2% of the total.</p>
+<p>Nobody hand-crafts those 896 numbers. At the start of training every row is random noise. Whenever the model predicts a next token poorly, gradient updates nudge the weights that contributed, including the rows of the tokens that appeared in the input, as {has('models-and-learning') ? <a href={hrefFor('models-and-learning')}>Weights, layers and learning</a> : <>“Weights, layers and learning”</>} explains. Across billions of words of text, tokens that appear in interchangeable contexts receive similar updates, so their rows drift towards similar directions.</p>
 
-<p>This model also uses the same table at the other end. To score every possible next token, it compares its final vector with every row. Many larger models keep a second table for that job.</p>
+<EmbeddingLookup number={1} />
 
-<p>Nobody wrote those numbers. When training started they were random. Each time the model predicted the next token badly, training nudged every weight that had contributed, and the rows for the tokens in the input were among them. Over a very large amount of text, tokens that turn up in similar places got nudged in similar ways, so their rows came to point in similar directions. {has('models-and-learning') ? <><a href={hrefFor('models-and-learning')}>What a model is and how it learns</a> describes</> : <>“What a model is and how it learns” describes</>} how that nudging works.</p>
+<p>Check the rows nearest to “ name” across all 151,936 entries and the arbitrary numbering disappears. Its seven closest neighbours are “ Name” at 0.81, “_name” at 0.79, “.name” at 0.79, “(name” at 0.78, unspaced “name” at 0.78, tab-prefixed “name” at 0.77 and “ names” at 0.76: the spellings that show up across source code and prose. Look up “ Paris” and the closest row is “Paris” without a leading space at 0.79, followed immediately by 巴黎 (Paris in Chinese) at 0.65, then “ paris” at 0.53, “ France” at 0.46, “ French” at 0.40, 法国 (France in Chinese) at 0.39 and “ London” at 0.38. Because Qwen was trained heavily on both English and Chinese, the two languages’ words for the same city ended up pointing in nearly the same direction. Look up “ walked” and the top rows are “ walk”, “ walks”, “ walking” and “ Walk”.</p>
 
-<h2 id="nearest-neighbours">Nearby rows, similar tokens</h2>
+<h2 id="similarity">Measuring similarity: angle, dot product and distance</h2>
 
-<p>You can see the result by taking one row and finding the rows that point most nearly the same way.</p>
+<p>Saying two rows are “nearby” requires picking a metric. Three dominate engineering work, and all three fall straight out of thinking of vectors as arrows from a shared origin.</p>
 
-<MotionFigure collection="ai-models/embeddings" kind="neighbours" number={2} />
+<p><strong>Cosine similarity</strong> measures the angle between two arrows and ignores how long they are. It equals +1 when they point the same way, 0 when they meet at a right angle and −1 when they point in opposite directions. The nearest-neighbour scores above are all cosine similarities.</p>
 
-<p>For “ Paris”, the nearest row is “Paris” without a leading space. Next comes 巴黎, which is Paris written in Chinese. Then come “ paris” in lower case, “ France”, “ French”, 法国 (France in Chinese) and “ London”. Qwen was trained on a great deal of Chinese text as well as English, and the two words for Paris got similar rows because they are used in similar ways.</p>
+<p>The <strong>dot product</strong> multiplies two vectors element by element and sums the products. Geometrically it equals the cosine similarity multiplied by the lengths of both arrows, so longer vectors produce larger dot products even at the same angle. <strong>Euclidean distance</strong> is the straight-line gap between the tips of the two arrows, where smaller means closer.</p>
 
-<p>“ walked” sits next to the other forms of walk. “ name” sits among spellings that turn up in code: “_name”, “.name” and “(name”. A model trained on different text, or with a different tokenizer, would give different neighbours, but they would still be tokens that its training text used in similar ways.</p>
+<VectorSimilarityLab number={2} />
 
-<h2 id="similarity">Measuring similarity: angle and distance</h2>
+<p>Many embedding models normalise every output vector to length 1 before returning it. When every arrow has length 1, the dot product equals the cosine similarity, and all three metrics rank candidates in the same order. When vectors are not normalised, stick to the metric the model was trained with; libraries such as Sentence Transformers record it in the model’s configuration.</p>
 
-<p>“Nearest” needs a measure. Three are in common use, and all three come straight from the picture of vectors as arrows.</p>
+<p>One trap catches almost everyone the first time they inspect raw scores: a cosine similarity of 0.40 has no universal meaning. Draw two tokens at random from Qwen’s embedding table and their average cosine similarity is 0.16, not 0, because trained rows tend to lean into the same narrow cone of the space. Ethayarajh documented the same lean across BERT, ELMo and GPT-2. A score of 0.40 can be a strong match in one model and background noise in another. You only know what a number means by calibrating it against known matching and non-matching pairs from the same model.</p>
 
-<p><strong>Cosine similarity</strong> is the cosine of the angle between two arrows. It is 1 when they point the same way, 0 when they are at right angles and −1 when they point in opposite directions. It ignores how long the arrows are. The scores in Figure 2 are cosine similarities.</p>
+<h2 id="passages-and-tradeoffs">From tokens to passages, images and sound</h2>
 
-<MotionFigure collection="ai-models/embeddings" kind="angle" number={3} />
+<p>The lookup table is only where a language model starts. As a sequence passes through its layers, each token’s vector is reshaped by the tokens around it, so “bank” next to “river” ends up in a very different spot from “bank” next to “interest”. Ethayarajh measured how strong that contextual shift is in BERT, ELMo and GPT-2: a single static vector explains less than 5% of how a word’s representation varies across contexts.</p>
 
-<p>The <strong>dot product</strong> multiplies two vectors number by number and adds up the results. It equals the cosine similarity times the lengths of both arrows, so it grows with length as well as with direction. <strong>Euclidean distance</strong> is the straight-line distance between the two points.</p>
+<p>A dedicated <strong>embedding model</strong> goes one step further and compresses a whole sentence or passage into a single vector. It runs a network over the tokens and pools the resulting vectors (often by averaging them) after training on pairs that belong together, such as questions and relevant answers, so matching pairs move close and unrelated texts spread apart.</p>
 
-<p>Many embedding models scale every vector to a length of 1 before handing it over. Then the three measures agree on which item is nearest, and the dot product equals the cosine similarity. Otherwise, use the measure the model was trained with. Its documentation or configuration usually says which; models loaded through the Sentence Transformers library, for example, name it in their configuration.</p>
+<p>That single vector is what powers semantic search. Embed the question “How do I reset my password?” alongside six help-page titles with all-MiniLM-L6-v2, a small 384-dimension open model, and “Recovering access to your account” comes out on top at 0.56. It shares not a single word with the question, so plain keyword search would miss it. “Choosing a strong password” lands second at 0.41, “Changing your email address” at 0.31, “Exporting your data” at 0.11, “Turning on two-step verification” at 0.07 and “A recipe for tomato soup” at 0.06.</p>
 
-<p>A score on its own says less than it seems to. Pick two tokens at random from Qwen’s table and their rows have an average cosine similarity of 0.16, not 0, because the rows all lean somewhat the same way. Ethayarajh found the same lean in the vectors inside BERT, ELMo and GPT-2, three language models from 2018 and 2019. So 0.4 can mean close in one model and unremarkable in another. You find out which by scoring pairs whose answer you already know.</p>
+<p>Run the same six titles through bge-small-en-v1.5 (also 384 dimensions, prepending its required query prefix “Represent this sentence for searching relevant passages: ”) and every score shifts upward. “Recovering access to your account” and “Choosing a strong password” tie at 0.69, “Changing your email address” reaches 0.56, “Turning on two-step verification” jumps to 0.54, “Exporting your data” hits 0.48 and even “A recipe for tomato soup” scores 0.37. A similarity threshold of 0.50 tuned for MiniLM would admit four of the six titles in BGE.</p>
 
-<h2 id="sentences-images-sounds">Vectors for sentences, images and sounds</h2>
+<EmbeddingSearchCompare number={3} />
 
-<p>The rows of the embedding table are only where a language model starts. Each layer then changes every token’s vector using the tokens around it. By the upper layers, “bank” in a sentence about a river has a different vector from “bank” in a sentence about money. Ethayarajh measured how far this goes in BERT, ELMo and GPT-2: even the best single fixed vector for a word explains less than 5% of how its vectors vary from one context to another.</p>
+<p>Two practical constraints follow immediately. First, embedding spaces are private to the model that trained them. Even though MiniLM and BGE both output 384-number vectors, comparing the same question’s vector from MiniLM against its vector from BGE gives a cosine similarity of 0.29 instead of 1.00. Switching embedding models always means re-embedding your entire corpus.</p>
 
-<p>An <strong>embedding model</strong> goes one step further and turns a whole passage into one vector. It runs a network like this over the text, then combines the token vectors, often by averaging them. It is trained on pairs of texts that belong together, such as a question and its answer, so that each pair’s vectors end up close and unrelated texts end up apart.</p>
+<p>Second, squeezing a whole passage into one vector discards fine structure. In both MiniLM and BGE, “The dog bit the man.” and “The man bit the dog.” score above 0.97 against each other. The vector remembers which words showed up far better than who did what to whom. Picking embedding models, balancing dimensions against index size, and pairing embedding lookup with lexical search or a second-stage reranker are covered in {has('retrieval') ? <a href={hrefFor('retrieval')}>Retrieval and grounding</a> : <>“Retrieval and grounding”</>}.</p>
 
-<p>Here is one doing what a search engine would do with it. A question and six page titles are embedded, and each title is scored by its cosine similarity with the question.</p>
+<p>Images and sound follow the same pattern. A vision transformer splits an image into a grid of square patches, turns each patch into a vector, mixes information across patches through its layers, and pools the result into an image vector. Audio encoders typically convert sound into a spectrogram (a two-dimensional grid of frequency loudness over time) and embed it much like an image, whereas generative audio models often discretise sound into tokens, as {has('audio-models') ? <a href={hrefFor('audio-models')}>Audio models: speech, sound and music</a> : <>“Audio models: speech, sound and music”</>} explains.</p>
 
-<MotionFigure collection="ai-models/embeddings" kind="search" number={4} />
+<h2 id="directions">Directions that carry concepts, and why they transfer</h2>
 
-<p>all-MiniLM-L6-v2, a small open embedding model with 384 dimensions, puts “Recovering access to your account” first, at 0.56. That title shares no word with the question, so a search that matched words would have missed it. The soup recipe scores 0.06.</p>
+<p>Proximity is only half the geometry. Because training organises vectors consistently across contexts, the <em>direction</em> from one cluster of points to another often tracks an abstract property.</p>
 
-<p>Switch to bge-small-en-v1.5, another small open model with 384 dimensions. Like many models built for search, it expects a question to start with a fixed phrase: “Represent this sentence for searching relevant passages: ”. The scores here include it.</p>
+<p>The textbook illustration came from word2vec in 2013: take the vector for king, subtract man and add woman, and the nearest word is queen. Test that directly on Qwen2.5-0.5B-Instruct’s embedding table and the closest row to king − man + woman is actually king itself at 0.69, with queen second at 0.65. Classic analogy demos quietly exclude the three input words from the candidate list, a detail Nissim and colleagues showed accounts for much of the apparent magic. Even so, the underlying geometry is real: the offset vector from man to woman and the offset from king to queen have a cosine similarity of 0.36, compared with 0.00 for random pairs of offsets (subtracting two rows cancels the 0.16 background lean).</p>
 
-<p>Every score goes up. The soup recipe now scores 0.37, which would have ranked third with the first model. The two top titles are level at 0.69. Each model’s scores sit on a scale of their own, so a cut-off such as “only show results above 0.5”, tuned for one model, means something else for the other.</p>
+<p>A sharper demonstration is to test whether a representation learned for one job already separates a concept it was never trained for. Take all-MiniLM-L6-v2 (trained for general text similarity, not sentiment analysis) and embed 4,000 labelled film reviews from the SST-2 dataset. Average the positive reviews, average the negative reviews, and draw the straight line from the negative centre to the positive centre. Now project 872 unseen validation reviews onto that single direction and check which side of the midpoint each review falls on.</p>
 
-<p>Both models give 384 numbers, so you could work out a cosine between a vector from one and a vector from the other. It would mean nothing. The same question, embedded by each model, gives 0.29 against itself, where either model alone would give 1. Each model’s training arranged its dimensions in its own way, so changing embedding model means embedding everything again.</p>
+<DirectionHistogram number={4} />
 
-<p>One vector for a whole sentence also loses things. In both models, “The dog bit the man.” and “The man bit the dog.” score above 0.97 against each other. The vectors have kept far more about which words are present than about who bit whom.</p>
+<p>On that single axis, 78% of the unseen reviews land on the correct side, against a 50% chance baseline, with zero training of the network’s weights. That is why learned representations transfer so well across tasks: pre-training has already arranged the space along dozens of useful axes, so a tiny linear classifier or a single vector direction can read out a new task cheaply.</p>
 
-<p>Pictures become vectors in a similar way. A vision transformer cuts a picture into a grid of small squares, called patches, and turns each patch into a vector, as a language model does with each token. Its layers then mix information between the patches, and the result can be combined into one vector for the whole picture.</p>
+<p>How cleanly you estimate a direction matters, though. Estimate the same sentiment axis from only 16 labelled reviews instead of 4,000 and held-out accuracy collapses to 55% (ranging between 51% and 68% across five random draws of 16). With only a handful of examples, incidental quirks such as topic, sentence length and phrasing dominate the average. Even with abundant data, networks pack far more concepts than they have dimensions, a phenomenon Elhage and colleagues analysed as superposition, so concepts share overlapping directions. Always validate a candidate direction on held-out examples.</p>
 
-<p>Models that embed or recognise sound usually start from a spectrogram, a picture of how loud each frequency is from moment to moment, and handle it much like an image. Models that generate sound often turn it into tokens instead, which {has('audio-models') ? <a href={hrefFor('audio-models')}>Audio models</a> : <>“Audio models”</>} covers.</p>
+<p>The same linear directions exist inside the middle layers of chat models. Arditi and colleagues identified a single direction across 13 open chat models that mediated refusal: projecting it out stopped the models refusing harmful prompts, and adding it made them refuse benign ones. Nudging activations along such a direction at inference time is called <strong>steering</strong>. It is an illuminating research tool, though benchmarks such as AxBench have found that ordinary prompting still beats activation steering on most practical tasks. {has('inspecting-models') ? <a href={hrefFor('inspecting-models')}>Looking inside a model: probing, ablation and steering</a> : <>“Looking inside a model: probing, ablation and steering”</>} examines where probing and steering earn their keep.</p>
 
-<h2 id="directions">Directions that mean something</h2>
+<h2 id="shared-space">One shared space for images and text</h2>
 
-<p>If nearby points share a use, the step from one point to another might stand for the difference between them. The famous example comes from word2vec, a method for learning word vectors from text published in 2013. Take the vector for king, subtract man and add woman, and the nearest word to the result is queen.</p>
+<p>Normally a vector from an image encoder and a vector from a text encoder live in incompatible spaces, just like MiniLM and BGE. CLIP, published by OpenAI in 2021, bridges them by training an image encoder and a text encoder together on 400 million image–caption pairs from the web.</p>
 
-<p>Try that on Qwen’s table and the nearest row to king − man + woman is king itself, at 0.69. Queen comes second, at 0.65. The well-known demonstrations leave the three input words out of the candidates, and once you do that, queen wins here too. Nissim and colleagues showed how much the famous analogies owe to that choice.</p>
+<p>Training runs on batches of paired images and captions. Every image and every caption in the batch is embedded into the same 512-dimension space, and every image is scored against every caption. Updates raise each image’s similarity with its own caption and push down its similarity with every other caption in the batch. That is <strong>contrastive training</strong>: the space is shaped by pulling matching pairs together and pushing mismatches apart.</p>
 
-<p>The step from man to woman and the step from king to queen still have a cosine similarity of 0.36. Subtracting one row from another cancels the lean that all the rows share, so steps between randomly chosen tokens average 0.00, not 0.16. The two steps point partly the same way, which is what you would expect if some direction in the table tracks the difference between male and female words.</p>
+<p>Once trained, CLIP can classify images into arbitrary categories without any task-specific fine-tuning: write a caption for each class and pick the highest cosine similarity. On a generated photograph of a red bicycle leaning against a pale blue wall, CLIP ViT-B/32 scores “a photograph of a red bicycle” highest at 0.34, edging out “a drawing of a red bicycle” at 0.31, “a photograph of a blue bicycle” at 0.30 and “a photograph of a bowl of soup” at 0.17. The margins are narrow, yet the ranking gets the answer right.</p>
 
-<p>A cleaner test is to look for a direction on purpose. Take all-MiniLM-L6-v2, the first embedding model in Figure 4, and 4,000 film reviews labelled positive or negative. Average the vectors of the positive reviews and the vectors of the negative ones. The direction from the negative average to the positive one is the candidate. Then take 872 reviews that weren’t used, and see which side of the midpoint between the two averages each one lands on along that direction.</p>
+<ClipScores number={5} />
 
-<MotionFigure collection="ai-models/embeddings" kind="direction" number={5} />
+<p>Give the same model a crisp geometric drawing of a red square above a blue circle and the limitation of single-vector compression shows up immediately. Its true caption (“a red square above a blue circle”) comes last at 0.35, behind “a blue square above a red circle” at 0.37 and “a red circle above a blue square” at 0.36. Yuksekgonul and colleagues showed that CLIP-style models behave largely like bags of words: web captions rarely force contrastive training to bind every colour to the exact shape it belongs to.</p>
 
-<p>78% land on the correct side. A direction picked at random gets 50%, which is guessing. This model was trained to match texts with similar meanings, not to judge whether a review is favourable. Even so, it has placed positive and negative reviews on opposite sides of one direction, with plenty of overlap in the middle.</p>
+<p>Check two captions against each other and a second quirk appears. “a photograph of a red bicycle” and “a photograph of a bowl of soup” score 0.65 against each other, nearly double the bicycle photo’s 0.34 score against its own caption. As Liang and colleagues showed, contrastive training leaves images and captions clustered in two separate regions of the shared space, a phenomenon called the <strong>modality gap</strong>. Matching still works because relative positions inside the two regions align, but you can only compare image-to-text scores against other image-to-text scores, never against text-to-text scores.</p>
 
-<p>Found from only 16 reviews, the direction sorts 55% correctly. Four other sets of 16 gave between 51% and 68%. A handful of reviews share many things besides being positive or negative, such as topic, length and wording, and the average picks those up too.</p>
+<p>The same contrastive recipe extends to audio (CLAP pairs sound clips with text descriptions) and underpins how many image generators read prompts. Stable Diffusion 1.5 reuses CLIP’s text encoder, taking the sequence of per-token vectors before the final pooling step so the image network can attend to individual prompt words at every denoising step. Even so, CLIP’s weak attribute binding is one reason newer image models pair CLIP with a full language-model text encoder, a shift explored in {has('image-generation') ? <a href={hrefFor('image-generation')}>Image generation: latents, samplers and guidance</a> : <>“Image generation: latents, samplers and guidance”</>}.</p>
 
-<p>Even a well-found direction carries some of these other properties. Networks hold more properties than they have dimensions, so properties share overlapping directions, as Elhage and colleagues showed. So judge a direction by what it does on examples you held back, as with the 872 reviews here, not by how neatly it was found.</p>
+<h2 id="latent-spaces">Latent spaces: compressed grids for generation</h2>
 
-<p>The vectors inside a language model, layer by layer, have directions of this kind too. Arditi and colleagues found a single direction in each of 13 open chat models that controls refusal: removing it stopped the models refusing harmful requests, and adding it made them refuse harmless ones.</p>
+<p>Every embedding space so far was trained so that angles and directions reflect meaning. Generative media models rely on a second kind of learned vector space, called a <strong>latent space</strong>, built for compression rather than search.</p>
 
-<p>Adding or removing a direction while a model runs is called <strong>steering</strong>. Results like this are striking, but on practical tasks steering often does worse than simply asking the model in its prompt. {has('inspecting-models') ? <a href={hrefFor('inspecting-models')}>Looking inside a model</a> : <>“Looking inside a model”</>} covers how such directions are found and when steering is worth using.</p>
+<p>A 512 × 512 colour photograph contains 786,432 numbers (height × width × three colour channels). Running dozens of denoising steps directly on three quarters of a million pixels is expensive. Stable Diffusion 1.5 solves this with a learned <strong>autoencoder</strong>: an encoder network squeezes the 512 × 512 picture down to a 64 × 64 × 4 grid of 16,384 numbers (48 times smaller), and a decoder rebuilds the picture from that grid. The image model generates entirely inside the compact 64 × 64 × 4 latent grid and invokes the decoder only once at the end.</p>
 
-<h2 id="shared-space">One space for images and text</h2>
+<LatentRoundTrip number={6} />
 
-<p>A vector from an image model and a vector from a text model can’t be compared, for the same reason as two text models. CLIP, which OpenAI published in 2021, trains an image encoder and a text encoder together so that their vectors can be compared.</p>
+<p>Encode our 512 × 512 red-bicycle photograph and inspect its four 64 × 64 latent channels in greyscale, and you can still recognise the rough outline of the frame: the autoencoder preserves spatial layout while discarding pixel-level redundancy that the decoder reconstructs into plausible local texture (though tiny text and distant faces still blur slightly on a round trip). What the autoencoder does <em>not</em> guarantee is that every straight line between two latents stays inside the set of realistic pictures. Encode two different bicycle photographs, average their two latent grids halfway, and decode the midpoint: the result is a ghostly double exposure that looks much like averaging their raw pixels. Finding a coherent blend between two images takes the generative denoising network, which knows where valid images live inside the latent space.</p>
 
-<p>Its training data was 400 million pictures with captions, collected from the internet. Training works on a batch of pairs at a time. Every image and every caption in the batch is embedded, and every image is scored against every caption. Training raises each image’s score with its own caption and lowers its score with all the others, adjusting both encoders. This is <strong>contrastive</strong> training: the model learns from the contrast between pairs that match and pairs that don’t.</p>
+<h2 id="checking">Checking an embedding space before you ship on it</h2>
 
-<MotionFigure collection="ai-models/embeddings" kind="contrastive" number={6} />
+<p>Search, retrieval, zero-shot image classification, prompt conditioning and activation steering all stand on the same foundation: learned vectors whose positions and directions capture statistical structure from training data. None of them can recover distinctions that the embedding space collapsed, whether that is who bit whom in a sentence or which shape is red in a drawing.</p>
 
-<p>After training, a picture and a caption that describes it point in similar directions in one shared space. Figure 7 shows a small CLIP model scoring two images against a few captions.</p>
-
-<ClipScores number={7} />
-
-<p>The bicycle photograph scores highest against “a photograph of a red bicycle”, at 0.34. The gaps are small, 0.34 against 0.30 for “a drawing of a red bicycle” and for “a photograph of a blue bicycle”. They come in the right order, though, and order is what matters. To sort pictures into classes without any further training, you write a caption for each class and pick the one that scores highest.</p>
-
-<p>The drawing of a red square above a blue circle goes wrong. Its true caption scores lowest of the three. The other two captions use the same words in a different arrangement, and CLIP rates both slightly higher. Yuksekgonul and colleagues found this across CLIP-style models. They treat a caption much like a bag of words, because telling captions apart in training rarely depends on which word goes with which.</p>
-
-<p>Now score two captions against each other. “a photograph of a red bicycle” and “a photograph of a bowl of soup” score 0.65, nearly twice the bicycle photograph’s score with its own caption. Images and captions sit in two separate regions of the shared space, as Figure 6 draws them, and matching depends on where each image and caption sits within its own region. Liang and colleagues called this the <strong>modality gap</strong>. So compare an image-to-caption score only with other image-to-caption scores.</p>
-
-<p>The same recipe works for sound. CLAP trains an audio encoder and a text encoder on hundreds of thousands of sound clips with descriptions. AudioLDM, a sound generator from 2023, was steered by its vectors; newer sound generators often use a language model’s text encoder instead.</p>
-
-<p>Many image models read a prompt through a text encoder trained this way. Stable Diffusion 1.5 reuses the text half of a CLIP model, but not the single vector CLIP matches against pictures. It takes the encoder’s vector for each token of the prompt, taken before the step that projects into the shared space, and the network that generates the picture reads those vectors at every step. CLIP’s training is why they carry what the picture should contain.</p>
-
-<p>Image models often attach a colour to the wrong object. A CLIP text encoder that treats the prompt much like a bag of words is one cause, but not the only one: changing only how the image network reads the vectors reduces the problem too. The encoder’s share is one reason that newer image models use a language model as their text encoder, alone or alongside CLIP. {has('text-to-image-conditioning') ? <a href={hrefFor('text-to-image-conditioning')}>How text steers an image</a> : <>“How text steers an image”</>} follows a prompt’s vectors into the picture.</p>
-
-<h2 id="latent-spaces">Latent spaces: compressed spaces to generate in</h2>
-
-<p>The spaces so far were trained so that position says something about meaning. Generative models also work in spaces of their own, called <strong>latent spaces</strong>, built for a different job: holding the thing being generated in fewer numbers, so that generating it costs less.</p>
-
-<p>Stable Diffusion 1.5 has an <strong>autoencoder</strong>, two networks trained together. The encoder squeezes a picture 512 pixels square into a grid of 64 × 64 × 4 numbers. That is 16,384 numbers where the picture had 786,432, 48 times fewer. The decoder rebuilds the picture from the grid. The image model generates in this grid and never touches pixels until the decoder runs at the end.</p>
-
-<LatentRoundTrip number={8} />
-
-<p>Look at the four layers of the grid. Each one is a rough, blocky picture of the bicycle: the encoder has kept the picture’s layout, and the rebuilt picture loses only some fine texture.</p>
-
-<p>Now take a second bicycle picture and encode both. Go halfway from one grid to the other and decode the result. What comes out is a double exposure, very like the average of the two pictures’ pixels. Points close together in this space look alike, but a straight line between two pictures doesn’t pass through other sensible pictures. So averaging two latents doesn’t blend two pictures into a third; that takes the network that generates, which is what finds the sensible points.</p>
-
-<p>Latent spaces are designed in many ways, for images, video, 3D and sound, and people also call a language model’s internal vectors latents. {has('diffusion-architectures') ? <a href={hrefFor('diffusion-architectures')}>Image and video model architectures</a> : <>“Image and video model architectures”</>} covers how image and video models’ latent spaces are designed and what that means for running them.</p>
-
-<h2 id="one-idea">One idea under search, retrieval, image prompts and steering</h2>
-
-<p>Several things that look unrelated rely on the same thing: a learned space where position carries meaning. Search, retrieval and sorting images compare positions by angle. Steering moves along a direction. An image model reads the vectors directly, as input to another network.</p>
-
-<div class="models-table-scroll">
-  <table>
-    <caption>Uses of one learned space</caption>
-    <thead><tr><th scope="col">Use</th><th scope="col">What gets embedded</th><th scope="col">What happens to the vectors</th></tr></thead>
-    <tbody>
-      <tr><td>Search</td><td>Documents and the query, by one embedding model</td><td>The documents nearest the query are returned</td></tr>
-      <tr><td>Retrieval for a language model</td><td>The same</td><td>The nearest passages are added to the model’s input</td></tr>
-      <tr><td>Sorting images without training</td><td>The image, and one caption per class, by a shared image–text model</td><td>The class whose caption is nearest wins</td></tr>
-      <tr><td>Image prompts</td><td>The prompt, by a text encoder trained for matching</td><td>The image model reads the encoder’s per-token vectors at every step</td></tr>
-      <tr><td>Steering</td><td>Nothing new; the model’s own internal vectors</td><td>A direction is added or removed while the model runs</td></tr>
-    </tbody>
-  </table>
-</div>
-
-<p>Each of these works only as well as the space it uses. A single vector for a whole sentence or caption can lose who bit whom or which shape is on top, and anything that compares only those vectors can’t get it back. Systems that need it add a second stage that reads the texts themselves, or use a richer encoder.</p>
-
-<h2 id="checking">Checking an embedding space before you rely on it</h2>
-
-<p>Every score in this article was read against cases whose answer was known in advance. The same check works on any model you are thinking of using.</p>
+<p>Before building a feature around any embedding model, run a quick sanity check on your own data:</p>
 
 <ol>
-  <li>Collect examples from your own material: pairs that should match, near misses that shouldn’t, and unrelated pairs. A few dozen of each is enough to see the pattern.</li>
-  <li>Score them all with the model, using the measure and any query or passage prefixes its documentation names, and see where each group falls. If you need a cut-off, take it from that picture, and use it for that model only.</li>
-  <li>Include pairs where a small change of wording changes the meaning, such as who did what to whom, if that matters for your use. See whether the model keeps them apart.</li>
-  <li>If you change model, embed everything again and repeat the check.</li>
-  <li>For a direction, test it on examples you didn’t use to find it, and compare it with a direction picked at random.</li>
+  <li>Assemble a small test set from your real domain: a few dozen pairs that should match, hard near-misses that should not, and unrelated pairs.</li>
+  <li>Score them with the exact metric and any required query or passage prefixes named in the model’s documentation, and inspect where the three groups sit. Any threshold you pick belongs strictly to that model.</li>
+  <li>Include minimal pairs where swapping word order or a single attribute flips the meaning, if your application cares about that distinction.</li>
+  <li>Plan to re-embed the entire index whenever you upgrade or swap the embedding model; vectors from two models are not interoperable even when they share a dimension count.</li>
+  <li>If you extract a concept direction, measure it on held-out examples against a random direction rather than trusting its fit on the examples used to compute it.</li>
 </ol>
-
-<p>Choosing an embedding model for a search or retrieval system, adding a second stage that rereads the best matches, and measuring both on real queries are covered in {has('retrieval') ? <a href={hrefFor('retrieval')}>Retrieval</a> : <>“Retrieval”</>}.</p>
 
 <h2 id="where-the-numbers-come-from">Where the numbers come from</h2>
 
-<p>Every score and picture in this article comes from runs on 19 December 2026. They ran on an ordinary four-core CPU with no graphics card. The software was PyTorch 2.16, Transformers 5.27, Sentence Transformers 6.3 and Diffusers 0.43. All the models are small, open-weight and free to download.</p>
+<p>Every score and visualised run in this article comes from local CPU runs on 19 December 2026 using PyTorch 2.16, Transformers 5.27, Sentence Transformers 6.3 and Diffusers 0.43 on small, open-weight models.</p>
 
 <ul>
-  <li>The embedding table, its neighbours and the analogy used Qwen2.5-0.5B-Instruct at 32-bit precision. Neighbours are ranked by cosine similarity between rows. The random baselines average 5,000 random pairs of rows and 2,000 random pairs of steps.</li>
-  <li>The search example used all-MiniLM-L6-v2 and bge-small-en-v1.5 through Sentence Transformers, with vectors scaled to length 1. For bge-small-en-v1.5 the question carried the prefix its makers recommend for search queries. The cross-model comparison embedded the bare question in both.</li>
-  <li>The direction used all-MiniLM-L6-v2 on SST-2, a public set of labelled film-review sentences. It was found from 4,000 sentences drawn at random from the training split, and tested on all 872 validation sentences. The 16-review figures come from five random draws. In Figure 5, sentences further than 0.25 from the midpoint are counted in the end bars.</li>
-  <li>The image scores used CLIP ViT-B/32 from OpenAI. The bicycle photograph is the 448-pixel copy of a picture generated by Stable Diffusion 1.5 for this collection. The drawing of the square and circle was made with a few lines of code.</li>
-  <li>The latent pictures used Stable Diffusion 1.5’s autoencoder, on two of the same generated bicycle pictures, scaled to 512 pixels. Each latent layer is shown stretched between its own lowest and highest values.</li>
+  <li>The embedding table, nearest neighbours and king − man + woman check ran on Qwen2.5-0.5B-Instruct at 32-bit precision. Random baselines average 5,000 random row pairs and 2,000 random offset pairs.</li>
+  <li>The search comparison ran all-MiniLM-L6-v2 and bge-small-en-v1.5 through Sentence Transformers with unit-normalised vectors. BGE queries used its recommended search prefix; the 0.29 cross-model comparison embedded the bare question in both models.</li>
+  <li>The sentiment direction ran all-MiniLM-L6-v2 on the binary SST-2 film-review dataset, estimating directions from 4,000 random training sentences (and five random draws of 16) and evaluating on all 872 validation sentences.</li>
+  <li>The image–text scores ran OpenAI CLIP ViT-B/32 on a 448-pixel copy of the Stable Diffusion 1.5 bicycle photograph generated for this collection and a simple programmatic drawing of a red square above a blue circle.</li>
+  <li>The latent round-trip and midpoint ran Stable Diffusion 1.5’s autoencoder on two 512-pixel generated bicycle photographs.</li>
 </ul>
 
 <h2 id="sources">Sources and further reading</h2>
 
 <ul class="essay-sources">
-  <li>Qwen Team (2024). <a href="https://arxiv.org/abs/2412.15115">Qwen2.5 Technical Report</a>; the model used here is <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct">Qwen2.5-0.5B-Instruct</a>.</li>
-  <li>Mikolov, T., Chen, K., Corrado, G. &amp; Dean, J. (2013). <a href="https://arxiv.org/abs/1301.3781">Efficient Estimation of Word Representations in Vector Space</a>. word2vec.</li>
-  <li>Mikolov, T., Yih, W. &amp; Zweig, G. (2013). <a href="https://aclanthology.org/N13-1090/">Linguistic Regularities in Continuous Space Word Representations</a>. NAACL 2013. The king − man + woman ≈ queen offsets.</li>
-  <li>Nissim, M., van Noord, R. &amp; van der Goot, R. (2020). <a href="https://arxiv.org/abs/1905.09866">Fair is Better than Sensational: Man is to Doctor as Woman is to Doctor</a>. Computational Linguistics 46(2). How the usual analogy test excludes the input words.</li>
-  <li>Ethayarajh, K. (2019). <a href="https://arxiv.org/abs/1909.00512">How Contextual are Contextualized Word Representations?</a> EMNLP 2019. Vectors that lean the same way, and how much context changes them.</li>
-  <li>Elhage, N. et al. (2022). <a href="https://transformer-circuits.pub/2022/toy_model/index.html">Toy Models of Superposition</a>. More features than dimensions.</li>
+  <li>Qwen Team (2024). <a href="https://arxiv.org/abs/2412.15115">Qwen2.5 Technical Report</a>; model used: <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct">Qwen2.5-0.5B-Instruct</a>.</li>
+  <li>Mikolov, T., Chen, K., Corrado, G. &amp; Dean, J. (2013). <a href="https://arxiv.org/abs/1301.3781">Efficient Estimation of Word Representations in Vector Space</a>.</li>
+  <li>Mikolov, T., Yih, W. &amp; Zweig, G. (2013). <a href="https://aclanthology.org/N13-1090/">Linguistic Regularities in Continuous Space Word Representations</a>. NAACL 2013.</li>
+  <li>Nissim, M., van Noord, R. &amp; van der Goot, R. (2020). <a href="https://arxiv.org/abs/1905.09866">Fair is Better than Sensational: Man is to Doctor as Woman is to Doctor</a>. Computational Linguistics 46(2).</li>
+  <li>Ethayarajh, K. (2019). <a href="https://arxiv.org/abs/1909.00512">How Contextual are Contextualized Word Representations?</a> EMNLP 2019.</li>
+  <li>Elhage, N. et al. (2022). <a href="https://transformer-circuits.pub/2022/toy_model/index.html">Toy Models of Superposition</a>.</li>
   <li>Arditi, A. et al. (2024). <a href="https://arxiv.org/abs/2406.11717">Refusal in Language Models Is Mediated by a Single Direction</a>. NeurIPS 2024.</li>
-  <li>Wu, Z. et al. (2025). <a href="https://arxiv.org/abs/2501.17148">AxBench: Steering LLMs? Even Simple Baselines Outperform Sparse Autoencoders</a>. ICML 2025. Prompting beats steering on practical tasks.</li>
-  <li>Reimers, N. &amp; Gurevych, I. (2019). <a href="https://arxiv.org/abs/1908.10084">Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks</a>. EMNLP 2019. The approach behind the sentence embedding models used here; the models are <a href="https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2">all-MiniLM-L6-v2</a> and <a href="https://huggingface.co/BAAI/bge-small-en-v1.5">bge-small-en-v1.5</a>.</li>
-  <li>Socher, R. et al. (2013). <a href="https://aclanthology.org/D13-1170/">Recursive Deep Models for Semantic Compositionality Over a Sentiment Treebank</a>. EMNLP 2013. The SST film-review data; the binary version used here is <a href="https://huggingface.co/datasets/stanfordnlp/sst2">SST-2</a>.</li>
-  <li>Dosovitskiy, A. et al. (2021). <a href="https://arxiv.org/abs/2010.11929">An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale</a>. ICLR 2021. Pictures as patches.</li>
-  <li>Radford, A. et al. (2021). <a href="https://arxiv.org/abs/2103.00020">Learning Transferable Visual Models From Natural Language Supervision</a>. CLIP; the model used here is <a href="https://huggingface.co/openai/clip-vit-base-patch32">CLIP ViT-B/32</a>.</li>
+  <li>Wu, Z. et al. (2025). <a href="https://arxiv.org/abs/2501.17148">AxBench: Steering LLMs? Even Simple Baselines Outperform Sparse Autoencoders</a>. ICML 2025.</li>
+  <li>Reimers, N. &amp; Gurevych, I. (2019). <a href="https://arxiv.org/abs/1908.10084">Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks</a>. EMNLP 2019; models used: <a href="https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2">all-MiniLM-L6-v2</a> and <a href="https://huggingface.co/BAAI/bge-small-en-v1.5">bge-small-en-v1.5</a>.</li>
+  <li>Socher, R. et al. (2013). <a href="https://aclanthology.org/D13-1170/">Recursive Deep Models for Semantic Compositionality Over a Sentiment Treebank</a>. EMNLP 2013; dataset: <a href="https://huggingface.co/datasets/stanfordnlp/sst2">SST-2</a>.</li>
+  <li>Dosovitskiy, A. et al. (2021). <a href="https://arxiv.org/abs/2010.11929">An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale</a>. ICLR 2021.</li>
+  <li>Radford, A. et al. (2021). <a href="https://arxiv.org/abs/2103.00020">Learning Transferable Visual Models From Natural Language Supervision</a>. CLIP; model used: <a href="https://huggingface.co/openai/clip-vit-base-patch32">CLIP ViT-B/32</a>.</li>
   <li>Yuksekgonul, M. et al. (2023). <a href="https://arxiv.org/abs/2210.01936">When and Why Vision-Language Models Behave like Bags-of-Words, and What to Do About It?</a> ICLR 2023.</li>
   <li>Liang, W. et al. (2022). <a href="https://arxiv.org/abs/2203.02053">Mind the Gap: Understanding the Modality Gap in Multi-modal Contrastive Representation Learning</a>. NeurIPS 2022.</li>
-  <li>Wu, Y. et al. (2023). <a href="https://arxiv.org/abs/2211.06687">Large-scale Contrastive Language-Audio Pretraining with Feature Fusion and Keyword-to-Caption Augmentation</a>. ICASSP 2023. CLAP.</li>
-  <li>Liu, H. et al. (2023). <a href="https://arxiv.org/abs/2301.12503">AudioLDM: Text-to-Audio Generation with Latent Diffusion Models</a>. ICML 2023.</li>
-  <li>Evans, Z. et al. (2024). <a href="https://arxiv.org/abs/2407.14358">Stable Audio Open</a>. A newer sound generator, conditioned on a T5 text encoder rather than CLAP.</li>
-  <li>Chefer, H. et al. (2023). <a href="https://arxiv.org/abs/2301.13826">Attend-and-Excite: Attention-Based Semantic Guidance for Text-to-Image Diffusion Models</a>. SIGGRAPH 2023. And Rassin, R. et al. (2023). <a href="https://arxiv.org/abs/2306.08877">Linguistic Binding in Diffusion Models</a>. NeurIPS 2023. Attributes attached to the wrong object, reduced by changing how the image network attends to the prompt’s tokens.</li>
-  <li>Rombach, R. et al. (2022). <a href="https://arxiv.org/abs/2112.10752">High-Resolution Image Synthesis with Latent Diffusion Models</a>. CVPR 2022. The autoencoder and CLIP text encoder behind <a href="https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5">Stable Diffusion 1.5</a>.</li>
+  <li>Wu, Y. et al. (2023). <a href="https://arxiv.org/abs/2211.06687">Large-scale Contrastive Language-Audio Pretraining with Feature Fusion and Keyword-to-Caption Augmentation</a>. ICASSP 2023.</li>
+  <li>Rombach, R. et al. (2022). <a href="https://arxiv.org/abs/2112.10752">High-Resolution Image Synthesis with Latent Diffusion Models</a>. CVPR 2022; model used: <a href="https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5">Stable Diffusion 1.5</a>.</li>
 </ul>

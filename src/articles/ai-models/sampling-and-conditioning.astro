@@ -1,0 +1,130 @@
+---
+import SamplerRulerLab from '../../components/ai-models/SamplerRulerLab.astro';
+import CommitmentBranch from '../../components/ai-models/CommitmentBranch.astro';
+import BatchTieDivergence from '../../components/ai-models/BatchTieDivergence.astro';
+import ConditioningOverview from '../../components/ai-models/ConditioningOverview.astro';
+const { entries, hrefFor } = Astro.props;
+const has = (key: string) => entries.some((entry: { key: string }) => entry.key === key);
+---
+<p>Ask a small language model to “Pick a colour for a button that confirms a payment. Reply with one word.” Run it five times and you might get Blue, Green, Red, Green and Blue. Flip one setting and run it five more times, and you get Green every single time.</p>
+
+<p>The model did the same arithmetic on all ten runs. A language model never emits a finished word directly: it emits a probability distribution across its entire vocabulary, and an ordinary piece of surrounding code, the <strong>sampler</strong>, turns those odds into one chosen token. Denoising image models split the work in the same way: the learned network estimates the noise or velocity in a latent grid, and a sampler steps the grid a fraction of the way along that estimate at each step. Every sampling knob lives in that surrounding step, and everything that steers what the model estimates in the first place is <strong>conditioning</strong>.</p>
+
+<h2 id="model-vs-sampler">Probabilities first, choice second</h2>
+
+<p>Wrap that payment-button prompt in Qwen2.5-0.5B-Instruct’s chat template and it comes to 45 tokens. On its first forward pass the model produces 151,936 raw scores (logits), one for every entry in its vocabulary. Softmax converts those scores into probabilities that sum to 1, working on the gaps between scores so that one extra point of logit yields roughly 2.7 times the probability.</p>
+
+<p>Here the top scores are almost neck and neck: Green scores 20.37, Blue 20.16 and Red 20.15. After softmax, Green holds 32%, Blue 26%, Red 26% and Yellow 9%, leaving 8% spread thinly across more than 150,000 remaining tokens.</p>
+
+<p>Two basic rules turn that list into a concrete token:</p>
+
+<ul>
+  <li><strong>Greedy decoding</strong> always picks the single highest-probability token — Green, every time.</li>
+  <li><strong>Random sampling</strong> lays every token’s probability end to end along a ruler from 0 to 1, draws a uniform random number in that interval, and returns whichever token the number lands on. Green shows up about a third of the time, Blue and Red about a quarter each.</li>
+</ul>
+
+<p>Whichever token is picked gets appended to the 45-token input, and the model runs again over all 46 tokens. After “Green”, the model puts over 99% of its probability on its special end-of-reply token, so the loop terminates and returns “Green”. Longer replies simply repeat that pass-and-pick cycle until a stop condition fires.</p>
+
+<h2 id="temperature-and-filters">Temperature, top-k, top-p and min-p</h2>
+
+<p>When you sample rather than decode greedily, the long tail of 150,000 tiny-probability tokens matters. Even if each individual junk token has a one-in-a-million chance, tens of thousands of them together add up to real probability mass. Four settings reshape or trim the distribution before the random draw:</p>
+
+<ul>
+  <li><strong>Temperature</strong> divides every raw logit by a number before softmax runs. Values below 1 widen the gaps between scores, concentrating probability on the leaders; values above 1 compress the gaps, flattening the odds and lifting the tail. As temperature approaches 0, the leader’s share approaches 100%, which is why inference engines treat temperature 0 as greedy decoding.</li>
+  <li><strong>Top-k</strong> keeps a fixed count of the highest-scoring tokens (say, the top 3) and zeroes everything else, renormalising the survivors to sum to 1.</li>
+  <li><strong>Top-p (nucleus sampling)</strong> sorts tokens from highest to lowest and keeps the smallest prefix whose probabilities sum to at least <em>p</em> (such as 0.9).</li>
+  <li><strong>Min-p</strong> keeps every token whose probability is at least a chosen fraction of the top token’s probability (such as 0.1 times the leader).</li>
+</ul>
+
+<p>On the payment-button prompt, running 200 unfiltered samples shows how sharply temperature changes behaviour. At temperature 0.5, Green rises to 42%, Blue and Red take 27% each, Yellow drops to 3%, and 200 runs produce only 5 distinct replies, all sensible colours. At temperature 1.0, 200 runs yield 14 distinct colours (including Silver, Gold and Grey). At temperature 1.5, the top four drop to 21%, 18%, 18% and 9%, leaving 35% in the tail: 200 runs produce 104 distinct replies, including “Blueprint”, “TransparentColor” and gibberish strings mixing Cyrillic and code.</p>
+
+<SamplerRulerLab number={1} />
+
+<p>The tail filters differ sharply in how they adapt to the shape of the distribution. At temperature 1.0, top-p 0.9 and min-p 0.1 both keep the four sensible colours (Green, Blue, Red, Yellow) and strip the junk tail. Top-k 3 blindly slices at three, discarding Yellow even though it was a reasonable choice. Raise temperature to 1.5 and top-p 0.9 has to keep 119 tokens just to accumulate 90% of a flattened distribution, whereas min-p 0.1 measures each candidate against Green and keeps only 6.</p>
+
+<p>One implementation detail trips up engineers moving between local stacks: the order of operations is not universal. Hugging Face Transformers divides by temperature first and applies top-p afterwards, which is why temperature 1.5 with top-p 0.9 keeps 119 tokens in that run. By default, llama.cpp filters first and applies temperature second, which keeps only 4 tokens on the same logits. Always check your inference engine’s sampler order before copying numbers from one stack to another.</p>
+
+<h2 id="choosing-and-stopping">Choosing settings, stop conditions and hosted API limits</h2>
+
+<p>Greedy decoding looks tempting whenever you want reliability, and for short deterministic tasks (classification, extracting a field, completing one line of code) it often works well. Over long, open-ended generations, however, always picking the single likeliest token tends to produce dull prose that slips into repetition loops, as Holtzman and colleagues demonstrated when introducing nucleus sampling. Conversely, when you generate multiple candidate answers and verify them mechanically (as in the Codex paper’s code-generation benchmarks), low temperature (0.2) won on a single try while higher temperature (0.8) won across 100 tries because diversity raised the odds that at least one attempt passed the tests.</p>
+
+<p>Every generation loop also needs an explicit <strong>stop condition</strong>:</p>
+
+<ul>
+  <li><strong>End token:</strong> the model learns to emit a special stop token (such as <code>&lt;|im_end|&gt;</code> in Qwen2.5’s chat template, distinct from the document-end <code>&lt;|endoftext|&gt;</code>). If a self-hosted model keeps rambling or writes fake user turns, mismatched chat templates or end-token IDs are the first place to check.</li>
+  <li><strong>Token limit:</strong> a hard ceiling such as <code>max_tokens</code> stops the loop mid-word if reached: ask Qwen2.5-0.5B-Instruct for the opening of a lighthouse story capped at 40 tokens and it cuts off mid-word at “the old lanterns that flick”.</li>
+  <li><strong>Stop sequences:</strong> custom strings (such as a blank line followed by <code>def</code> in code completion) halt generation as soon as they appear.</li>
+</ul>
+
+<p>Always inspect the API’s <code>finish_reason</code> or <code>stop_reason</code> field: a truncated JSON blob or half-written function can look deceptively tidy until a parser rejects it.</p>
+
+<p>Increasingly, hosted APIs remove sampling controls altogether, especially on reasoning models trained by sampling long chains of thought and reinforcing the ones that reach correct answers. Because changing temperature away from the training regime can trigger loops or degrade quality, providers lock the sampler down: in December 2026, Anthropic’s current API rejects <code>temperature</code>, <code>top_p</code> and <code>top_k</code> across its models; OpenAI’s reasoning models accept temperature only when reasoning is turned off; and Google’s Gemini 3 and Gemini 4 documentation warns against altering defaults or ignores the parameters outright. Design production systems on the assumption that you will control behaviour through inputs, verification and multiple attempts rather than temperature tweaks.</p>
+
+<h2 id="commitment">Every chosen token commits what follows</h2>
+
+<p>Because an autoregressive loop only appends tokens and never edits earlier ones, every choice made early becomes conditioning context for every pass that follows. Once a model commits to a claim on token one, the rest of its reply is generated to remain consistent with that opening.</p>
+
+<p>Ask Qwen2.5-1.5B-Instruct “Is 391 a prime number? Start your reply with Yes or No, then explain.” (391 is not prime: it equals 17 × 23.) On token one, the model assigns 64% to “No” and 35% to “Yes”.</p>
+
+<CommitmentBranch number={2} />
+
+<p>Follow the “No” branch and the model cleanly states that 391 factors as 17 × 23. Follow the “Yes” branch (from the same model and prompt, which temperature-1 sampling enters roughly one time in three) and the model invents a justification: it claims to check every integer from 2 up to the square root of 391 (which it estimates as 19.76) and find no divisors, gliding straight past 17. Zhang and colleagues documented the same hallucination snowballing in GPT-4 and ChatGPT: models forced to answer before working through a problem routinely defended wrong openings that they could recognise as false when asked independently. That is why asking for the working before the verdict matters, an idea explored thoroughly in {has('reasoning-models') ? <a href={hrefFor('reasoning-models')}>Reasoning and test-time compute</a> : <>“Reasoning and test-time compute”</>}.</p>
+
+<h2 id="determinism">Seeds and why temperature 0 is still not deterministic</h2>
+
+<p>When sampling randomly on a single local machine, fixing the random number generator’s <strong>seed</strong> makes the sequence of draws repeatable. For denoising image models, where randomness enters primarily through the initial noise grid rather than a per-token ruler, fixing the seed fixes that starting grid so the same prompt and sampler schedule reproduce the same picture on the same hardware.</p>
+
+<p>What surprises most engineers is that even setting temperature to 0 on a hosted API (eliminating randomness entirely) still yields different replies across repeated runs. Researchers at Thinking Machines sent an identical prompt 1,000 times at temperature 0 to Qwen3-235B and got 80 distinct completions. Every run matched for the first 102 tokens; at token 103, 992 runs wrote “Queens, New York” while 8 wrote “New York City”.</p>
+
+<p>The culprit is floating-point arithmetic. Floating-point addition is not strictly associative: adding the same numbers in a different order changes the least significant bits. A hosted inference server dynamically groups concurrent users into batches whose size fluctuates with traffic, and GPU kernels choose different parallel reduction orders for different batch sizes. Your logits therefore shift slightly in the last bits depending on how busy the server is at that instant.</p>
+
+<p>You can reproduce the effect on one machine. Run Qwen2.5-0.5B-Instruct greedily in 16-bit bfloat16 on “Write the first line of a short story about a lighthouse keeper.”, once alone and once in a batch of four identical copies. Both runs open with the same five tokens: “In the quiet town of”. At token six, the solo run scores “Wh” and “Beacon” tied at 9.6875 and picks “Wh”, writing a story set in “Whistler, nestled between towering mountains”. In the batch of four, the altered reduction order nudges “Beacon” up by 0.0625 to 9.75, flipping the winner and sending the story to “Beaconwood, nestled between rolling hills”.</p>
+
+<BatchTieDivergence number={3} />
+
+<p>Tiny bit-level differences do nothing until two candidate tokens sit on a knife-edge tie. Over a multi-hundred-token reply, encountering one near-tie becomes likely, and once a single token diverges, every subsequent pass reads a different prefix. Thinking Machines showed that batch-invariant kernels eliminate the drift completely (all 1,000 runs matched), at a latency cost that most commercial services choose not to pay. Hosted APIs therefore treat <code>seed</code> parameters as best-effort only. If your application needs exact reproducibility, cache the generated output; in automated tests, assert properties such as schema validity or passing unit tests rather than exact string equality.</p>
+
+<h2 id="conditioning">Conditioning: one principle across text and images</h2>
+
+<p>Sampling decides how a model picks from its distribution. <strong>Conditioning</strong> is what shapes that distribution before a single pick happens. In probability terms, a generative model draws from the distribution of outputs <em>conditioned on</em> everything in its input, without changing a single learned weight.</p>
+
+<p>That single principle governs both text and image models, and it explains why inputs often act differently from deterministic code:</p>
+
+<ul>
+  <li>In a <strong>language model</strong>, the system prompt, conversation history, pasted documents, tool outputs and your latest message all arrive as one continuous stream of tokens. Adding six tokens (“Reply with the name only.”) to a function-naming request shifts Qwen2.5-0.5B-Instruct from a 12-token chatty preamble (“Certainly! Here are a few suggestions…”) straight to “unique_list”. Equally, an outdated retrieved snippet or a wrong tool output conditions the next token in the same way: role markers are learned cues weighed by the model, not hard security walls. (How to structure context and examples day to day is covered in {has('working-with-models') ? <a href={hrefFor('working-with-models')}>Working with models</a> : <>“Working with models”</>}, and injection risks from untrusted text in {has('model-security') ? <a href={hrefFor('model-security')}>Security of model-backed systems</a> : <>“Security of model-backed systems”</>}.)</li>
+  <li>In a <strong>denoising image model</strong>, every step predicts what noise to remove from the current latent grid conditioned on the prompt’s text vectors (plus any optional reference image or depth map). Run Stable Diffusion 1.5 from the same starting noise seed (seed 2) with “a photograph of a cosy living room with a sofa” and the sofa is empty. Append “, no cat” and a black-and-white cat curls up on the sofa: the CLIP text encoder has little training on negation, so putting the token “cat” into the conditioning stream steered the denoiser towards drawing one. Describing what you actually want (“an empty sofa and neatly arranged cushions”) keeps the sofa empty. (How text encoders, step schedules and classifier-free guidance work in detail is covered in {has('image-generation') ? <a href={hrefFor('image-generation')}>Image generation: latents, samplers and guidance</a> : <>“Image generation: latents, samplers and guidance”</>}.)</li>
+</ul>
+
+<ConditioningOverview number={4} />
+
+<p>Autoregressive sampling also extends beyond prose. Code is simply text tokens (a two-line Python helper is 14 tokens in Qwen2.5); neural audio codecs turn short slices of sound into discrete token streams sampled by models such as MusicGen and VALL-E; and autoregressive image generators such as LlamaGen sample grid tokens row by row. Wherever a model emits distributions and picks one element at a time, the same mechanics apply: temperature and filters shape the draw, early picks commit everything after them, floating-point batching sets a floor on determinism, and everything in the input conditions what comes next.</p>
+
+<h2 id="where-the-numbers-come-from">Where the numbers come from</h2>
+
+<p>Every probability, logit, token count and generated image in this article comes from local CPU runs on 19 and 20 December 2026 using PyTorch 2.16, Transformers 5.27 and Diffusers 0.43, except where attributed to published papers or provider documentation.</p>
+
+<ul>
+  <li>The payment-button probabilities, 200-run diversity counts, 40-token lighthouse truncation and function-naming conditioning check ran on Qwen2.5-0.5B-Instruct at 32-bit precision with its default chat template. The 4-token llama.cpp count was computed directly from the same logits by applying top-p 0.9 before temperature 1.5.</li>
+  <li>The 391 primality fork ran on Qwen2.5-1.5B-Instruct at 32-bit precision, taking the greedy continuation after forcing “No” or “Yes” as token one.</li>
+  <li>The solo vs batch-of-4 lighthouse comparison ran Qwen2.5-0.5B-Instruct greedily in bfloat16 (at 32-bit precision both produced the same story, though logits still differed by up to 0.00003).</li>
+  <li>The living-room sofa triptych ran Stable Diffusion 1.5 at 512 × 512 pixels, 20 steps of DPM-Solver multistep, guidance scale 7.5, no negative prompt, seed 2.</li>
+  <li>Hosted API sampling policies reflect Anthropic, OpenAI and Google documentation checked on 19 December 2026.</li>
+</ul>
+
+<h2 id="sources">Sources and further reading</h2>
+
+<ul class="essay-sources">
+  <li>Qwen Team (2024). <a href="https://arxiv.org/abs/2412.15115">Qwen2.5 Technical Report</a>; models used: <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct">Qwen2.5-0.5B-Instruct</a> and <a href="https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct">Qwen2.5-1.5B-Instruct</a>.</li>
+  <li>Holtzman, A. et al. (2020). <a href="https://arxiv.org/abs/1904.09751">The Curious Case of Neural Text Degeneration</a>. ICLR 2020.</li>
+  <li>Fan, A., Lewis, M. &amp; Dauphin, Y. (2018). <a href="https://aclanthology.org/P18-1082/">Hierarchical Neural Story Generation</a>. ACL 2018.</li>
+  <li>Nguyen, M. et al. (2025). <a href="https://arxiv.org/abs/2407.01082">Turning Up the Heat: Min-p Sampling for Creative and Coherent LLM Outputs</a>. ICLR 2025.</li>
+  <li>Chen, M. et al. (2021). <a href="https://arxiv.org/abs/2107.03374">Evaluating Large Language Models Trained on Code</a>. Section 3.3.</li>
+  <li>Hugging Face Transformers, <a href="https://github.com/huggingface/transformers/blob/main/src/transformers/generation/utils.py"><code>generation/utils.py</code></a>, and llama.cpp, <a href="https://github.com/ggml-org/llama.cpp/blob/master/tools/cli/README.md">command-line README</a> (<code>--samplers</code>).</li>
+  <li>Zhang, M. et al. (2023). <a href="https://arxiv.org/abs/2305.13534">How Language Model Hallucinations Can Snowball</a>.</li>
+  <li>He, H. and Thinking Machines Lab (2025). <a href="https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/">Defeating Nondeterminism in LLM Inference</a>.</li>
+  <li>OpenAI <a href="https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create">Chat Completions API reference</a>, Anthropic <a href="https://platform.claude.com/docs/en/api/migration-2026-10-21">2026-10-21 API migration guide</a>, and Google <a href="https://docs.cloud.google.com/vertex-ai/generative-ai/docs/start/get-started-with-gemini-3">Get started with Gemini 3</a> and <a href="https://aistudio.google.com/docs/whats-new-gemini-4-carbon">What’s new in Gemini 4 Carbon</a>, checked 19 December 2026.</li>
+  <li>Copet, J. et al. (2023). <a href="https://arxiv.org/abs/2306.05284">Simple and Controllable Music Generation</a> (MusicGen). NeurIPS 2023.</li>
+  <li>Wang, C. et al. (2023). <a href="https://arxiv.org/abs/2301.02111">Neural Codec Language Models are Zero-Shot Text to Speech Synthesizers</a> (VALL-E).</li>
+  <li>Sun, P. et al. (2024). <a href="https://arxiv.org/abs/2406.06525">Autoregressive Model Beats Diffusion: Llama for Scalable Image Generation</a> (LlamaGen).</li>
+  <li>Rombach, R. et al. (2022). <a href="https://arxiv.org/abs/2112.10752">High-Resolution Image Synthesis with Latent Diffusion Models</a>. CVPR 2022; model used: <a href="https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5">Stable Diffusion 1.5</a>.</li>
+</ul>
