@@ -57,3 +57,10 @@ test('only the opening article sets up the collection', () => {
   assert.match(buildJob({ key: 'root', job: 'write' }, state, commission).prompt, /first page/);
   assert.doesNotMatch(buildJob({ key: 'one', job: 'write' }, state, commission).prompt, /first page/);
 });
+
+test('reader review stays cold without the brief or reference files', () => {
+  const prompt = buildJob({ key: 'one', job: 'review:reader', round: 1 }, state, commission).prompt;
+  assert.doesNotMatch(prompt, /Brief:/);
+  assert.doesNotMatch(prompt, /sources\.md/);
+  assert.doesNotMatch(prompt, /plan\.yaml/);
+});

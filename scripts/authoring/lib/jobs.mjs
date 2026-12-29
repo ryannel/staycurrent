@@ -75,9 +75,19 @@ export function buildJob(j, state, commission) {
   }
 
   const isPlan = e.kind === 'plan';
+  const perspectiveName = kind === 'review' ? j.job.slice(7) : '';
+  const coldReader = !isPlan && kind === 'review' && perspectiveName === 'reader';
+  const coldContext = [
+    `## The commission`,
+    '',
+    `You are one agent in a Stay Current commission for the collection "${config.collection}". Your structured report is the only thing the script reads. Don't push, don't switch branches, and keep any scratch files outside the repository.`,
+    base.environment.trim(),
+  ].filter(Boolean).join('\n');
   const vars = isPlan
     ? { ...base, article: '## The work\n\nThe plan itself, with its reference sheet and sources.\n' }
-    : { ...base, article: render(template('_article'), articleVars(j.key, commission)) };
+    : coldReader
+      ? { ...base, context: coldContext, article: `## The article\n\n**${plan.byKey[j.key].title}** (key \`${j.key}\`)\n` }
+      : { ...base, article: render(template('_article'), articleVars(j.key, commission)) };
   const wt = isPlan ? { path: paths.root, branch: '(the commission branch)' } : worktreeFor(j.key, commission);
   const preview = e.report?.preview_path ?? `/review/${config.collectionSlug}/${j.key}/`;
   const slot = kind === 'review' ? config.perspectives.indexOf(j.job.slice(7)) + 1 : 0;

@@ -7,59 +7,59 @@ import TrainingPulse from '../../components/ai-models/TrainingPulse.astro';
 import GenerationRace from '../../components/ai-models/GenerationRace.astro';
 import ConditioningToggle from '../../components/ai-models/ConditioningToggle.astro';
 ---
-<p>Send a chat model the prompt “Suggest a name for a Python function that removes duplicates from a list. Reply with the name only.” and it returns <code>unique_list</code>. Send an image model “a red bicycle leaning against a white wall, photograph” and a few seconds later you get a photo of a red bike against a wall.</p>
+<p>When you send a prompt to a chat model or an image generator, it feels like a single request and a single answer. Underneath, neither kind of model builds a finished output in one shot. Both turn your prompt into numbers and run one fixed calculation over and over in a loop, feeding each step’s result back into the next until the output is done.</p>
 
-<p>From the outside, both feel like a single request and a single answer. Inside, each model is running one fixed calculation in a loop. The text model ran three times, tacking one piece of the name onto the input on each pass; the image model ran through 30 denoising steps, nudging a grid of random numbers closer to a coherent scene every time. Let’s trace both requests from input to finished output.</p>
+<p>Walking through one real text request and one real image request makes both loops concrete before we look inside any individual component. Every example in this article comes from running two small models locally on a laptop CPU.</p>
 
 <h2 id="text-request">A text request, one token at a time</h2>
 
-<p>Models operate on numbers rather than text, so your prompt goes through two quick preparation steps before the model ever sees it. First, the chat application wraps your message in a small template: a default system line saying who the assistant is, plus special markers flagging where your turn begins, where it ends and where the assistant’s reply should start. Next, a <strong>tokeniser</strong> splits the entire wrapped text into chunks called <strong>tokens</strong> and maps each chunk to its integer ID in a fixed lookup table called the model’s <strong>vocabulary</strong>.</p>
+<p>Take a straightforward prompt: “Suggest a name for a Python function that removes duplicates from a list. Reply with the name only.” Sent to Qwen2.5-0.5B-Instruct (a small chat model from 2024), it comes back with <code>unique_list</code>.</p>
 
-<p>For this run we used Qwen2.5-0.5B-Instruct, a small open-weight model from 2024 with a vocabulary of roughly 150,000 tokens. Frequent words get a single ID, leading space included: “ name” is 829 and “ duplicates” is 42328. Less common strings break into pieces, so “Suggest” splits into “S” (50) and “uggest” (3799). Once the chat wrapper is included, your prompt becomes a sequence of 50 integers: 24 wrapper tokens up front, 21 for your actual words and 5 at the end signalling that it’s the assistant’s turn to speak.</p>
+<p>Models only compute on numbers, so two pieces of surrounding software prepare the text before the model sees it. First, the chat application wraps your message in a short template: a default system line stating the assistant’s role, plus special marker tokens flagging where your turn starts and ends and where the assistant should begin replying. Next, a <strong>tokeniser</strong> splits the wrapped string into chunks called <strong>tokens</strong> and maps each chunk to an integer ID from a fixed table called the model’s <strong>vocabulary</strong>.</p>
+
+<p>Qwen2.5 has a vocabulary of roughly 150,000 tokens. Common words get a single ID with their leading space attached (“ name” is 829 and “ duplicates” is 42328), while rarer strings split into pieces (“Suggest” becomes “S” at 50 and “uggest” at 3799). With the chat wrapper included, that short prompt turns into 50 integers: 24 wrapper tokens at the start, 21 for your message, and 5 at the end signalling that it is the assistant’s turn.</p>
 
 <TokenPipeline number={1} />
 
-<p>Those 50 integers are fed into the model, a mathematical function whose calculations depend on 494 million stored numbers called its <strong>weights</strong>. One forward pass produces a probability for every single token in the vocabulary, representing how likely that token is to come next. On this first pass, “unique” leads at 36%, “remove” gets 22%, a backtick gets 12% and the remaining 30% is spread thinly across the rest of the vocabulary. A separate piece of code (the sampler) then picks one token from those odds. Here we configured it to take the highest-probability token every time, so it picks “unique”.</p>
+<p>Those 50 integers enter the model — a mathematical function shaped by 494 million stored numbers called its <strong>weights</strong>. One pass through those weights does not produce a finished reply. It produces a probability for every token in the vocabulary, scoring how likely each one is to come next. On this first pass, “unique” leads at 36%, “remove” gets 22%, a backtick gets 12%, and the remaining 30% is spread thinly across everything else. Ordinary surrounding code called the <strong>sampler</strong> then picks one token from those odds. Here we told it to pick the highest-probability token every time, so it chooses “unique”.</p>
 
-<p>One pass produces just that one token. The software appends “unique” to the prompt, making it 51 tokens long, and runs the whole model again. On the second pass, “_list” edges out “_elements” at 44% to 41%, so “_list” gets appended. On the third pass, over all 52 tokens, the top candidate at 71% is a special end-of-reply token. Seeing that, the software stops looping and hands you <code>unique_list</code>.</p>
+<p>To get the next piece, the software tacks “unique” onto the end of the prompt (making 51 tokens) and runs the whole model again. On pass two, “_list” edges out “_elements” at 44% to 41%, so “_list” gets appended. On pass three, over all 52 tokens, the top choice at 71% is a special end-of-reply token. Seeing that marker, the software stops looping and returns <code>unique_list</code>.</p>
 
 <AutoregressiveLab number={2} />
 
-<p>Generating output one token at a time and feeding each choice back into the next pass is called <strong>autoregressive</strong> generation. Because every later pass sees everything picked so far, an early choice locks in what follows. If the sampler draws randomly in proportion to the probabilities instead of always taking the leader, it will pick “remove” roughly one time in five on that first pass. Once “remove” is sitting at the end of the prompt, the model puts 98% on “_duplicates” on pass two and 95% on the end token on pass three, returning <code>remove_duplicates</code> instead. Asking the same question twice can yield completely different answers simply because one early draw landed on a different token.</p>
+<p>Generating output one piece at a time and feeding every choice back into the next pass is called <strong>autoregressive</strong> generation. Because every later pass reads everything emitted so far, an early choice steers everything that follows. If the sampler draws randomly in proportion to the probabilities instead of always taking the leader, it will pick “remove” roughly one time in five on pass one. Once “remove” sits on the end of the prompt, pass two puts 98% on “_duplicates” and pass three puts 95% on the end token, returning <code>remove_duplicates</code> instead. One early random draw is enough to send the same prompt down a completely different path.</p>
 
 <h2 id="image-request">An image request, by removing noise</h2>
 
-<p>The image run uses Stable Diffusion 1.5, an open-weight model from 2022, and begins with the same text-to-numbers step. Its tokeniser splits “a red bicycle leaning against a white wall, photograph” into 12 tokens, and a separate network, the <strong>text encoder</strong>, turns them into a fixed block of 77 <strong>vectors</strong> (lists of 768 numbers each, padded out to fill the 77 slots). Those vectors are the only form of the prompt the image generator ever reads.</p>
+<p>Now send an image model — Stable Diffusion 1.5, released in 2022 — the prompt “a red bicycle leaning against a white wall, photograph”. It starts with the same text-to-numbers step: a tokeniser splits the prompt into 12 tokens, and a separate network called a <strong>text encoder</strong> converts them into 77 lists of 768 numbers (padded out to a fixed length of 77 slots). Those numbers are the only version of your prompt the image generator ever reads.</p>
 
-<p>Meanwhile, the image itself begins as pure static. Rather than working directly on full-resolution pixels, the software samples 16,384 random numbers from a starting <strong>seed</strong> (seed 7 here) and arranges them into a compact 64 × 64 grid, four layers deep. This compressed grid stands in for the picture throughout generation, keeping the arithmetic manageable.</p>
+<p>The image itself begins as random static. Rather than working directly on a full 512 × 512 grid of colour pixels, the software draws 16,384 random numbers from a starting <strong>seed</strong> (seed 7 here) and packs them into a compact 64 × 64 grid, four layers deep. Working in that compressed grid keeps the arithmetic fast; only at the very end does a separate <strong>decoder</strong> expand the finished grid back into pixels.</p>
 
-<p>Then the generation loop begins. On each step, a network called the <strong>denoiser</strong> looks at three inputs (the noisy grid, the prompt’s text vectors and the current step number) and estimates the noise in the grid. The sampler subtracts a fraction of that estimated noise and passes the slightly cleaner grid straight back into the denoiser. After 30 steps, a <strong>decoder</strong> expands the finished 64 × 64 × 4 grid into a 512 × 512 pixel photograph.</p>
-
-<p>At any point along the way, you can also subtract the denoiser’s full noise estimate in one go and decode the result to see what finished picture the model currently thinks it is heading towards.</p>
+<p>Generation then runs as a fixed loop — 30 steps here. At each step, a network called the <strong>denoiser</strong> reads the current noisy grid, the prompt’s encoded numbers, and the step count, and estimates how much noise sits in the grid. The stepping loop — which image libraries also call a <strong>sampler</strong> or scheduler, even when its steps are deterministic — subtracts a fraction of that estimate and hands the slightly cleaner grid back into the denoiser. At any step along the way, you can also subtract the full noise estimate in one go and decode it to see what finished picture the model currently expects.</p>
 
 <DenoiseSteps number={3} />
 
-<p>Following that running estimate through the 30 steps shows how diffusion builds an image from coarse structure down to fine texture, even while the noisy grid itself stays buried in static until the final steps. After step 1, the grid is still unrecognisable static, yet the model’s estimate already shows a red blur hinting at a bicycle. By step 11, the estimate’s overall layout has settled: frame, handlebars and saddle sit in front of a pale wall on what look like wooden planks. Between steps 11 and 16 the planks give way to paving and a basket and rear rack appear; past step 23, the estimate barely changes while the remaining noise clears out of the grid. Notice too that the wall came out pale blue even though we asked for white. The prompt nudged every step towards matching pictures, without guaranteeing every individual attribute.</p>
+<p>Inspecting that running estimate across the 30 steps shows how the picture takes shape from coarse layout down to fine detail, even while the grid itself still looks like static. After step 1, the grid is unreadable noise, yet the model’s estimate already holds a red blur roughly where a bicycle belongs. By step 11, the composition has settled: frame, handlebars and saddle sit against a pale wall above plank-like boards. Between steps 11 and 16, the planks turn into paving and a front basket and rear rack appear; after step 23, the estimate barely moves while the remaining static clears out. Notice that the wall came out pale blue even though we asked for white — the prompt nudged every step towards matching scenes without guaranteeing every individual detail.</p>
 
-<p>Swapping the starting seed changes the initial random grid, which steers the entire 30-step trajectory down a different path. Running the same prompt and settings with seed 8 produces a street scene with a red-and-white building and a small red bicycle on the pavement, with the red bleeding from the bike onto the facade; seed 9 produces a dark-pink bicycle against a white wall. Rerunning seed 7 on the same machine, on the other hand, reproduced the first picture bit for bit, which is why fixing the seed is so handy when you want to test the effect of changing a single setting.</p>
+<p>Changing the starting seed changes the initial random grid and sends the 30-step loop down a different trajectory. With the same prompt and settings, seed 8 produces a street scene with a red-and-white building facade and a small red bicycle on the pavement, while seed 9 produces a dark-pink bicycle against a white wall. Running seed 7 again on the same machine reproduces the first photograph bit for bit, which is why fixing a seed is useful when testing one change at a time.</p>
 
 <SeedTriptych number={4} />
 
-<h2 id="the-shared-loop">What the two requests have in common</h2>
+<h2 id="the-shared-loop">What both requests have in common</h2>
 
-<p>Viewed side by side, the text run and the image run follow the same basic loop. Both convert your input into numbers (token IDs for text, prompt vectors plus a noise grid for the image) and both run a single fixed function repeatedly, feeding each pass’s output back into the next. They differ mainly in how the loop finishes: the text model stops whenever it emits its end token (three passes here), whereas the image model runs for a fixed schedule of 30 steps.</p>
+<p>Both runs follow the same pattern. Inputs become numbers, and a single fixed function runs repeatedly, feeding each pass’s result back into the next. The main difference is how the loop ends: the language model stops whenever it chooses its end token (three passes here), while the image model runs a fixed schedule of 30 steps.</p>
 
-<p>When engineers talk about “the model”, they mean two things bolted together: the <strong>architecture</strong> (the structure of the calculation, defining which numbers get multiplied and added and in what order) and the <strong>weights</strong> (the millions or billions of stored numbers plugged into it). Swap out the weight file on the same architecture and you get a completely different model.</p>
+<p>In both cases, “the model” means two separate parts working together: the <strong>architecture</strong> (the fixed code describing which numbers get multiplied and added, and in what order) and the <strong>weights</strong> (the millions or billions of stored numbers plugged into that calculation). Plug a different weight file into the same architecture and you get a completely different model. When a model’s makers publish those weight files for download so anyone can run them locally, as with Qwen2.5 and Stable Diffusion 1.5, the model is called <strong>open-weight</strong>.</p>
 
-<p>Those weights start out random and are tuned during training rather than written by hand. For a language model, training feeds it vast amounts of text and nudges the weights slightly after every mistake until it gets good at predicting the next token. On its own, that produces a model that simply continues whatever text you paste in; to turn Qwen into the chat assistant we ran earlier, its makers followed up with example conversations and rated replies so it would answer questions and follow instructions. Stable Diffusion went through a parallel process on captioned photographs: mix random noise into a real image, ask the network to estimate the noise that was added, and adjust the weights whenever its guess is off.</p>
+<p>Nobody writes those weights by hand. They start out random and are shaped during training by showing the model huge numbers of examples and nudging the weights slightly after every mistake. A language model learns to predict the next token across vast amounts of text — producing a base model that simply continues whatever you type — and its makers then follow up with example conversations and rated replies so it answers questions as an assistant. Stable Diffusion trained on captioned photographs in a matching loop: add random noise to a real image, ask the network to predict the noise that was added, and adjust the weights whenever its estimate is off.</p>
 
 <TrainingPulse number={5} />
 
-<p>Because all of a model’s behaviour lives inside those learned weights (a <strong>learned function</strong> rather than explicit code), there is no source file you can read to see what it will do on an unfamiliar prompt. Models tend to be sharp on patterns that showed up everywhere in their training data and patchy on rare ones, so finding out how a model handles your actual workload comes down to running representative inputs and inspecting what comes back.</p>
+<p>Because a model’s behaviour lives inside those learned weights rather than explicit rules, you cannot inspect source code to predict how it will handle an unfamiliar prompt. Patterns that appeared constantly in training tend to work reliably while rare ones are patchy, so checking a model means running representative inputs and inspecting what comes back.</p>
 
-<h2 id="two-ways-to-generate">Two ways to generate: one piece at a time, or removing noise</h2>
+<h2 id="two-ways-to-generate">Two dominant generation loops</h2>
 
-<p>Between them, those two requests illustrate the two generation methods behind almost every model you will encounter. Code uses the same token-by-token loop as prose because, to a language model, code is just more tokens. Image and video models that strip away noise fall into two closely related families, <strong>diffusion</strong> and <strong>flow</strong> models, named after slightly different training objectives, though both generate step by step from noise.</p>
+<p>Almost every generative model you will use builds on one of those two loops. Code uses the same token-by-token loop as prose because, to a language model, source code is just more tokens. Models that refine an output from noise fall into two closely related families — <strong>diffusion</strong> and <strong>flow</strong> models — named after slightly different training objectives, though both generate step by step from random static.</p>
 
 <GenerationRace number={6} />
 
@@ -69,53 +69,54 @@ import ConditioningToggle from '../../components/ai-models/ConditioningToggle.as
     <thead><tr><th scope="col">Output</th><th scope="col">Usually</th><th scope="col">Also seen</th></tr></thead>
     <tbody>
       <tr><td>Text and code</td><td>One token at a time</td><td>Removing noise, in a few language models</td></tr>
-      <tr><td>Speech, sound and music</td><td>Either way: sound as tokens, one at a time, or removing noise</td><td></td></tr>
+      <tr><td>Speech, sound and music</td><td>Either way: sound as tokens, one at a time, or removing noise</td><td>—</td></tr>
       <tr><td>Images</td><td>Removing noise</td><td>One piece at a time, or the two combined</td></tr>
-      <tr><td>Video</td><td>Removing noise</td><td></td></tr>
+      <tr><td>Video</td><td>Removing noise</td><td>—</td></tr>
       <tr><td>3D objects</td><td>Removing noise, in a compressed 3D space or as pictures from several angles</td><td>A mesh built one element at a time</td></tr>
     </tbody>
   </table>
 </div>
 
-<p>Which family a model belongs to directly shapes its behaviour and runtime cost. Autoregressive models commit to each piece as they emit it, and the more they write, the longer generation takes. Denoising models refine the entire output in parallel, settling global layout early and fine detail late, so their cost scales with the number of steps and the size of the output in pixels or frames.</p>
+<p>Which loop a model uses governs both its behaviour and its cost. Autoregressive models commit to every piece as they emit it, and generation time grows with output length. Denoising models refine the whole scene in parallel, settling global layout early and fine detail late, so their cost scales with the number of steps and the size of the image or clip.</p>
 
-<h2 id="conditioning">Conditioning: what steers the output</h2>
+<h2 id="conditioning">Why wording changes output without changing weights</h2>
 
-<p>In both examples, the weights stayed fixed while the inputs steered what came out: the full token sequence (including the hidden chat template) for Qwen, and the prompt’s vectors at every denoising step for Stable Diffusion. In probability terms, the output is <strong>conditioned</strong> on those inputs.</p>
+<p>In both examples, the weights never changed between runs; the inputs steered what came out. In probability terms, the model’s output is <strong>conditioned</strong> on everything in its input — the full token sequence (including the hidden chat template) for Qwen, and the prompt’s encoded numbers at every denoising step for Stable Diffusion.</p>
 
-<p>You can see how sensitive that conditioning is by dropping “Reply with the name only.” from the end of our Python prompt and running the same model again. The first-token distribution flips completely: instead of “unique” (36%), the model puts 45% on “Certainly” and 24% on “Sure”, launching into a polite preamble followed by a numbered list of suggestions.</p>
+<p>Drop “Reply with the name only.” from the end of the Python prompt and run Qwen again. Removing those six tokens flips the first-token odds completely: instead of putting 36% on “unique”, the model puts 45% on “Certainly” and 24% on “Sure”, launching into a polite preamble and a numbered list.</p>
 
 <ConditioningToggle number={7} />
 
-<p>Nothing in the weights changed between those two runs; six fewer input tokens shifted every probability the model emitted. Image models behave the same way: every conditioning signal you hand the denoiser (text prompt, reference image or depth map) pulls the trajectory at every step.</p>
+<p>Six fewer input tokens shifted every probability the model computed. Image models work the same way: every signal passed to the denoiser — prompt wording, a reference picture, or a layout map — pulls the denoising path at every step.</p>
 
 <h2 id="where-the-numbers-come-from">Where the numbers come from</h2>
 
-<p>Every probability, token count and photograph in this article comes from real runs made on 19 December 2026 on a four-core CPU with no GPU. Both models are small enough to run almost anywhere; larger models produce different numbers, but they go through the same loops.</p>
+<p>The local runs in this article were recorded on 19 December 2026 on a four-core CPU with no GPU. Both models are small enough to run almost anywhere; larger models produce different numbers, but they go through the same loops.</p>
 
 <ul>
-  <li>The text runs used Qwen2.5-0.5B-Instruct in Hugging Face Transformers 5.27 at 32-bit precision, with the chat template bundled with the model (which adds the default system line about the assistant). The main run picked the highest-probability token on each pass (the alternative branch forced “remove” on pass one), and percentages are rounded to whole numbers.</li>
-  <li>The image runs used Stable Diffusion 1.5 in Diffusers 0.43 with the DDIM sampler, 30 steps, a guidance scale of 7.5 and 512 × 512 output. Because guidance evaluates the denoiser twice per step (once with the prompt and once without), those 30 steps required 60 passes of the denoiser. The running estimates described above are the sampler’s predicted clean image at each step, passed through the decoder.</li>
-  <li>Running seed 7 twice on this machine produced identical outputs. Determinism like that only holds for the same hardware and software stack; a different GPU or library version can produce a slightly different image from the same seed.</li>
+  <li>The text runs used Qwen2.5-0.5B-Instruct in Hugging Face Transformers 5.27 at 32-bit precision with its bundled chat template (which adds a default assistant system line). The main run picked the highest-probability token on each pass (the alternative branch forced “remove” on pass one), and percentages are rounded to whole numbers.</li>
+  <li>The image runs used Stable Diffusion 1.5 in Diffusers 0.43 using the DDIM stepping algorithm (30 steps, 512 × 512 output) with classifier-free guidance set to 7.5 — a standard technique that exaggerates the prompt’s pull by running the denoiser twice per step (once with the prompt and once without, making 60 passes in all). The intermediate estimates are the algorithm’s predicted clean image at each step, decoded to pixels.</li>
+  <li>Running seed 7 twice on the same machine produced identical outputs. Reproducibility like that only holds for the same hardware and software stack; a different GPU or library version can yield a slightly different image from the same seed.</li>
 </ul>
 
 <h2 id="sources">Sources and further reading</h2>
 
 <ul class="essay-sources">
-  <li>Qwen Team (2024). <a href="https://arxiv.org/abs/2412.15115">Qwen2.5 Technical Report</a>; the model used here is <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct">Qwen2.5-0.5B-Instruct</a> (Apache 2.0).</li>
-  <li>Rombach, R. et al. (2022). <a href="https://arxiv.org/abs/2112.10752">High-Resolution Image Synthesis with Latent Diffusion Models</a>. CVPR 2022. The design behind Stable Diffusion; the weights used here are <a href="https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5">Stable Diffusion 1.5</a>.</li>
+  <li>Qwen Team (2024). <a href="https://arxiv.org/abs/2412.15115">Qwen2.5 Technical Report</a>; model used: <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct">Qwen2.5-0.5B-Instruct</a> (Apache 2.0).</li>
+  <li>Rombach, R. et al. (2022). <a href="https://arxiv.org/abs/2112.10752">High-Resolution Image Synthesis with Latent Diffusion Models</a>. CVPR 2022; weights used: <a href="https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5">Stable Diffusion 1.5</a>.</li>
   <li>Ho, J., Jain, A. &amp; Abbeel, P. (2020). <a href="https://arxiv.org/abs/2006.11239">Denoising Diffusion Probabilistic Models</a>.</li>
-  <li>Song, J., Meng, C. &amp; Ermon, S. (2021). <a href="https://arxiv.org/abs/2010.02502">Denoising Diffusion Implicit Models</a>. ICLR 2021. The DDIM sampler and its per-step predicted clean image.</li>
+  <li>Song, J., Meng, C. &amp; Ermon, S. (2021). <a href="https://arxiv.org/abs/2010.02502">Denoising Diffusion Implicit Models</a>. ICLR 2021.</li>
   <li>Ho, J. &amp; Salimans, T. (2022). <a href="https://arxiv.org/abs/2207.12598">Classifier-Free Diffusion Guidance</a>.</li>
   <li>Lipman, Y. et al. (2023). <a href="https://arxiv.org/abs/2210.02747">Flow Matching for Generative Modeling</a>. ICLR 2023.</li>
-  <li>Kandpal, N. et al. (2023). <a href="https://arxiv.org/abs/2211.08411">Large Language Models Struggle to Learn Long-Tail Knowledge</a>. ICML 2023. Accuracy tracks how often a question’s subject appears in the training data.</li>
+  <li>Nie, S. et al. (2025). <a href="https://arxiv.org/abs/2502.09992">Large Language Diffusion Models</a> (LLaDA).</li>
+  <li>Kandpal, N. et al. (2023). <a href="https://arxiv.org/abs/2211.08411">Large Language Models Struggle to Learn Long-Tail Knowledge</a>. ICML 2023.</li>
   <li>McCoy, R. T. et al. (2024). <a href="https://arxiv.org/abs/2309.13638">Embers of autoregression show how large language models are shaped by the problem they are trained to solve</a>. PNAS 121(41).</li>
-  <li>Borsos, Z. et al. (2022). <a href="https://arxiv.org/abs/2209.03143">AudioLM: a Language Modeling Approach to Audio Generation</a>. Sound as codec tokens, generated one at a time.</li>
-  <li>Evans, Z. et al. (2024). <a href="https://arxiv.org/abs/2407.14358">Stable Audio Open</a>. Sound generated by removing noise.</li>
-  <li>Sun, P. et al. (2024). <a href="https://arxiv.org/abs/2406.06525">Autoregressive Model Beats Diffusion: Llama for Scalable Image Generation</a>. Images generated one token at a time.</li>
-  <li>OpenAI (2025). <a href="https://openai.com/index/introducing-4o-image-generation/">Introducing 4o Image Generation</a>. Its illustration describes an autoregressive model composed with a diffusion decoder.</li>
-  <li>Brooks, T. et al. (2024). <a href="https://openai.com/index/video-generation-models-as-world-simulators/">Video generation models as world simulators</a>. Video as a diffusion transformer over patches in space and time.</li>
-  <li>Xiang, J. et al. (2025). <a href="https://arxiv.org/abs/2412.01506">Structured 3D Latents for Scalable and Versatile 3D Generation</a>. CVPR 2025. 3D generated by removing noise in a compressed 3D space.</li>
-  <li>Xu, J. et al. (2024). <a href="https://arxiv.org/abs/2404.07191">InstantMesh</a>. 3D built from generated views.</li>
+  <li>Borsos, Z. et al. (2022). <a href="https://arxiv.org/abs/2209.03143">AudioLM: a Language Modeling Approach to Audio Generation</a>.</li>
+  <li>Evans, Z. et al. (2024). <a href="https://arxiv.org/abs/2407.14358">Stable Audio Open</a>.</li>
+  <li>Sun, P. et al. (2024). <a href="https://arxiv.org/abs/2406.06525">Autoregressive Model Beats Diffusion: Llama for Scalable Image Generation</a>.</li>
+  <li>OpenAI (2025). <a href="https://openai.com/index/introducing-4o-image-generation/">Introducing 4o Image Generation</a>.</li>
+  <li>Brooks, T. et al. (2024). <a href="https://openai.com/index/video-generation-models-as-world-simulators/">Video generation models as world simulators</a>.</li>
+  <li>Xiang, J. et al. (2025). <a href="https://arxiv.org/abs/2412.01506">Structured 3D Latents for Scalable and Versatile 3D Generation</a>. CVPR 2025.</li>
+  <li>Xu, J. et al. (2024). <a href="https://arxiv.org/abs/2404.07191">InstantMesh</a>.</li>
   <li>Siddiqui, Y. et al. (2024). <a href="https://arxiv.org/abs/2311.15475">MeshGPT: Generating Triangle Meshes with Decoder-Only Transformers</a>. CVPR 2024.</li>
 </ul>

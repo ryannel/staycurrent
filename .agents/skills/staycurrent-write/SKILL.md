@@ -17,26 +17,22 @@ articles beside it. In a collection, follow the shared example or reference shee
 use it too. The [figure guide](references/figures.md) covers animation components and
 visual checks.
 
-Keep these rules:
+Keep these boundaries:
 
 - **Prose stands alone.** Some readers skip figures or listen to an audio version, so
   removing every figure and caption must leave complete, self-contained prose with no
   dangling references to figures or controls.
-- **Write for search arrivals.** A reader may land on this page without having read earlier
-  articles. Link to neighbouring articles where useful rather than adding recaps, previews
-  or sentences reconciling articles with each other.
+- **No recaps or previews.** A reader may arrive from search without reading earlier
+  articles. Link to neighbouring articles where useful rather than recapping them or
+  previewing later ones.
 - **Real evidence.** Any measured or observed number needs a real run behind it (see
   [database verification](references/database-verification.md) for database claims). List
   primary sources under "Sources and further reading".
-- **General subject first.** When one product illustrates a general subject, teach the
-  general mechanism and note where other implementations differ in ways that change a
-  decision.
-- **Headings and names.** Name headings after their subject in searchable terms. Pick
-  ordinary example names that don't clash with domain terms.
 
-When repairing an article, treat each finding as a problem a reader had and fix it in
-whatever way reads best—rewriting or cutting a passage rather than bolting on extra
-sentences.
+When rewriting an article whose prose isn't working, write from a blank file using the
+brief and raw measurements rather than editing the old draft line by line — paraphrasing
+keeps the old structure and cadence. When repairing review findings, rewrite or cut
+whatever reads best rather than bolting on extra sentences.
 
 The work is done when the article covers its brief on its own, `pnpm build` passes, and
 new or changed figures pass the figure guide's checks. Report which checks you ran,
